@@ -5,6 +5,7 @@ import ec.amaicoin.domain.repository.ReadOnlyRepository;
 import ec.amaicoin.domain.repository.SavingRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
 
@@ -19,6 +20,7 @@ public interface UserSessionRepository
              order by coalesce(s.lastUsedAt, s.createdAt)""")
     List<UserSession> findOpen(UUID userId, OffsetDateTime now);
 
-    /** Las que se cierran juntas si alguien reutiliza un token robado. */
-    List<UserSession> findByFamilyIdAndRevokedAtIsNull(UUID familyId);
+    /** La única que puede estar abierta entre las que salieron de un mismo ingreso; puede estar vencida. */
+    @Query("select s from UserSession s where s.familyId = :familyId and s.rotatedAt is null and s.revokedAt is null")
+    Optional<UserSession> findOpenInFamily(UUID familyId);
 }

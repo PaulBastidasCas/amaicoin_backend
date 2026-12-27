@@ -1,8 +1,7 @@
 # amaicoin-backend
 
-Esqueleto del backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Trae las dependencias, la
-configuración, las migraciones de la base V16 y todas las carpetas. Todavía no tiene código de negocio: cada
-carpeta lleva un `package-info.java` que dice qué va en ella.
+Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene la conexión con la base, las
+entidades, el ingreso con Google y las sesiones. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
@@ -15,6 +14,27 @@ Necesitas JDK 21 y PostgreSQL. Para las pruebas, también Docker.
 4. Comprueba: `http://localhost:8080/actuator/health` responde `UP`.
 
 El perfil `dev` supone que el usuario `postgres` tiene la clave `postgres`; si no, define `DB_OWNER_PASSWORD`.
+Para ingresar con Google define también `GOOGLE_CLIENT_ID`, el id del cliente OAuth de la PWA.
+
+## Claves del JWT
+
+En desarrollo se crean solas al arrancar. En producción son obligatorias:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-privada.pem
+openssl pkey -in jwt-privada.pem -pubout -out jwt-publica.pem
+```
+
+El contenido de cada archivo va en `JWT_PRIVATE_KEY` y `JWT_PUBLIC_KEY`, en el gestor de secretos del hosting. No los
+subas a Git: quien tenga la clave privada puede entrar como cualquiera.
+
+## Sesión desde la PWA
+
+- `POST /api/auth/google` con `{"idToken": "..."}` devuelve el JWT, que dura 15 minutos, y deja el refresh token en una
+  cookie que JavaScript no puede leer.
+- `POST /api/auth/refresh` y `POST /api/auth/logout` usan la cookie: llámalas con `credentials: "include"` y la cabecera
+  `X-AmaiCoin-Client: pwa`.
+- Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar.
 
 ## Probar
 

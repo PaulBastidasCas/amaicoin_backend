@@ -12,6 +12,10 @@ amaicoin:
     admin:
       username: amaicoin_backend_admin
       password: admin_prueba
+  jwt:
+    generate-if-missing: true
+  google:
+    client-id: cliente-de-prueba
   mail:
     enabled: false
 

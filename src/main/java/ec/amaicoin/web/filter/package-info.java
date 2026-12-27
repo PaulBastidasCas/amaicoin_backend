@@ -1,6 +1,6 @@
 /**
  * Filtros propios de la cadena de Spring Security.
- * <p>Clases previstas: ChannelFilter (elige el canal de la base según la ruta y el rol) y la cabecera anti-
- * CSRF de /api/auth/refresh.
+ * <p>Clases: ChannelFilter (elige el canal de la base según la ruta y el rol) y CookieCsrfFilter (la cabecera que
+ * exigen las rutas que usan la cookie).
  */
 package ec.amaicoin.web.filter;

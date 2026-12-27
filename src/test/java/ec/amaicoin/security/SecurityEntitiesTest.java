@@ -92,11 +92,10 @@ class SecurityEntitiesTest extends EntityTest {
     }
 
     @Test
-    void revocarLaFamiliaLaCierraEntera() {
+    void unaSesionRevocadaYaNoEstaAbierta() {
         UserSession sesion = admin(() -> sesiones.save(nuevaSesion()));
         admin(() -> {
-            sesiones.findByFamilyIdAndRevokedAtIsNull(sesion.getFamilyId())
-                    .forEach(s -> s.revoke("LOGOUT", OffsetDateTime.now()));
+            sesiones.findOpenInFamily(sesion.getFamilyId()).orElseThrow().revoke("LOGOUT", OffsetDateTime.now());
             return null;
         });
         assertThat(admin(() -> sesiones.findOpen(estudiante, OffsetDateTime.now()))).isEmpty();

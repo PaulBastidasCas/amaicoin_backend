@@ -32,6 +32,7 @@ public abstract class DatabaseTest {
         registro.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registro.add("spring.flyway.user", POSTGRES::getUsername);
         registro.add("spring.flyway.password", POSTGRES::getPassword);
+        registro.add("amaicoin.google.jwk-set-uri", FakeGoogle::jwkSetUri);
     }
 
     /** Consulta un valor con el usuario indicado, sin pasar por la aplicación. */

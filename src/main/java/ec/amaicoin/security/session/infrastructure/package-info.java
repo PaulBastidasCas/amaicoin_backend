@@ -1,5 +1,5 @@
 /**
  * Consultas y clientes propios de «Sesiones y JWT».
- * <p>Fábrica de la cookie __Secure- y claves del JWT.
+ * <p>RefreshCookie (la cookie __Secure-) y RefreshToken. Las claves del JWT están en config/JwtConfig.
  */
 package ec.amaicoin.security.session.infrastructure;
