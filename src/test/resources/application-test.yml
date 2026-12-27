@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    username: amaicoin_backend
+    password: comun_prueba
+  flyway:
+    placeholders:
+      "[admin_email]": admin.prueba@gmail.com
+      "[admin_name]": Admin de Prueba
+
+amaicoin:
+  datasource:
+    admin:
+      username: amaicoin_backend_admin
+      password: admin_prueba
+  mail:
+    enabled: false

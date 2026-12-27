@@ -1,0 +1,7 @@
+/**
+ * Despacho. El panel del vendedor: pedidos por retirar, búsqueda por QR, código o cédula, entrega y anulación.
+ * <p>Rutas: /api/vendor/orders. Canal de la base: común. Requisitos: RF-DSP-01, RF-PED-03.
+ * <p>Funciones de la base: fn_vendor_find_orders, fn_dispatch_order, fn_cancel_order. Tablas, vistas y
+ * consultas: vw_vendor_active_orders.
+ */
+package ec.amaicoin.commerce.dispatch;

@@ -1,0 +1,71 @@
+# Configuración común. Los secretos llegan por variables de entorno (ver .env.example y SAD 7.4.1).
+# Los valores bajo «amaicoin» los leerán las clases @ConfigurationProperties del paquete config.
+spring:
+  application:
+    name: amaicoin-backend
+  threads:
+    virtual:
+      enabled: true
+  datasource:                      # canal común: estudiantes, invitados y vendedores
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:amaicoin}${DB_PARAMS:}
+    username: ${DB_USER:amaicoin_backend}
+    password: ${DB_PASSWORD}
+    hikari:
+      pool-name: comun
+      maximum-pool-size: ${DB_POOL_SIZE:8}
+  jpa:
+    open-in-view: false            # fuera de una transacción no hay actor
+    hibernate:
+      ddl-auto: none               # el esquema lo gobiernan las migraciones
+  flyway:                          # con el propietario y la conexión directa, nunca por el pooler
+    url: jdbc:postgresql://${DB_DIRECT_HOST:localhost}:${DB_DIRECT_PORT:5432}/${DB_NAME:amaicoin}${DB_DIRECT_PARAMS:}
+    user: ${DB_OWNER_USER:postgres}
+    password: ${DB_OWNER_PASSWORD}
+    placeholders:
+      "[admin_email]": ${ADMIN_EMAIL}
+      "[admin_name]": ${ADMIN_NAME}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+amaicoin:
+  datasource:
+    admin:                         # canal de administración: ingreso, cuentas, panel y tareas programadas
+      url: ${spring.datasource.url}
+      username: ${DB_ADMIN_USER:amaicoin_backend_admin}
+      password: ${DB_ADMIN_PASSWORD}
+      maximum-pool-size: ${DB_ADMIN_POOL_SIZE:4}
+  jwt:
+    private-key: ${JWT_PRIVATE_KEY:}
+    public-key: ${JWT_PUBLIC_KEY:}
+    ttl: ${JWT_TTL:15m}
+  session:
+    cookie-name: ${REFRESH_COOKIE_NAME:__Secure-amaicoin_refresh}
+    cookie-secure: true
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+  web:
+    public-url: ${APP_PUBLIC_URL:http://localhost:5173}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    api-key: ${BREVO_API_KEY:}
+    from: ${MAIL_FROM:}
+    from-name: ${MAIL_FROM_NAME:AmaiCoin}
+    reply-to: ${MAIL_REPLY_TO:}
+    templates:                     # 0 = usa el texto incorporado
+      email-verify: ${BREVO_TPL_EMAIL_VERIFY:0}
+      account-unlock: ${BREVO_TPL_ACCOUNT_UNLOCK:0}
+      password-reset: ${BREVO_TPL_PASSWORD_RESET:0}
+      pin-reset: ${BREVO_TPL_PIN_RESET:0}
+  cloudinary:
+    url: ${CLOUDINARY_URL:}
+  scheduler:
+    zone: ${SCHEDULER_ZONE:America/Guayaquil}

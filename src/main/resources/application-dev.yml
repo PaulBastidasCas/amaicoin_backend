@@ -1,0 +1,17 @@
+# Desarrollo en tu computadora: base local, sin correos y cookie sin HTTPS.
+spring:
+  datasource:
+    password: ${DB_PASSWORD:amaicoin_dev}
+  flyway:
+    password: ${DB_OWNER_PASSWORD:postgres}
+    placeholders:
+      "[admin_email]": ${ADMIN_EMAIL:admin.local@gmail.com}
+      "[admin_name]": ${ADMIN_NAME:Admin Local}
+
+amaicoin:
+  datasource:
+    admin:
+      password: ${DB_ADMIN_PASSWORD:amaicoin_dev_admin}
+  session:
+    cookie-name: amaicoin_refresh
+    cookie-secure: false

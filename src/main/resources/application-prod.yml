@@ -1,0 +1,25 @@
+# Producción: Supabase por el pooler en modo transacción y con TLS.
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:6543}/${DB_NAME:postgres}?sslmode=require&prepareThreshold=0
+  flyway:
+    url: jdbc:postgresql://${DB_DIRECT_HOST}:${DB_DIRECT_PORT:5432}/${DB_NAME:postgres}?sslmode=require
+
+server:
+  forward-headers-strategy: framework   # la IP real llega en las cabeceras del proxy del hosting
+
+amaicoin:
+  jwt:
+    private-key: ${JWT_PRIVATE_KEY}
+    public-key: ${JWT_PUBLIC_KEY}
+  google:
+    client-id: ${GOOGLE_CLIENT_ID}
+  web:
+    public-url: ${APP_PUBLIC_URL}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  mail:
+    enabled: ${MAIL_ENABLED:true}
+    api-key: ${BREVO_API_KEY}
+    from: ${MAIL_FROM}
+  cloudinary:
+    url: ${CLOUDINARY_URL}
