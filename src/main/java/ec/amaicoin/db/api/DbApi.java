@@ -1,5 +1,6 @@
 package ec.amaicoin.db.api;
 
+import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,14 @@ public class DbApi {
     }
 
     public record SessionOwner(UUID sessionId, UUID userId) {
+    }
+
+    /** El hash viene solo si {@code status} es OK. */
+    public record PasswordMaterial(String status, UUID userId, String hash) {
+    }
+
+    /** Un enlace de un solo uso recién emitido. El token no se puede volver a leer. */
+    public record IssuedLink(UUID userId, String token) {
     }
 
     private final JdbcTemplate jdbc;
@@ -49,6 +58,56 @@ public class DbApi {
                 .withOptional("p_user_agent", userAgent)
                 .one(jdbc, (fila, n) -> new GoogleLogin(fila.getString("status"),
                         fila.getObject("user_id", UUID.class), fila.getLong("login_attempt_id")));
+    }
+
+    /** Lo que hace falta para comparar una contraseña. */
+    public PasswordMaterial authPasswordLoginMaterial(String email) {
+        return DbCall.of("fn_auth_password_login_material").with("p_email", email)
+                .one(jdbc, (fila, n) -> new PasswordMaterial(fila.getString("status"),
+                        fila.getObject("user_id", UUID.class), fila.getString("password_hash")));
+    }
+
+    /** Cuenta el fallo y, si toca, bloquea. Devuelve el enlace de desbloqueo solo en el primer bloqueo de la serie. */
+    public Optional<IssuedLink> authRegisterLoginFailure(String email, String reason, String ip, String userAgent) {
+        return enlace(DbCall.of("fn_auth_register_login_failure").with("p_email", email).withInet("p_ip", ip)
+                .withOptional("p_user_agent", userAgent).with("p_reason", reason), "unlock_token");
+    }
+
+    /** Registra un ingreso con la contraseña ya comprobada y devuelve el intento con el que se abre la sesión. */
+    public long authRegisterLoginSuccess(UUID userId, String ip, String userAgent) {
+        return DbCall.of("fn_auth_register_login_success").with("p_user_id", userId).withInet("p_ip", ip)
+                .withOptional("p_user_agent", userAgent)
+                .one(jdbc, (fila, n) -> fila.getLong("login_attempt_id"));
+    }
+
+    /** Vacío si el correo ya tiene una cuenta o pidió demasiados enlaces. */
+    public Optional<IssuedLink> authRegisterLocal(String email, String fullName, String ip) {
+        return enlace(DbCall.of("fn_auth_register_local").with("p_email", email).with("p_full_name", fullName)
+                .withInet("p_ip", ip), "verify_token");
+    }
+
+    /** Vacío si no corresponde: sin cuenta, nada que desbloquear o demasiados enlaces. */
+    public Optional<IssuedLink> authRequestLink(String email, AuthTokenPurpose purpose, String ip) {
+        return enlace(DbCall.of("fn_auth_request_link").with("p_email", email)
+                .withEnum("p_purpose", "auth_token_purpose_enum", purpose).withInet("p_ip", ip), "token");
+    }
+
+    public void authVerifyEmail(String token, String passwordHash) {
+        DbCall.of("fn_auth_verify_email").with("p_token", token).with("p_password_hash", passwordHash).run(jdbc);
+    }
+
+    public void authUnlockAccount(String token) {
+        DbCall.of("fn_auth_unlock_account").with("p_token", token).run(jdbc);
+    }
+
+    public void authResetPassword(String token, String passwordHash) {
+        DbCall.of("fn_auth_reset_password").with("p_token", token).with("p_new_hash", passwordHash).run(jdbc);
+    }
+
+    private Optional<IssuedLink> enlace(DbCall llamada, String columna) {
+        IssuedLink enlace = llamada.one(jdbc, (fila, n) -> new IssuedLink(fila.getObject("user_id", UUID.class),
+                fila.getString(columna)));
+        return enlace.token() == null ? Optional.empty() : Optional.of(enlace);
     }
 
     /** De quién es un refresh token. Hasta el fin de la transacción, nadie más puede renovar esa sesión. */

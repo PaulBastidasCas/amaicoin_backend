@@ -67,6 +67,10 @@ amaicoin:
       account-unlock: ${BREVO_TPL_ACCOUNT_UNLOCK:0}
       password-reset: ${BREVO_TPL_PASSWORD_RESET:0}
       pin-reset: ${BREVO_TPL_PIN_RESET:0}
+  rate-limit:                      # por IP: en la red Wi-Fi de una escuela, todos comparten la misma
+    logins-per-minute: ${RATE_LIMIT_LOGINS:10}
+    links-per-hour: ${RATE_LIMIT_LINKS:5}
+    requests-per-minute: ${RATE_LIMIT_REQUESTS:300}
   cloudinary:
     url: ${CLOUDINARY_URL:}
   scheduler:

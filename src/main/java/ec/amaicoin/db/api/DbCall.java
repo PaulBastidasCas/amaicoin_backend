@@ -36,10 +36,22 @@ final class DbCall {
         return ip == null ? this : agregar(parametro, "?::inet", ip);
     }
 
+    DbCall withEnum(String parametro, String tipo, Enum<?> valor) {
+        return agregar(parametro, "?::" + tipo, valor.name());
+    }
+
     /** La única fila que devuelve la función. */
     <T> T one(JdbcTemplate jdbc, RowMapper<T> fila) {
-        return jdbc.queryForObject("SELECT * FROM " + funcion + "(" + String.join(", ", parametros) + ")", fila,
-                valores.toArray());
+        return jdbc.queryForObject(sql(), fila, valores.toArray());
+    }
+
+    /** Para las que se llaman por lo que hacen, no por lo que devuelven. */
+    void run(JdbcTemplate jdbc) {
+        jdbc.query(sql(), fila -> { }, valores.toArray());
+    }
+
+    private String sql() {
+        return "SELECT * FROM " + funcion + "(" + String.join(", ", parametros) + ")";
     }
 
     private DbCall agregar(String parametro, String marca, Object valor) {

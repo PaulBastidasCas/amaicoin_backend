@@ -4,6 +4,7 @@ import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.web.error.SecurityProblemHandler;
 import ec.amaicoin.web.filter.ChannelFilter;
 import ec.amaicoin.web.filter.CookieCsrfFilter;
+import ec.amaicoin.web.ratelimit.RateLimitFilter;
 import jakarta.servlet.DispatcherType;
 import java.time.Duration;
 import java.util.List;
@@ -37,7 +38,7 @@ public class SecurityConfig {
     private static final String[] SIN_JWT = {"/api/public/**", "/api/auth/**", "/api/guest/**"};
 
     @Bean
-    SecurityFilterChain api(HttpSecurity http, WebProperties web,
+    SecurityFilterChain api(HttpSecurity http, WebProperties web, RateLimitProperties limites,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errores) throws Exception {
         SecurityProblemHandler rechazo = new SecurityProblemHandler(errores);
         return http
@@ -67,6 +68,7 @@ public class SecurityConfig {
                 .exceptionHandling(excepciones -> excepciones
                         .authenticationEntryPoint(rechazo)
                         .accessDeniedHandler(rechazo))
+                .addFilterAfter(new RateLimitFilter(limites, errores), CorsFilter.class)
                 .addFilterAfter(new CookieCsrfFilter(errores), CorsFilter.class)
                 .addFilterAfter(new ChannelFilter(), AuthorizationFilter.class)
                 .build();

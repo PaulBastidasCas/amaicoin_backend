@@ -8,6 +8,10 @@ spring:
       "[admin_email]": ${ADMIN_EMAIL:admin.local@gmail.com}
       "[admin_name]": ${ADMIN_NAME:Admin Local}
 
+logging:
+  level:
+    ec.amaicoin.mail.brevo.LogOnlyMailSender: debug      # muestra los enlaces que en producción irían por correo
+
 amaicoin:
   datasource:
     admin:

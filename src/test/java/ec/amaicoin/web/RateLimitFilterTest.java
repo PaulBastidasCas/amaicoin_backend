@@ -1,0 +1,67 @@
+package ec.amaicoin.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import ec.amaicoin.config.RateLimitProperties;
+import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.ratelimit.RateLimitFilter;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.ModelAndView;
+
+/** RF-AUT-03.12: cada IP tiene sus propios límites, y el de los enlaces no gasta el de los ingresos. */
+class RateLimitFilterTest {
+
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 5),
+            (peticion, respuesta, controlador, error) -> {
+                respuesta.setStatus(((ApiException) error).getStatus().value());
+                return new ModelAndView();
+            });
+
+    @Test
+    void pasadoElLimiteResponde429YCuandoVolver() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            assertThat(llamar("/api/auth/login", "10.0.0.1").getStatus()).isEqualTo(200);
+        }
+        MockHttpServletResponse rechazo = llamar("/api/auth/login", "10.0.0.1");
+        assertThat(rechazo.getStatus()).isEqualTo(429);
+        assertThat(Integer.parseInt(rechazo.getHeader("Retry-After"))).isBetween(1, 21);
+        // Entrar con Google cuenta en el mismo límite; otra IP y los enlaces, no.
+        assertThat(llamar("/api/auth/google", "10.0.0.1").getStatus()).isEqualTo(429);
+        assertThat(llamar("/api/auth/login", "10.0.0.2").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/auth/links", "10.0.0.1").getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void losEnlacesTienenElLimiteMasBajo() throws Exception {
+        assertThat(llamar("/api/auth/register", "10.0.0.3").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/auth/links", "10.0.0.3").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/auth/register", "10.0.0.3").getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void enIpv6SeCuentaLaRedYNoCadaDireccion() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            assertThat(llamar("/api/auth/login", "2001:db8:1:1::" + i).getStatus()).isEqualTo(200);
+        }
+        assertThat(llamar("/api/auth/login", "2001:db8:1:1:ffff::9").getStatus()).isEqualTo(429);
+        assertThat(llamar("/api/auth/login", "2001:db8:1:2::1").getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void lasRutasConJwtNoTienenEsteLimite() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            assertThat(llamar("/api/student/orders", "10.0.0.4").getStatus()).isEqualTo(200);
+        }
+    }
+
+    private MockHttpServletResponse llamar(String ruta, String ip) throws Exception {
+        MockHttpServletRequest peticion = new MockHttpServletRequest("POST", ruta);
+        peticion.setRemoteAddr(ip);
+        MockHttpServletResponse respuesta = new MockHttpServletResponse();
+        filtro.doFilter(peticion, respuesta, new MockFilterChain());
+        return respuesta;
+    }
+}
