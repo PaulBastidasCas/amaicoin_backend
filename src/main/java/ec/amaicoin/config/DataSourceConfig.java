@@ -1,0 +1,45 @@
+package ec.amaicoin.config;
+
+import com.zaxxer.hikari.HikariDataSource;
+import ec.amaicoin.db.actor.ActorAwareJpaTransactionManager;
+import ec.amaicoin.db.actor.ActorProvider;
+import ec.amaicoin.db.channel.ChannelRoutingDataSource;
+import jakarta.persistence.EntityManagerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Las dos conexiones con la base y el gestor de transacciones que declara al actor. Flyway usa la suya, aparte. */
+@Configuration(proxyBeanMethods = false)
+public class DataSourceConfig {
+
+    @Bean
+    ChannelRoutingDataSource dataSource(
+            @Value("${spring.datasource.url}") String url,
+            @Value("${spring.datasource.username}") String usuario,
+            @Value("${spring.datasource.password}") String clave,
+            @Value("${spring.datasource.hikari.maximum-pool-size}") int conexiones,
+            @Value("${amaicoin.datasource.admin.url}") String urlAdmin,
+            @Value("${amaicoin.datasource.admin.username}") String usuarioAdmin,
+            @Value("${amaicoin.datasource.admin.password}") String claveAdmin,
+            @Value("${amaicoin.datasource.admin.maximum-pool-size}") int conexionesAdmin) {
+        return new ChannelRoutingDataSource(
+                grupo("comun", url, usuario, clave, conexiones),
+                grupo("administracion", urlAdmin, usuarioAdmin, claveAdmin, conexionesAdmin));
+    }
+
+    @Bean
+    ActorAwareJpaTransactionManager transactionManager(EntityManagerFactory entityManagerFactory, ActorProvider actores) {
+        return new ActorAwareJpaTransactionManager(entityManagerFactory, actores);
+    }
+
+    private static HikariDataSource grupo(String nombre, String url, String usuario, String clave, int conexiones) {
+        HikariDataSource grupo = new HikariDataSource();
+        grupo.setPoolName(nombre);
+        grupo.setJdbcUrl(url);
+        grupo.setUsername(usuario);
+        grupo.setPassword(clave);
+        grupo.setMaximumPoolSize(conexiones);
+        return grupo;
+    }
+}

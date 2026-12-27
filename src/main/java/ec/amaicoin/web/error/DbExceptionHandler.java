@@ -1,0 +1,62 @@
+package ec.amaicoin.web.error;
+
+import ec.amaicoin.db.error.DbErrorCode;
+import jakarta.persistence.PersistenceException;
+import java.sql.SQLException;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/**
+ * El único lugar que convierte un error de la base en una respuesta HTTP: un {@link ProblemDetail} con el campo
+ * {@code code}. Incluye los errores de los triggers diferidos, que aparecen al confirmar la transacción.
+ */
+@RestControllerAdvice
+public class DbExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(DbExceptionHandler.class);
+
+    @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
+    public ResponseEntity<ProblemDetail> handle(Exception error) {
+        DbErrorCode codigo = DbErrorCode.of(error);
+        registrar(codigo, error);
+
+        ProblemDetail cuerpo = ProblemDetail.forStatusAndDetail(codigo.status(), mensaje(codigo, error));
+        cuerpo.setProperty("code", codigo.name());
+        ResponseEntity.BodyBuilder respuesta = ResponseEntity.status(codigo.status());
+        if (codigo.status() == HttpStatus.SERVICE_UNAVAILABLE) {
+            respuesta.header(HttpHeaders.RETRY_AFTER, "2");
+        }
+        return respuesta.body(cuerpo);
+    }
+
+    /** Solo los AP0NN muestran el mensaje de la base: los demás nombran tablas y columnas. */
+    private static String mensaje(DbErrorCode codigo, Exception error) {
+        if (codigo.isBusinessRule() && DbErrorCode.findSqlException(error) instanceof PSQLException sql) {
+            ServerErrorMessage detalle = sql.getServerErrorMessage();
+            if (detalle != null && detalle.getMessage() != null) {
+                return detalle.getMessage();
+            }
+        }
+        return codigo.genericMessage();
+    }
+
+    /** De los datos repetidos o inválidos no se guarda el detalle: puede traer un correo o una cédula. */
+    private static void registrar(DbErrorCode codigo, Exception error) {
+        switch (codigo) {
+            case PERMISSION_DENIED -> log.error("ALERTA: el backend intentó algo que su rol en la base no permite", error);
+            case UNEXPECTED -> log.error("Error inesperado de la base", error);
+            case BUSY, UNAVAILABLE -> log.warn("La base no pudo atender la petición: {}", codigo, error);
+            default -> log.debug("La base rechazó la operación: {}", codigo);
+        }
+    }
+}
