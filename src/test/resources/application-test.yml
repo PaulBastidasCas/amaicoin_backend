@@ -14,3 +14,9 @@ amaicoin:
       password: admin_prueba
   mail:
     enabled: false
+
+# Menos ruido: los avisos «does not exist, skipping» de R y los errores que las pruebas provocan a propósito.
+logging:
+  level:
+    org.flywaydb.core.internal.proprietaryStubs.ErrorOverridesSupportStub: warn
+    ec.amaicoin.web.error.DbExceptionHandler: "off"
