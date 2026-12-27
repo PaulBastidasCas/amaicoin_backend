@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN V16 · CONSULTAS QUE EJECUTA JAVA (NamedParameterJdbcTemplate o JdbcClient)
 -- ============================================================================
---  No crean nada en la base. Van en src/main/resources/sql/ y se ejecutan dentro de
+--  No crean nada en la base. Van en src/main/resources/reports/ y se ejecutan dentro de
 --  una transacción con el actor declarado: por RLS, solo un ADMIN ve los datos de
 --  todos. Cada bloque empieza con "-- name:" para cargarlo por su nombre.
 -- ============================================================================

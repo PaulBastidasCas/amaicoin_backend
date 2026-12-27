@@ -40,8 +40,8 @@ class MigrationsTest {
     Flyway flyway;
 
     @Test
-    void lasTresMigracionesQuedanAplicadasYRepetirNoCambiaNada() {
-        assertThat(flyway.info().applied()).hasSize(3);
+    void lasMigracionesQuedanAplicadasYRepetirNoCambiaNada() {
+        assertThat(flyway.info().applied()).hasSizeGreaterThanOrEqualTo(3);   // V1, V2 y R; cada V nueva suma una
         assertThat(flyway.info().pending()).isEmpty();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
     }
