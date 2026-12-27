@@ -3,7 +3,6 @@ package ec.amaicoin.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.entity.security.UserSession;
@@ -11,24 +10,15 @@ import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
 import ec.amaicoin.domain.repository.security.PublicProfilesRepository;
 import ec.amaicoin.domain.repository.security.UserSessionRepository;
-import ec.amaicoin.support.DatabaseTest;
-import jakarta.persistence.EntityManager;
+import ec.amaicoin.support.EntityTest;
 import java.time.OffsetDateTime;
-import java.util.Map;
 import java.util.UUID;
-import java.util.function.Supplier;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.TestingAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /** Las cuentas y las sesiones, escritas con JPA contra las reglas reales de la base. */
-class SecurityEntitiesTest extends DatabaseTest {
+class SecurityEntitiesTest extends EntityTest {
 
     @Autowired
     AppUserRepository usuarios;
@@ -39,36 +29,15 @@ class SecurityEntitiesTest extends DatabaseTest {
     @Autowired
     PublicProfilesRepository perfiles;
 
-    @Autowired
-    EntityManager em;
-
-    @Autowired
-    JdbcTemplate jdbc;
-
-    @Autowired
-    PlatformTransactionManager transacciones;
-
-    TransactionTemplate transaccion;
     UUID estudiante;
     long ingreso;
 
-    /** Cada prueba empieza con un estudiante nuevo que acaba de entrar con Google. */
     @BeforeEach
     void ingresar() {
-        transaccion = new TransactionTemplate(transacciones);
-        String unico = UUID.randomUUID().toString();
-        Map<String, Object> resultado = admin(() -> jdbc.queryForMap(
-                "SELECT user_id, login_attempt_id FROM fn_auth_google_login(?, ?, true, 'Ana Prueba')",
-                unico, unico + "@gmail.com"));
-        estudiante = (UUID) resultado.get("user_id");
-        ingreso = (Long) resultado.get("login_attempt_id");
-        SecurityContextHolder.getContext()
-                .setAuthentication(new TestingAuthenticationToken(estudiante.toString(), null, "ROLE_STUDENT"));
-    }
-
-    @AfterEach
-    void cerrarSesion() {
-        SecurityContextHolder.clearContext();
+        Ingreso nuevo = nuevoEstudiante();
+        estudiante = nuevo.usuario();
+        ingreso = nuevo.intento();
+        actuarComoEstudiante(estudiante);
     }
 
     @Test
@@ -94,7 +63,7 @@ class SecurityEntitiesTest extends DatabaseTest {
 
     @Test
     void seAbreUnaSesionYLaBaseRecortaSuVencimiento() {
-        UserSession sesion = admin(() -> guardar(nuevaSesion()));
+        UserSession sesion = admin(() -> sesiones.save(nuevaSesion()));
         assertThat(sesion.getIp()).isEqualTo("192.168.1.20");
         assertThat(sesion.getCreatedAt()).isNotNull();
         assertThat(sesion.getFamilyStartedAt()).isNotNull();
@@ -103,12 +72,10 @@ class SecurityEntitiesTest extends DatabaseTest {
 
     @Test
     void rotarDejaUnaSolaSesionAbierta() {
-        UUID primera = admin(() -> guardar(nuevaSesion())).getId();
+        UUID primera = admin(() -> sesiones.save(nuevaSesion())).getId();
         UserSession segunda = admin(() -> {
             UserSession anterior = sesiones.findById(primera).orElseThrow();
-            UserSession siguiente = anterior.rotate(hash(), enUnAnio(), "192.168.1.21", "Prueba", OffsetDateTime.now());
-            sesiones.flush();
-            return guardar(siguiente);
+            return sesiones.save(anterior.rotate(hash(), enUnAnio(), "192.168.1.21", "Prueba", OffsetDateTime.now()));
         });
         assertThat(admin(() -> sesiones.findOpen(estudiante, OffsetDateTime.now()))).extracting(UserSession::getId)
                 .containsExactly(segunda.getId());
@@ -118,17 +85,15 @@ class SecurityEntitiesTest extends DatabaseTest {
     }
 
     @Test
-    void rotarSinEnviarAntesElCambioLoRechazaLaBase() {
-        UUID primera = admin(() -> guardar(nuevaSesion())).getId();
-        assertThatThrownBy(() -> admin(() -> {
-            UserSession anterior = sesiones.findById(primera).orElseThrow();
-            return guardar(anterior.rotate(hash(), enUnAnio(), null, null, OffsetDateTime.now()));
-        })).satisfies(error -> assertThat(DbErrorCode.of(error)).isEqualTo(DbErrorCode.AP020));
+    void unaSesionQueNoVieneDeUnIngresoLaRechazaLaBase() {
+        assertThatThrownBy(() -> admin(() -> sesiones.save(
+                UserSession.open(estudiante, ingreso + 1_000_000, hash(), enUnAnio(), null, null))))
+                .satisfies(error -> assertThat(DbErrorCode.of(error)).isEqualTo(DbErrorCode.AP020));
     }
 
     @Test
     void revocarLaFamiliaLaCierraEntera() {
-        UserSession sesion = admin(() -> guardar(nuevaSesion()));
+        UserSession sesion = admin(() -> sesiones.save(nuevaSesion()));
         admin(() -> {
             sesiones.findByFamilyIdAndRevokedAtIsNull(sesion.getFamilyId())
                     .forEach(s -> s.revoke("LOGOUT", OffsetDateTime.now()));
@@ -148,13 +113,6 @@ class SecurityEntitiesTest extends DatabaseTest {
         return UserSession.open(estudiante, ingreso, hash(), enUnAnio(), "192.168.1.20", "Prueba");
     }
 
-    private UserSession guardar(UserSession sesion) {
-        UserSession guardada = sesiones.save(sesion);
-        sesiones.flush();
-        em.refresh(guardada);
-        return guardada;
-    }
-
     private static OffsetDateTime enUnAnio() {
         return OffsetDateTime.now().plusYears(1);
     }
@@ -162,13 +120,5 @@ class SecurityEntitiesTest extends DatabaseTest {
     /** 64 dígitos hexadecimales, como un SHA-256. */
     private static String hash() {
         return (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");
-    }
-
-    private <T> T comun(Supplier<T> accion) {
-        return transaccion.execute(estado -> accion.get());
-    }
-
-    private <T> T admin(Supplier<T> accion) {
-        return DbChannel.ADMIN.call(() -> comun(accion));
     }
 }

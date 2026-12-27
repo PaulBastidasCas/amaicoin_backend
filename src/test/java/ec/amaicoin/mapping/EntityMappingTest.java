@@ -95,6 +95,17 @@ class EntityMappingTest extends DatabaseTest {
         SecurityContextHolder.clearContext();
     }
 
+    /** Nadie lee user_credentials ni auth_tokens fuera de las funciones de la base, y flyway_schema_history es de Flyway. */
+    @Test
+    void cadaTablaYCadaVistaTieneSuEntidad() {
+        List<String> enLaBase = jdbc.queryForList("""
+                SELECT relname FROM pg_class
+                 WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'v')
+                   AND relname NOT IN ('user_credentials', 'auth_tokens', 'flyway_schema_history')""", String.class);
+        assertThat(em.getMetamodel().getEntities().stream().map(entidad -> tabla(entidad.getJavaType())))
+                .containsExactlyInAnyOrderElementsOf(enLaBase);
+    }
+
     @TestFactory
     List<DynamicTest> cadaEntidadTieneLasColumnasDeSuTabla() {
         return porEntidad(entidad -> {

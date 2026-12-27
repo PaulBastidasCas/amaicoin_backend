@@ -3,26 +3,21 @@ package ec.amaicoin.domain.entity.security;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
-import jakarta.persistence.PostLoad;
-import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
-import jakarta.persistence.Transient;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.hibernate.annotations.ColumnTransformer;
 import org.hibernate.annotations.DynamicUpdate;
-import org.springframework.data.domain.Persistable;
 
 /**
  * Sesión abierta en un dispositivo. Guarda solo el hash del refresh token. Se escribe por el canal de administración y a
  * nombre de su dueño.
- * <p>La base decide {@code created_at} y {@code family_started_at} y recorta {@code expires_at}: después de guardar una
- * sesión hay que volver a leerla.
+ * <p>La base decide {@code created_at} y {@code family_started_at} y recorta {@code expires_at}.
  */
 @Entity
 @DynamicUpdate
 @Table(name = "user_sessions")
-public class UserSession implements Persistable<UUID> {
+public class UserSession {
 
     private static final int MAX_USER_AGENT = 200;
 
@@ -73,9 +68,6 @@ public class UserSession implements Persistable<UUID> {
     @Column(name = "user_agent", updatable = false)
     private String userAgent;
 
-    @Transient
-    private boolean isNew;
-
     /** Lo usa Hibernate. */
     protected UserSession() {
     }
@@ -90,7 +82,6 @@ public class UserSession implements Persistable<UUID> {
         this.expiresAt = expiresAt;
         this.ip = ip;
         this.userAgent = userAgent == null ? null : userAgent.substring(0, Math.min(userAgent.length(), MAX_USER_AGENT));
-        this.isNew = true;
     }
 
     /** La primera sesión de un ingreso, registrado hace menos de 2 minutos. */
@@ -99,11 +90,7 @@ public class UserSession implements Persistable<UUID> {
         return new UserSession(userId, UUID.randomUUID(), loginAttemptId, refreshHash, expiresAt, ip, userAgent);
     }
 
-    /**
-     * Cierra esta sesión y devuelve la que la reemplaza, sin guardarla. Antes de guardar la nueva hay que llamar a
-     * {@code flush()}: Hibernate envía los INSERT antes que los UPDATE, y la base solo acepta una sesión si la anterior
-     * ya quedó rotada (AP020).
-     */
+    /** Cierra esta sesión y devuelve la que la reemplaza, sin guardarla. */
     public UserSession rotate(String newRefreshHash, OffsetDateTime newExpiresAt, String newIp, String newUserAgent,
             OffsetDateTime now) {
         UserSession siguiente = new UserSession(userId, familyId, null, newRefreshHash, newExpiresAt, newIp, newUserAgent);
@@ -121,19 +108,6 @@ public class UserSession implements Persistable<UUID> {
         }
     }
 
-    /** Java elige el identificador, así que Spring Data necesita saber si la fila ya existe. */
-    @Override
-    public boolean isNew() {
-        return isNew;
-    }
-
-    @PostLoad
-    @PostPersist
-    void markAsSaved() {
-        this.isNew = false;
-    }
-
-    @Override
     public UUID getId() {
         return id;
     }
