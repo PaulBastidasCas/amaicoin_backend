@@ -1,7 +1,6 @@
 package ec.amaicoin.economy;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,12 +27,7 @@ class ReferralTest extends StoreTest {
 
         // 3 aguas son 2,25 dólares: más que la compra mínima.
         Tienda tienda = tiendaAbierta(10);
-        String pedido = pedirEnEfectivo(ana, tienda, 3);
-        Dispositivo vendedor = nuevoVendedor(tienda.carrito());
-        api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
-                "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}"))).andExpect(status().isCreated());
-        api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}")))
-                .andExpect(status().isOk());
+        entregarEnElCarrito(tienda, pedirEnEfectivo(ana, tienda, 3));
 
         referidos(ana).andExpect(jsonPath("$.welcomeBonusPaid").value(true)).andExpect(jsonPath("$.totalEarnedTc").value(0.5))
                 .andExpect(jsonPath("$.rewardsThisMonth").value(0));

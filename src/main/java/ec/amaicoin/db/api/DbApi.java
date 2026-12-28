@@ -436,6 +436,43 @@ public class DbApi {
         DbCall.of("fn_set_referrer").with("p_user_id", userId).with("p_referral_code", referralCode).run(jdbc);
     }
 
+    /** Vacío si no hay una temporada en curso. */
+    public Optional<PassRow> myPass() {
+        return DbCall.of("fn_get_pass").list(jdbc, PassRow.class).stream().findFirst();
+    }
+
+    public List<PassMissionRow> myPassMissions() {
+        return DbCall.of("fn_get_pass_missions").list(jdbc, PassMissionRow.class);
+    }
+
+    public List<PassRewardRow> myPassRewards() {
+        return DbCall.of("fn_get_pass_rewards").list(jdbc, PassRewardRow.class);
+    }
+
+    /** Un borrador copiado de la última temporada. Sin nombre, lo pone la base. */
+    public UUID createPassSeason(String name) {
+        return DbCall.of("fn_admin_create_pass_season").withOptional("p_name", name)
+                .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+    }
+
+    /** Sin {@code startsOn} le quita la fecha; sin {@code endsOn} dura lo que diga el parámetro. */
+    public void schedulePassSeason(UUID seasonId, LocalDate startsOn, LocalDate endsOn) {
+        DbCall.of("fn_admin_schedule_pass_season").with("p_season_id", seasonId)
+                .withCast("p_starts_on", "date", startsOn == null ? null : startsOn.toString())
+                .withOptional("p_ends_on", endsOn).run(jdbc);
+    }
+
+    /** Es falso si ya lo tenía. */
+    public boolean grantPass(UUID userId, String note) {
+        return DbCall.of("fn_admin_grant_pass").with("p_user_id", userId).with("p_note", note)
+                .one(jdbc, (fila, n) -> fila.getBoolean(1));
+    }
+
+    /** Programa la siguiente temporada del Pase si ya toca. */
+    public void rollPassSeason() {
+        jdbc.execute("CALL sp_roll_pass_season()");
+    }
+
     /** Regala un producto. Es falso si esa solicitud ya se había aplicado. */
     public boolean grantReward(UUID userId, UUID productId, int quantity, String note, String requestKey) {
         return DbCall.of("fn_admin_grant_reward").with("p_user_id", userId).with("p_product_id", productId)

@@ -113,6 +113,15 @@ public abstract class StoreTest extends ApiTest {
                 .andExpect(status().isCreated()).andReturn().getResponse(), "id");
     }
 
+    /** Abre la caja de esa tienda, que debe atender hoy, cobra el pedido y lo entrega. */
+    protected void entregarEnElCarrito(Tienda tienda, String pedido) throws Exception {
+        Dispositivo vendedor = nuevoVendedor(tienda.carrito());
+        api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
+                "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}"))).andExpect(status().isCreated());
+        api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}")))
+                .andExpect(status().isOk());
+    }
+
     /** Un pedido de invitado pagado con DeUna, por validar. Devuelve su id. */
     protected String pedirComoInvitado(Tienda tienda) throws Exception {
         String qr = valor(api.perform(conCaptura("/api/guest/orders",
