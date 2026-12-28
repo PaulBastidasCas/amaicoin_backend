@@ -5,7 +5,6 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,9 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 
 /** RF-PAG-01, RF-PAG-04 y RF-PED-02: pagar con una captura, revisarla y reclamar si se rechaza. */
 class DeUnaPaymentTest extends StoreTest {
@@ -40,8 +37,7 @@ class DeUnaPaymentTest extends StoreTest {
 
     @Test
     void laCapturaSeGuardaUnaVezYSuDireccionNoSale() throws Exception {
-        Dispositivo ana = nuevoEstudiante();
-        marcarCasilla(ana);
+        Dispositivo ana = clienteNuevo();
         int antes = guardadas();
         byte[] captura = captura();
         String clave = clave();
@@ -64,8 +60,7 @@ class DeUnaPaymentTest extends StoreTest {
 
     @Test
     void elAdministradorMiraLaCapturaYValida() throws Exception {
-        Dispositivo ana = nuevoEstudiante();
-        marcarCasilla(ana);
+        Dispositivo ana = clienteNuevo();
         String pedido = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
         String otro = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
         porValidar().andExpect(jsonPath("$.items[*].orderId").value(hasItem(pedido)));
@@ -110,15 +105,14 @@ class DeUnaPaymentTest extends StoreTest {
     void unInvitadoSoloPagaConDeUnaYSuCapturaNoQuedaSuelta() throws Exception {
         int antes = guardadas();
         pedirComoInvitado("CASH").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
-        api.perform(formulario("/api/guest/orders", pedido("DEUNA", "corta-123"), captura()))
+        api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", "corta-123"), captura()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
         assertThat(guardadas()).isEqualTo(antes);
     }
 
     @Test
     void unEstudianteReclamaSuComprobanteRechazado() throws Exception {
-        Dispositivo ana = nuevoEstudiante();
-        marcarCasilla(ana);
+        Dispositivo ana = clienteNuevo();
         String pedido = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
         api.perform(con(admin, conJson(post("/api/admin/payments/{id}/reject", pedido), "{}")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("fake"));
@@ -149,12 +143,12 @@ class DeUnaPaymentTest extends StoreTest {
     }
 
     private ResultActions pedir(Dispositivo quien, String clave, byte[] captura) throws Exception {
-        return api.perform(formulario("/api/student/orders", pedido("DEUNA", clave), captura)
+        return api.perform(conCaptura("/api/student/orders", pedido("DEUNA", clave), captura)
                 .header("Authorization", "Bearer " + quien.jwt()));
     }
 
     private ResultActions pedirComoInvitado(String pago) throws Exception {
-        return api.perform(formulario("/api/guest/orders", pedido(pago, clave()), captura()));
+        return api.perform(conCaptura("/api/guest/orders", pedido(pago, clave()), captura()));
     }
 
     private ResultActions porValidar() throws Exception {
@@ -185,24 +179,10 @@ class DeUnaPaymentTest extends StoreTest {
     }
 
     private String pedido(String pago, String clave) {
-        return """
-                {"paymentMethod":"%s","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
-                 "items":[{"productId":"%s","quantity":1,"unitPrice":0.75}]}"""
-                .formatted(pago, clave, tienda.turno(), tienda.dia(), tienda.producto());
-    }
-
-    private static MockMultipartHttpServletRequestBuilder formulario(String ruta, String pedido, byte[] captura) {
-        return multipart(ruta)
-                .file(new MockMultipartFile("order", "", "application/json", pedido.getBytes(StandardCharsets.UTF_8)))
-                .file(new MockMultipartFile("receipt", "captura.png", "image/png", captura));
+        return pedidoDeAgua(tienda, pago, 1, clave);
     }
 
     private static String clave() {
         return UUID.randomUUID().toString();
-    }
-
-    /** Distinta cada vez, porque la base no acepta dos iguales. */
-    private static byte[] captura() {
-        return ("\u0089PNG\r\n\u001a\n" + UUID.randomUUID()).getBytes(StandardCharsets.ISO_8859_1);
     }
 }

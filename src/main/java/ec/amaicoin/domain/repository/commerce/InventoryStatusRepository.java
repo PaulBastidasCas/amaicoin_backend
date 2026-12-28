@@ -17,4 +17,13 @@ public interface InventoryStatusRepository extends Repository<InventoryStatusVie
              where v.cartId = :cartId
              order by v.productName""")
     List<InventoryStatusRow> findByCart(UUID cartId);
+
+    @Query("""
+            select new ec.amaicoin.domain.view.commerce.InventoryStatusRow(
+                   v.cartId, v.cartName, v.productId, v.productName, v.stock, v.minStock,
+                   v.needsRestock, v.updatedAt)
+              from InventoryStatusView v
+             where v.needsRestock = true
+             order by v.cartName, v.productName""")
+    List<InventoryStatusRow> findNeedingRestock();
 }

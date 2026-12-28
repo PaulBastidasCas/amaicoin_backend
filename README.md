@@ -50,6 +50,15 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - El invitado recibe un `qrToken`: con él consulta su pedido en `GET /api/guest/orders/{qrToken}`. La PWA debe guardarlo.
 - Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
 
+## Atender en el carrito
+
+- Primero, el administrador crea la escuela, el carrito y sus franjas (`/api/admin/locations`, `/carts` y `/schedules`),
+  asigna un vendedor (`PUT /api/admin/carts/{id}/staff/{userId}`) y repone el stock
+  (`POST /api/admin/inventory/movements`).
+- El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
+  que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
+- Cada 5 minutos una tarea vence los pedidos que nadie retiró. Se apaga con `SCHEDULER_ENABLED=false`.
+
 ## Probar
 
 `./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación.

@@ -20,6 +20,8 @@ amaicoin:
     client-id: cliente-de-prueba
   mail:
     enabled: false
+  scheduler:                       # las pruebas llaman a cada tarea cuando la necesitan
+    enabled: false
   rate-limit:                      # todas las pruebas llaman desde la misma IP
     logins-per-minute: 100000
     links-per-hour: 100000

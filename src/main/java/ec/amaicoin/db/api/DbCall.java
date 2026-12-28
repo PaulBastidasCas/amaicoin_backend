@@ -56,6 +56,10 @@ final class DbCall {
         return jdbc.query(sql(), DataClassRowMapper.newInstance(registro), valores.toArray());
     }
 
+    <T> List<T> list(JdbcTemplate jdbc, RowMapper<T> fila) {
+        return jdbc.query(sql(), fila, valores.toArray());
+    }
+
     /** Para las que se llaman por lo que hacen, no por lo que devuelven. */
     void run(JdbcTemplate jdbc) {
         jdbc.query(sql(), fila -> { }, valores.toArray());

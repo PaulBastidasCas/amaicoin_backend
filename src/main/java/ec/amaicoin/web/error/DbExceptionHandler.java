@@ -29,7 +29,9 @@ public class DbExceptionHandler {
     /** Datos repetidos que la persona puede entender y corregir. */
     private static final Map<String, String> REPETIDOS = Map.of(
             "orders_receipt_sha256_key", "Esa captura ya se usó en otro pedido",
-            "uq_orders_deuna_reference", "Ese número de transacción ya está en otro pedido");
+            "uq_orders_deuna_reference", "Ese número de transacción ya está en otro pedido",
+            "ex_schedule_cart_overlap", "Ese carrito ya tiene otra franja a esa hora",
+            "uq_service_exception", "Ese día ya está marcado sin atención");
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
     public ResponseEntity<ProblemDetail> handle(Exception error) {

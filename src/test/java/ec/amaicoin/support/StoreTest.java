@@ -1,25 +1,41 @@
 package ec.amaicoin.support;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 
-/** Una escuela con un carrito que atiende mañana de 08:00 a 20:00, y agua a 0,75 en su inventario. */
+/** Una escuela con un carrito y agua a 0,75 en su inventario, y lo que hace falta para pedir y atender. */
 public abstract class StoreTest extends ApiTest {
 
     protected record Tienda(UUID escuela, UUID carrito, UUID turno, UUID producto, LocalDate dia, OffsetDateTime apertura) {
     }
 
+    /** Atiende mañana de 08:00 a 20:00. */
     protected static Tienda nuevaTienda(int existencias) throws SQLException {
+        return nuevaTienda(existencias, 1, "08:00", "20:00");
+    }
+
+    /** Atiende hoy, a cualquier hora. */
+    protected static Tienda tiendaAbierta(int existencias) throws SQLException {
+        return nuevaTienda(existencias, 0, "00:00", "23:59:59");
+    }
+
+    private static Tienda nuevaTienda(int existencias, int dias, String inicio, String fin) throws SQLException {
         try (Connection base = DriverManager.getConnection(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
             UUID admin = id(base, "SELECT id FROM users WHERE role = 'ADMIN'");
@@ -27,13 +43,13 @@ public abstract class StoreTest extends ApiTest {
             UUID escuela = id(base, "INSERT INTO locations (name) VALUES ('Escuela de prueba') RETURNING id");
             UUID carrito = id(base, "INSERT INTO carts (name) VALUES ('Carrito de prueba') RETURNING id");
             UUID turno = id(base, "INSERT INTO schedules (cart_id, location_id, slot_name, day_of_week, start_time, end_time)"
-                    + " VALUES (?, ?, 'Entrada', extract(isodow FROM fn_local_today() + 1), '08:00', '20:00') RETURNING id",
-                    carrito, escuela);
+                    + " VALUES (?, ?, 'Entrada', extract(isodow FROM fn_local_today() + ?), ?::time, ?::time) RETURNING id",
+                    carrito, escuela, dias, inicio, fin);
             UUID producto = id(base, "INSERT INTO products (name, price, type) VALUES ('Agua', 0.75, 'PHYSICAL') RETURNING id");
             id(base, "INSERT INTO cart_inventory (cart_id, product_id, min_stock) VALUES (?, ?, 1) RETURNING id", carrito, producto);
             texto(base, "SELECT fn_inventory_adjust(?, ?, ?, 'RESTOCK', 'prueba')::text", carrito, producto, existencias);
-            LocalDate dia = LocalDate.parse(texto(base, "SELECT (fn_local_today() + 1)::text"));
-            OffsetDateTime apertura = dia.atTime(8, 0).atZone(ZoneId.of("America/Guayaquil")).toOffsetDateTime();
+            LocalDate dia = LocalDate.parse(texto(base, "SELECT (fn_local_today() + ?)::text", dias));
+            OffsetDateTime apertura = dia.atTime(LocalTime.parse(inicio)).atZone(ZoneId.of("America/Guayaquil")).toOffsetDateTime();
             return new Tienda(escuela, carrito, turno, producto, dia, apertura);
         }
     }
@@ -50,6 +66,66 @@ public abstract class StoreTest extends ApiTest {
     /** Sin la declaración de edad, un estudiante no puede pedir. */
     protected void marcarCasilla(Dispositivo estudiante) throws Exception {
         api.perform(con(estudiante, put("/api/student/consents/DECLARACION_EDAD"))).andExpect(status().isNoContent());
+    }
+
+    /** Un vendedor asignado a ese carrito, con su sesión. */
+    protected Dispositivo nuevoVendedor(UUID carrito) throws Exception {
+        String unico = UUID.randomUUID().toString();
+        String email = unico + "@gmail.com";
+        UUID usuario = ingresar(unico, email).usuario();
+        comoAdministrador("SELECT role::text FROM fn_admin_set_user_role(?, 'VENDOR')", usuario);
+        comoAdministrador("INSERT INTO cart_staff (cart_id, user_id) VALUES (?, ?) RETURNING id", carrito, usuario);
+        return ingresar(unico, email);                  // el rol nuevo viene en el siguiente JWT
+    }
+
+    /** Un estudiante que ya marcó la casilla. */
+    protected Dispositivo clienteNuevo() throws Exception {
+        Dispositivo estudiante = nuevoEstudiante();
+        marcarCasilla(estudiante);
+        return estudiante;
+    }
+
+    /** Un pedido de agua, como lo envía la PWA. */
+    protected static String pedidoDeAgua(Tienda tienda, String pago, int cantidad, String clave) {
+        return """
+                {"paymentMethod":"%s","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
+                 "items":[{"productId":"%s","quantity":%d,"unitPrice":0.75}]}"""
+                .formatted(pago, clave, tienda.turno(), tienda.dia(), tienda.producto(), cantidad);
+    }
+
+    /** Un pedido en efectivo ya creado. Devuelve su id. */
+    protected String pedirEnEfectivo(Dispositivo estudiante, Tienda tienda, int cantidad) throws Exception {
+        return valor(api.perform(con(estudiante, conJson(post("/api/student/orders"),
+                        pedidoDeAgua(tienda, "CASH", cantidad, UUID.randomUUID().toString()))))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "id");
+    }
+
+    /** Un pedido de invitado pagado con DeUna, por validar. Devuelve su id. */
+    protected String pedirComoInvitado(Tienda tienda) throws Exception {
+        String qr = valor(api.perform(conCaptura("/api/guest/orders",
+                        pedidoDeAgua(tienda, "DEUNA", 1, UUID.randomUUID().toString()), captura()))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "qrToken");
+        return consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
+    }
+
+    protected static MockMultipartHttpServletRequestBuilder conCaptura(String ruta, String pedido, byte[] captura) {
+        return multipart(ruta)
+                .file(new MockMultipartFile("order", "", "application/json", pedido.getBytes(StandardCharsets.UTF_8)))
+                .file(new MockMultipartFile("receipt", "captura.png", "image/png", captura));
+    }
+
+    /** Distinta cada vez, porque la base no acepta dos iguales. */
+    protected static byte[] captura() {
+        return ("\u0089PNG\r\n\u001a\n" + UUID.randomUUID()).getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /** Cambia la fecha de un pedido sin pasar por las reglas de la base, como si hubiera pasado el tiempo. */
+    protected static void envejecer(String pedido, String cambio) throws SQLException {
+        try (Connection base = DriverManager.getConnection(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
+            texto(base, "SELECT set_config('session_replication_role', 'replica', false)");
+            texto(base, "UPDATE orders SET " + cambio + " WHERE id = ?::uuid RETURNING id", pedido);
+        }
     }
 
     private static UUID id(Connection base, String sql, Object... valores) throws SQLException {

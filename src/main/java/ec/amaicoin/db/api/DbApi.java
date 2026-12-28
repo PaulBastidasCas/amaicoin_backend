@@ -1,13 +1,17 @@
 package ec.amaicoin.db.api;
 
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
+import ec.amaicoin.domain.enums.CancelReason;
+import ec.amaicoin.domain.enums.InventoryReason;
 import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +40,9 @@ public class DbApi {
     public record CreatedOrder(UUID id, String qrToken, String receiptUrl) {
     }
 
+    public record StoredReceipt(UUID orderId, String url) {
+    }
+
     private final JdbcTemplate jdbc;
 
     public DbApi(JdbcTemplate jdbc) {
@@ -45,6 +52,11 @@ public class DbApi {
     /** La hora de la base. Los plazos se miden con ella y no con la de cada servidor. */
     public OffsetDateTime now() {
         return jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+    }
+
+    /** La fecha de hoy en Ecuador. */
+    public LocalDate today() {
+        return jdbc.queryForObject("SELECT fn_local_today()", LocalDate.class);
     }
 
     /** Un parámetro entero de app_settings. */
@@ -189,6 +201,75 @@ public class DbApi {
     /** Con el motivo que rige por defecto: lo pidió el cliente. */
     public void cancelOrder(UUID orderId) {
         DbCall.of("fn_cancel_order").with("p_order_id", orderId).run(jdbc);
+    }
+
+    public OrderTicketRow cancelOrder(UUID orderId, CancelReason reason) {
+        return DbCall.of("fn_cancel_order").with("p_order_id", orderId)
+                .withEnum("p_reason", "cancel_reason_enum", reason).list(jdbc, OrderTicketRow.class).getFirst();
+    }
+
+    /** Los pedidos del panel del vendedor que coinciden con un código o una cédula. */
+    public List<UUID> vendorFindOrders(String code, String cedula) {
+        return DbCall.of("fn_vendor_find_orders").withOptional("p_code", code).withOptional("p_cedula", cedula)
+                .list(jdbc, (fila, n) -> fila.getObject("order_id", UUID.class));
+    }
+
+    public OrderTicketRow dispatchOrder(UUID orderId, String code, UUID cartId) {
+        return DbCall.of("fn_dispatch_order").with("p_order_id", orderId).withOptional("p_code", code)
+                .withOptional("p_cart_id", cartId).list(jdbc, OrderTicketRow.class).getFirst();
+    }
+
+    public OrderTicketRow extendPickup(UUID orderId, LocalDate day, String note) {
+        return DbCall.of("fn_admin_extend_pickup").with("p_order_id", orderId).with("p_day", day)
+                .with("p_note", note).list(jdbc, OrderTicketRow.class).getFirst();
+    }
+
+    public UUID openCashSession(UUID scheduleId, BigDecimal openingAmount) {
+        return DbCall.of("fn_open_cash_session").with("p_schedule_id", scheduleId)
+                .with("p_opening_amount", openingAmount).one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+    }
+
+    public void closeCashSession(UUID sessionId, BigDecimal counted, BigDecimal unregisteredSales, String note) {
+        DbCall.of("fn_close_cash_session").with("p_session_id", sessionId).with("p_counted_amount", counted)
+                .with("p_direct_sales", unregisteredSales).withOptional("p_note", note).run(jdbc);
+    }
+
+    public void registerDirectSale(UUID sessionId, String itemsJson, String requestKey) {
+        DbCall.of("fn_register_direct_sale").with("p_session_id", sessionId).withCast("p_items", "jsonb", itemsJson)
+                .with("p_request_key", requestKey).run(jdbc);
+    }
+
+    public void voidDirectSale(UUID saleId, String note) {
+        DbCall.of("fn_void_direct_sale").with("p_sale_id", saleId).with("p_note", note).run(jdbc);
+    }
+
+    /** Aplica un movimiento de inventario y devuelve cuánto queda. */
+    public int adjustInventory(UUID cartId, UUID productId, int delta, InventoryReason reason, String note,
+            String requestKey) {
+        return DbCall.of("fn_inventory_adjust").with("p_cart_id", cartId).with("p_product_id", productId)
+                .with("p_delta", delta).withEnum("p_reason", "inventory_reason_enum", reason).with("p_note", note)
+                .with("p_request_key", requestKey).one(jdbc, (fila, n) -> fila.getInt(1));
+    }
+
+    /** Vence los pedidos fuera de plazo y las partidas sin terminar. */
+    public void closeFinishedShifts() {
+        jdbc.execute("CALL sp_close_finished_shifts()");
+    }
+
+    public void purgeSecurityData() {
+        jdbc.execute("CALL sp_purge_security_data()");
+    }
+
+    /** Las capturas cuyo plazo venció, de la más antigua a la más nueva. */
+    public List<StoredReceipt> receiptsToPurge(int limit) {
+        return DbCall.of("fn_receipts_to_purge").with("p_limit", limit).list(jdbc, (fila, n) ->
+                new StoredReceipt(fila.getObject("order_id", UUID.class), fila.getString("receipt_image_url")));
+    }
+
+    /** Confirma que esas capturas ya no existen. Queda solo su huella. */
+    public void markReceiptsPurged(List<UUID> orderIds) {
+        String ids = orderIds.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
+        DbCall.of("fn_mark_receipts_purged").withCast("p_order_ids", "uuid[]", ids).run(jdbc);
     }
 
     public void acceptLegalDocument(UUID userId, String code) {

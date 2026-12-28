@@ -79,5 +79,6 @@ amaicoin:
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria
-  scheduler:
+  scheduler:                       # con varias instancias, encendido en una sola
+    enabled: ${SCHEDULER_ENABLED:true}
     zone: ${SCHEDULER_ZONE:America/Guayaquil}
