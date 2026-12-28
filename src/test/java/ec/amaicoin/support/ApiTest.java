@@ -60,6 +60,14 @@ public abstract class ApiTest extends DatabaseTest {
         return ingresar(unico, unico + "@gmail.com");
     }
 
+    protected Dispositivo administrador() throws Exception {
+        return ingresar("google-del-admin", "admin.prueba@gmail.com");
+    }
+
+    protected static MockHttpServletRequestBuilder conJson(MockHttpServletRequestBuilder peticion, String json) {
+        return peticion.contentType(MediaType.APPLICATION_JSON).content(json);
+    }
+
     protected static MockHttpServletRequestBuilder renovacion(Cookie cookie) {
         return post("/api/auth/refresh").cookie(cookie).header(CABECERA, "pwa");
     }
@@ -73,7 +81,8 @@ public abstract class ApiTest extends DatabaseTest {
                 UUID.fromString(valor(respuesta, "id")));
     }
 
-    private static String valor(MockHttpServletResponse respuesta, String campo) throws Exception {
+    /** El primer valor de texto que tenga ese campo en la respuesta. */
+    protected static String valor(MockHttpServletResponse respuesta, String campo) throws Exception {
         Matcher texto = Pattern.compile("\"" + campo + "\"\\s*:\\s*\"([^\"]+)\"").matcher(respuesta.getContentAsString());
         if (!texto.find()) {
             throw new AssertionError("La respuesta no trae " + campo);

@@ -1,0 +1,178 @@
+package ec.amaicoin.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.startsWith;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import ec.amaicoin.support.StoreTest;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.ResultActions;
+
+/** RF-CAT-01, RF-CAT-02 y RF-PED-01: ver qué hay, pedir, cambiar y anular. */
+class StudentOrderTest extends StoreTest {
+
+    private Tienda tienda;
+    private Dispositivo ana;
+
+    @BeforeEach
+    void preparar() throws Exception {
+        tienda = nuevaTienda(5);
+        ana = nuevoEstudiante();
+    }
+
+    @Test
+    void sinCuentaSeVenLasEscuelasSusTurnosYElCatalogo() throws Exception {
+        api.perform(get("/api/public/locations")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id").value(hasItem(tienda.escuela().toString())));
+        api.perform(get("/api/public/locations/{id}/turns", tienda.escuela())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].scheduleId").value(tienda.turno().toString()))
+                .andExpect(jsonPath("$[0].serviceDate").value(tienda.dia().toString()))
+                .andExpect(jsonPath("$[0].startTime").value(startsWith("08:00")));
+        catalogo().andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productName").value("Agua"))
+                .andExpect(jsonPath("$[0].price").value(0.75))
+                .andExpect(jsonPath("$[0].availableStock").value(5));
+        api.perform(get("/api/student/digital-catalog")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void sinMarcarLaCasillaNoSePide() throws Exception {
+        pedir(ana, "CASH", 1, "0.75").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AP017"));
+        api.perform(con(ana, get("/api/student/consents"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("DECLARACION_EDAD"))
+                .andExpect(jsonPath("$[0].acceptedAt").isEmpty());
+        marcarCasilla(ana);
+        api.perform(con(ana, get("/api/student/consents"))).andExpect(jsonPath("$[0].acceptedAt").isNotEmpty());
+        pedir(ana, "CASH", 1, "0.75").andExpect(status().isCreated());
+    }
+
+    @Test
+    void unPedidoReservaElStockYRepetirloDevuelveElMismo() throws Exception {
+        marcarCasilla(ana);
+        String clave = UUID.randomUUID().toString();
+        MockHttpServletResponse creado = pedir(ana, "CASH", 2, "0.75", clave).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderCode").value(startsWith("ORD-")))
+                .andExpect(jsonPath("$.status").value("PENDING_CASH"))
+                .andExpect(jsonPath("$.totalAmount").value(1.5))
+                .andExpect(jsonPath("$.qrToken").isNotEmpty())
+                .andExpect(jsonPath("$.pickup.locationName").value("Escuela de prueba"))
+                .andExpect(jsonPath("$.pickup.slotName").value("Entrada"))
+                .andExpect(jsonPath("$.items[0].productName").value("Agua"))
+                .andExpect(jsonPath("$.items[0].quantity").value(2))
+                .andReturn().getResponse();
+        catalogo().andExpect(jsonPath("$[0].availableStock").value(3));
+
+        pedir(ana, "CASH", 2, "0.75", clave).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(valor(creado, "id")));
+        catalogo().andExpect(jsonPath("$[0].availableStock").value(3));
+        api.perform(con(ana, get("/api/student/orders"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].items.length()").value(1))
+                .andExpect(jsonPath("$.hasNext").value(false));
+    }
+
+    @Test
+    void siCambioElPrecioONoAlcanzaElStockNoSeCreaNada() throws Exception {
+        marcarCasilla(ana);
+        pedir(ana, "CASH", 1, "0.50").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
+        pedir(ana, "CASH", 6, "0.75").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP008"));
+        pedir(ana, "DEUNA", 1, "0.75").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RECEIPT_REQUIRED"));
+        pedir(ana, "CASH", 0, "0.75").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("items[0].quantity"));
+        api.perform(con(ana, get("/api/student/orders"))).andExpect(jsonPath("$.items.length()").value(0));
+        catalogo().andExpect(jsonPath("$[0].availableStock").value(5));
+    }
+
+    @Test
+    void unPedidoPorCobrarSeCambiaYSeAnula() throws Exception {
+        marcarCasilla(ana);
+        String pedido = valor(pedir(ana, "CASH", 1, "0.75").andReturn().getResponse(), "id");
+        String linea = "{\"productId\":\"%s\",\"quantity\":2,\"unitPrice\":0.75}".formatted(tienda.producto());
+        api.perform(con(ana, conJson(post("/api/student/orders/{id}/items", pedido), linea))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalAmount").value(2.25))
+                .andExpect(jsonPath("$.items.length()").value(2));
+
+        String sobrante = consultaComoPropietario(
+                "SELECT id FROM order_items WHERE order_id = '" + pedido + "' AND quantity = 1");
+        api.perform(con(ana, delete("/api/student/orders/{id}/items/{linea}", UUID.randomUUID(), sobrante)))
+                .andExpect(status().isNotFound());
+        api.perform(con(ana, delete("/api/student/orders/{id}/items/{linea}", pedido, sobrante))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalAmount").value(1.5));
+
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", pedido))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("CUSTOMER_REQUEST"));
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", pedido))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AP001"));
+        catalogo().andExpect(jsonPath("$[0].availableStock").value(5));
+    }
+
+    @Test
+    void nadieVeNiAnulaElPedidoDeOtro() throws Exception {
+        marcarCasilla(ana);
+        String pedido = valor(pedir(ana, "CASH", 1, "0.75").andReturn().getResponse(), "id");
+        Dispositivo eva = nuevoEstudiante();
+        api.perform(con(eva, get("/api/student/orders/{id}", pedido))).andExpect(status().isNotFound());
+        api.perform(con(eva, post("/api/student/orders/{id}/cancel", pedido))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("AP010"));
+        api.perform(con(ana, get("/api/student/orders/{id}", pedido))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING_CASH"));
+    }
+
+    @Test
+    void loDigitalPagadoConTiendaCoinSeEntregaAlInstante() throws Exception {
+        comoAdministrador("SELECT version::text FROM fn_publish_legal_document('REGLAMENTO_MONEDAS', 'Reglamento',"
+                + " 'https://amaicoin.example/reglamento', repeat('a', 64))");
+        comoAdministrador("SELECT fn_coin_admin_adjust(?, 2, 'prueba')::text", ana.usuario());
+        String prenda = comoAdministrador("INSERT INTO products (name, price, type, avatar_slot, avatar_asset_key) VALUES"
+                + " ('Gorra de prueba', 1.10, 'AVATAR_ITEM', 'HAT', 'gorra_' || floor(random() * 1e9)::bigint) RETURNING id");
+        marcarCasilla(ana);
+        api.perform(con(ana, put("/api/student/consents/REGLAMENTO_MONEDAS"))).andExpect(status().isNoContent());
+
+        api.perform(con(ana, get("/api/student/digital-catalog"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].productId").value(hasItem(prenda)));
+        String datos = """
+                {"paymentMethod":"STORE_COIN","requestKey":"%s","items":[{"productId":"%s","unitCoins":1}]}"""
+                .formatted(UUID.randomUUID(), prenda);
+        api.perform(con(ana, conJson(post("/api/student/orders"), datos))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("DELIVERED"))
+                .andExpect(jsonPath("$.totalCoins").value(1.0))
+                .andExpect(jsonPath("$.pickup").isEmpty());
+        assertThat(consultaComoPropietario("SELECT balance = 1 FROM coin_balances WHERE user_id = '" + ana.usuario() + "'"))
+                .isEqualTo("t");
+        api.perform(con(ana, get("/api/student/digital-catalog")))
+                .andExpect(jsonPath("$[?(@.productId == '" + prenda + "')]").isEmpty());
+    }
+
+    private ResultActions catalogo() throws Exception {
+        return api.perform(get("/api/public/catalog").param("locationId", tienda.escuela().toString())
+                .param("at", tienda.apertura().toString())).andExpect(status().isOk());
+    }
+
+    private void marcarCasilla(Dispositivo estudiante) throws Exception {
+        api.perform(con(estudiante, put("/api/student/consents/DECLARACION_EDAD"))).andExpect(status().isNoContent());
+    }
+
+    private ResultActions pedir(Dispositivo quien, String pago, int cantidad, String precio) throws Exception {
+        return pedir(quien, pago, cantidad, precio, UUID.randomUUID().toString());
+    }
+
+    private ResultActions pedir(Dispositivo quien, String pago, int cantidad, String precio, String clave) throws Exception {
+        String datos = """
+                {"paymentMethod":"%s","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
+                 "items":[{"productId":"%s","quantity":%d,"unitPrice":%s}]}"""
+                .formatted(pago, clave, tienda.turno(), tienda.dia(), tienda.producto(), cantidad, precio);
+        return api.perform(con(quien, conJson(post("/api/student/orders"), datos)));
+    }
+}

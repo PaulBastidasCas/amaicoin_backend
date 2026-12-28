@@ -1,7 +1,10 @@
 package ec.amaicoin.db.api;
 
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
+import ec.amaicoin.domain.enums.PaymentMethod;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -116,5 +119,44 @@ public class DbApi {
                 .one(jdbc, (fila, n) -> new SessionOwner(fila.getObject("id", UUID.class),
                         fila.getObject("user_id", UUID.class)));
         return sesion.sessionId() == null ? Optional.empty() : Optional.of(sesion);
+    }
+
+    /** @param at instante que se consulta; sin él, ahora */
+    public List<ActiveCatalogRow> activeCatalog(UUID locationId, OffsetDateTime at) {
+        return DbCall.of("fn_get_active_catalog").with("p_location_id", locationId).withOptional("p_at", at)
+                .list(jdbc, ActiveCatalogRow.class);
+    }
+
+    public List<DigitalCatalogRow> digitalCatalog() {
+        return DbCall.of("fn_get_digital_catalog").list(jdbc, DigitalCatalogRow.class);
+    }
+
+    /** Crea el pedido del actor, o devuelve el que ya hizo con esa clave. */
+    public UUID createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
+            LocalDate serviceDate) {
+        return DbCall.of("fn_create_order")
+                .withEnum("p_payment_method", "payment_method_enum", method)
+                .withCast("p_items", "jsonb", itemsJson)
+                .with("p_request_key", requestKey)
+                .withOptional("p_schedule_id", scheduleId)
+                .withOptional("p_service_date", serviceDate)
+                .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+    }
+
+    public void addOrderItem(UUID orderId, String itemJson) {
+        DbCall.of("fn_add_order_item").with("p_order_id", orderId).withCast("p_item", "jsonb", itemJson).run(jdbc);
+    }
+
+    public void removeOrderItem(UUID orderItemId) {
+        DbCall.of("fn_remove_order_item").with("p_order_item_id", orderItemId).run(jdbc);
+    }
+
+    /** Con el motivo que rige por defecto: lo pidió el cliente. */
+    public void cancelOrder(UUID orderId) {
+        DbCall.of("fn_cancel_order").with("p_order_id", orderId).run(jdbc);
+    }
+
+    public void acceptLegalDocument(UUID userId, String code) {
+        DbCall.of("fn_accept_legal_document").with("p_user_id", userId).with("p_code", code).run(jdbc);
     }
 }

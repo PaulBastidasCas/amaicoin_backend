@@ -226,7 +226,8 @@ class CatalogEntitiesTest extends EntityTest {
     void lasVistasSinClaveSeLeenComoRegistros() {
         UUID nadie = UUID.randomUUID();
         admin(() -> {
-            assertThat(ingresos.findBetween(LocalDate.now().minusDays(7), LocalDate.now())).isEmpty();
+            // Otras pruebas venden en la misma base: el año que viene todavía no hay ventas.
+            assertThat(ingresos.findBetween(LocalDate.now().plusYears(1), LocalDate.now().plusYears(2))).isEmpty();
             assertThat(rankingDeJuegos.findByGame("bloques")).isEmpty();
             assertThat(premios.findByUser(nadie, PageRequest.of(0, 20))).isEmpty();
             assertThat(descuadres.findMismatches()).isEmpty();

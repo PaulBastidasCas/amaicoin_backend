@@ -90,7 +90,7 @@ class GoogleLoginTest extends ApiTest {
     /** El rol ADMIN solo vale por el canal de administración: si la petición fuera por el otro, no vería su sesión. */
     @Test
     void elAdministradorEntraConGoogle() throws Exception {
-        Dispositivo admin = ingresar("google-del-admin", "admin.prueba@gmail.com");
+        Dispositivo admin = administrador();
         api.perform(con(admin, get("/api/account/sessions")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].current").isBoolean());

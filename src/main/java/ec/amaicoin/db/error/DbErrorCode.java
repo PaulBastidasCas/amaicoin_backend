@@ -65,6 +65,9 @@ public enum DbErrorCode {
     /** Cualquier otro error. */
     UNEXPECTED(HttpStatus.INTERNAL_SERVER_ERROR, "Ocurrió un error inesperado");
 
+    /** Serialización, interbloqueo y espera de un bloqueo. */
+    private static final Set<String> CHOQUES = Set.of("40001", "40P01", "55P03");
+
     private final HttpStatus status;
     private final String genericMessage;
     private final Set<String> sqlStates;
@@ -118,6 +121,12 @@ public enum DbErrorCode {
             }
         }
         return null;
+    }
+
+    /** Chocó con otra transacción y repetirla puede funcionar. */
+    public static boolean isConflict(Throwable error) {
+        SQLException sql = findSqlException(error);
+        return sql != null && CHOQUES.contains(String.valueOf(sql.getSQLState()));
     }
 
     private static DbErrorCode ofSql(SQLException error) {

@@ -1,0 +1,47 @@
+package ec.amaicoin.commerce.order.application;
+
+import ec.amaicoin.domain.entity.commerce.CustomerOrder;
+import ec.amaicoin.domain.entity.commerce.OrderItem;
+import ec.amaicoin.domain.enums.CancelReason;
+import ec.amaicoin.domain.enums.OrderStatus;
+import ec.amaicoin.domain.enums.PaymentMethod;
+import ec.amaicoin.domain.view.commerce.PlacedOrder;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Un pedido como lo ve su dueño. {@code qrToken} y {@code pickupCode} son secretos: con cualquiera de los dos se retira.
+ */
+public record OrderDetail(UUID id, String orderCode, OrderStatus status, PaymentMethod paymentMethod,
+        BigDecimal totalAmount, BigDecimal totalCoins, String qrToken, String pickupCode, OffsetDateTime createdAt,
+        LocalDate serviceDate, OffsetDateTime pickupUntil, Pickup pickup, CancelReason cancelReason,
+        OffsetDateTime refundedAt, List<Line> items) {
+
+    /** Dónde y cuándo se retira. Vacío si el pedido es solo digital. */
+    public record Pickup(String locationName, String cartName, String slotName, LocalTime startTime,
+            LocalTime endTime) {
+    }
+
+    public record Line(UUID id, UUID productId, String productName, int quantity, BigDecimal unitPrice,
+            BigDecimal unitCoins, BigDecimal lineTotal, boolean freeReward) {
+
+        static Line of(OrderItem linea) {
+            return new Line(linea.getId(), linea.getProductId(), linea.getProductName(), linea.getQuantity(),
+                    linea.getUnitPrice(), linea.getUnitCoins(), linea.getLineTotal(), linea.isFreeReward());
+        }
+    }
+
+    static OrderDetail of(PlacedOrder pedido, List<OrderItem> lineas) {
+        CustomerOrder o = pedido.order();
+        Pickup retiro = o.getScheduleId() == null ? null : new Pickup(pedido.locationName(), pedido.cartName(),
+                pedido.slotName(), pedido.startTime(), pedido.endTime());
+        return new OrderDetail(o.getId(), o.getOrderCode(), o.getStatus(), o.getPaymentMethod(), o.getTotalAmount(),
+                o.getTotalCoins(), o.getQrToken(), o.getPickupCode(), o.getCreatedAt(), o.getServiceDate(),
+                o.getPickupUntil(), retiro, o.getCancelReason(), o.getRefundedAt(),
+                lineas.stream().map(Line::of).toList());
+    }
+}

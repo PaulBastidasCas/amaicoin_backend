@@ -1,7 +1,7 @@
 # amaicoin-backend
 
 Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene la conexión con la base, las
-entidades, el ingreso con Google o con contraseña y las sesiones. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
+entidades, el ingreso, las sesiones, el catálogo y los pedidos del estudiante. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
