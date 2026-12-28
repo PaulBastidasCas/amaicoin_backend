@@ -1,5 +1,5 @@
 /**
  * Consultas y clientes propios de «Premios físicos».
- * <p>Sin nada por ahora.
+ * <p>Los premios físicos de un estudiante.
  */
 package ec.amaicoin.gamification.reward.infrastructure;

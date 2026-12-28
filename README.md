@@ -1,8 +1,8 @@
 # amaicoin-backend
 
 Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
-catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera y las promociones. Faltan
-los juegos y la administración de cuentas. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
+catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera, las promociones, los
+juegos, la ruleta y los rankings. Faltan el avatar, los referidos, el Pase y la administración de cuentas. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
@@ -58,6 +58,19 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Un pago de más de 5 TC responde 428 con `AP018` si falta el PIN: la PWA lo crea con `PUT /api/account/pin`, o lo pide y
   lo confirma con `POST /api/account/pin/confirm`, y repite el pedido con la misma clave.
 - `POST /api/auth/reset-pin` con `{"token", "pin"}` define otro PIN desde el enlace del correo.
+
+## Jugar
+
+- Los juegos nacen apagados y sus niveles, sin premio. El administrador los calibra en
+  `PUT /api/admin/games/{code}/levels` y los enciende en `PUT /api/admin/games/{code}`. El estudiante necesita haber
+  aceptado el reglamento.
+- La PWA empieza con `POST /api/student/games/{code}/sessions` y `{"level"}` opcional, y termina con
+  `POST /api/student/games/sessions/{id}/finish` y `{"won", "score", "heartsLeft", "details"}`. Si la página se cerró,
+  `GET /api/student/games/sessions/current` devuelve la partida en curso.
+- La base decide si se ganó: un puntaje imposible queda sin premio y aparece en `GET /api/admin/games/reports/sessions`.
+  Conviene revisarlo antes del cierre, que es el domingo a las 00:30.
+- La ruleta se gira con `POST /api/student/roulette/spin` y `{"extra": false}`; el sorteo ocurre en la base y la PWA solo
+  lo anima.
 
 ## Atender en el carrito
 

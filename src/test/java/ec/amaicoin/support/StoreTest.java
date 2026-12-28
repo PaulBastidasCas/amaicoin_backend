@@ -134,10 +134,15 @@ public abstract class StoreTest extends ApiTest {
 
     /** Cambia la fecha de un pedido sin pasar por las reglas de la base, como si hubiera pasado el tiempo. */
     protected static void envejecer(String pedido, String cambio) throws SQLException {
+        sinReglas("UPDATE orders SET " + cambio + " WHERE id = ?::uuid RETURNING id", pedido);
+    }
+
+    /** Ejecuta un cambio que devuelve algo, sin los triggers de la base. */
+    protected static void sinReglas(String sql, Object... valores) throws SQLException {
         try (Connection base = DriverManager.getConnection(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
             texto(base, "SELECT set_config('session_replication_role', 'replica', false)");
-            texto(base, "UPDATE orders SET " + cambio + " WHERE id = ?::uuid RETURNING id", pedido);
+            texto(base, sql, valores);
         }
     }
 

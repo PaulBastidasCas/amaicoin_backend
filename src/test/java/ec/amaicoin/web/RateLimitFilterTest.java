@@ -14,7 +14,7 @@ import org.springframework.web.servlet.ModelAndView;
 /** RF-AUT-03.12: cada IP tiene sus propios límites, y el de los enlaces no gasta el de los ingresos. */
 class RateLimitFilterTest {
 
-    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5),
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1),
             (peticion, respuesta, controlador, error) -> {
                 respuesta.setStatus(((ApiException) error).getStatus().value());
                 return new ModelAndView();

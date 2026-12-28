@@ -41,6 +41,10 @@ final class DbCall {
         return withCast(parametro, tipo, valor.name());
     }
 
+    DbCall withOptionalEnum(String parametro, String tipo, Enum<?> valor) {
+        return valor == null ? this : withEnum(parametro, tipo, valor);
+    }
+
     /** Para los tipos de PostgreSQL que Java envía como texto. */
     DbCall withCast(String parametro, String tipo, String valor) {
         return agregar(parametro, "?::" + tipo, valor);

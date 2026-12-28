@@ -80,6 +80,7 @@ amaicoin:
     links-per-hour: ${RATE_LIMIT_LINKS:5}
     guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
     requests-per-minute: ${RATE_LIMIT_REQUESTS:300}
+    codes-per-hour: ${RATE_LIMIT_CODES:20}      # este va por estudiante, no por IP
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria
