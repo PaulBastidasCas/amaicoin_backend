@@ -1,0 +1,101 @@
+package ec.amaicoin.security.pin.application;
+
+import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.domain.entity.security.AppUser;
+import ec.amaicoin.domain.enums.AuthTokenPurpose;
+import ec.amaicoin.domain.repository.security.AppUserRepository;
+import ec.amaicoin.security.auth.application.LinkMailer;
+import ec.amaicoin.security.auth.infrastructure.PasswordHasher;
+import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.support.ClientInfo;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * El PIN de la billetera (RF-AUT-05). Los intentos, el bloqueo y cuánto dura la confirmación los lleva la base; aquí solo
+ * se calcula y se compara el hash, fuera de las transacciones.
+ */
+@Service
+public class PinService {
+
+    private final DbApi db;
+    private final PasswordHasher hasher;
+    private final LinkMailer correos;
+    private final AppUserRepository usuarios;
+    private final TransactionTemplate transaccion;
+
+    public PinService(DbApi db, PasswordHasher hasher, LinkMailer correos, AppUserRepository usuarios,
+            TransactionTemplate transaccion) {
+        this.db = db;
+        this.hasher = hasher;
+        this.correos = correos;
+        this.usuarios = usuarios;
+        this.transaccion = transaccion;
+    }
+
+    @Transactional(readOnly = true)
+    public PinStatus status(UUID userId) {
+        DbApi.PinSecurity estado = db.walletSecurityStatus(userId);
+        return new PinStatus(estado.hasPin(), estado.pinLocked(), estado.stepUpUntil());
+    }
+
+    /** El primero exige haber ingresado hace poco; cambiarlo, haber confirmado el actual. */
+    public void set(UUID userId, String pin) {
+        PinPolicy.check(pin);
+        String hash = hasher.hash(pin);
+        transaccion.executeWithoutResult(estado -> db.authSetPin(userId, hash));
+    }
+
+    /** Comprueba el PIN y devuelve hasta cuándo vale la confirmación. */
+    public OffsetDateTime confirm(UUID userId, String pin, ClientInfo cliente) {
+        DbApi.PinMaterial guardado = transaccion.execute(estado -> db.authPinMaterial(userId));
+        switch (guardado.status()) {
+            case "NO_PIN" -> throw new ApiException(HttpStatus.PRECONDITION_REQUIRED, "AP018",
+                    "Primero crea el PIN de tu billetera");
+            case "LOCKED" -> throw bloqueado();
+            default -> { }
+        }
+        if (hasher.matches(pin, guardado.hash())) {
+            return transaccion.execute(estado -> db.authRegisterPinSuccess(userId));
+        }
+        // Se confirma antes de responder: el intento fallido queda contado.
+        DbApi.PinFailure fallo = transaccion.execute(estado -> registrarFallo(userId, cliente));
+        if (fallo.locked()) {
+            throw bloqueado();
+        }
+        throw new ApiException(HttpStatus.FORBIDDEN, "WRONG_PIN", fallo.attemptsLeft() == 1
+                ? "PIN incorrecto: te queda 1 intento" : "PIN incorrecto: te quedan " + fallo.attemptsLeft() + " intentos");
+    }
+
+    /** Envía a su correo un enlace para definir otro PIN. Si todavía no tiene uno, no llega nada. */
+    @Transactional
+    public void requestReset(UUID userId, ClientInfo cliente) {
+        String email = usuarios.findById(userId).map(AppUser::getEmail).orElseThrow();
+        db.authRequestLink(email, AuthTokenPurpose.PIN_RESET, cliente.ip())
+                .ifPresent(enlace -> correos.send(AuthTokenPurpose.PIN_RESET, enlace));
+    }
+
+    /** Si el PIN no sirve, el enlace no se gasta. */
+    public void reset(String token, String pin) {
+        PinPolicy.check(pin);
+        String hash = hasher.hash(pin);
+        transaccion.executeWithoutResult(estado -> db.authResetPin(token, hash));
+    }
+
+    private DbApi.PinFailure registrarFallo(UUID userId, ClientInfo cliente) {
+        DbApi.PinFailure fallo = db.authRegisterPinFailure(userId, cliente.ip());
+        if (fallo.unlockToken() != null) {
+            correos.send(AuthTokenPurpose.PIN_RESET, new DbApi.IssuedLink(userId, fallo.unlockToken()));
+        }
+        return fallo;
+    }
+
+    private static ApiException bloqueado() {
+        return new ApiException(HttpStatus.LOCKED, "AP019",
+                "Tu PIN está bloqueado: usa el enlace que enviamos a tu correo para definir otro");
+    }
+}

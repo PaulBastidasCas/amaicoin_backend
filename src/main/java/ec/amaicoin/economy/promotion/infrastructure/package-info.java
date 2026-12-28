@@ -1,5 +1,5 @@
 /**
  * Consultas y clientes propios de «Promociones».
- * <p>Sin nada por ahora.
+ * <p>Los productos de una promoción con lo vendido.
  */
 package ec.amaicoin.economy.promotion.infrastructure;

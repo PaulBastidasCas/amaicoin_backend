@@ -31,7 +31,8 @@ public class DbExceptionHandler {
             "orders_receipt_sha256_key", "Esa captura ya se usó en otro pedido",
             "uq_orders_deuna_reference", "Ese número de transacción ya está en otro pedido",
             "ex_schedule_cart_overlap", "Ese carrito ya tiene otra franja a esa hora",
-            "uq_service_exception", "Ese día ya está marcado sin atención");
+            "uq_service_exception", "Ese día ya está marcado sin atención",
+            "promotions_code_key", "Ya hay una promoción con ese código");
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
     public ResponseEntity<ProblemDetail> handle(Exception error) {

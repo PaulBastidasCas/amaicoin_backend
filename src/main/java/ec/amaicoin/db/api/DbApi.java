@@ -2,6 +2,7 @@ package ec.amaicoin.db.api;
 
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.enums.CancelReason;
+import ec.amaicoin.domain.enums.CoinReason;
 import ec.amaicoin.domain.enums.InventoryReason;
 import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
@@ -36,6 +37,18 @@ public class DbApi {
 
     /** Un enlace de un solo uso recién emitido. El token no se puede volver a leer. */
     public record IssuedLink(UUID userId, String token) {
+    }
+
+    /** {@code stepUpUntil} viene vacío si la confirmación ya venció. */
+    public record PinSecurity(boolean hasPin, boolean pinLocked, OffsetDateTime stepUpUntil) {
+    }
+
+    /** El hash viene solo si {@code status} es OK. */
+    public record PinMaterial(String status, String hash) {
+    }
+
+    /** {@code unlockToken} viene solo en el fallo que bloquea el PIN. */
+    public record PinFailure(int attemptsLeft, boolean locked, String unlockToken) {
     }
 
     public record CreatedOrder(UUID id, String qrToken, String receiptUrl) {
@@ -127,6 +140,37 @@ public class DbApi {
 
     public void authResetPassword(String token, String passwordHash) {
         DbCall.of("fn_auth_reset_password").with("p_token", token).with("p_new_hash", passwordHash).run(jdbc);
+    }
+
+    public PinSecurity walletSecurityStatus(UUID userId) {
+        return DbCall.of("fn_wallet_security_status").with("p_user_id", userId).list(jdbc, PinSecurity.class).getFirst();
+    }
+
+    public void authSetPin(UUID userId, String pinHash) {
+        DbCall.of("fn_auth_set_pin").with("p_user_id", userId).with("p_pin_hash", pinHash).run(jdbc);
+    }
+
+    /** Lo que hace falta para comparar el PIN. */
+    public PinMaterial authPinMaterial(UUID userId) {
+        return DbCall.of("fn_auth_pin_material").with("p_user_id", userId)
+                .one(jdbc, (fila, n) -> new PinMaterial(fila.getString("status"), fila.getString("pin_hash")));
+    }
+
+    /** Cuenta el fallo y, si toca, bloquea y emite el enlace para definir otro PIN. */
+    public PinFailure authRegisterPinFailure(UUID userId, String ip) {
+        return DbCall.of("fn_auth_register_pin_failure").with("p_user_id", userId).withInet("p_ip", ip)
+                .one(jdbc, (fila, n) -> new PinFailure(fila.getInt("attempts_left"), fila.getBoolean("locked"),
+                        fila.getString("unlock_token")));
+    }
+
+    /** Devuelve hasta cuándo vale la confirmación. */
+    public OffsetDateTime authRegisterPinSuccess(UUID userId) {
+        return DbCall.of("fn_auth_register_pin_success").with("p_user_id", userId)
+                .one(jdbc, (fila, n) -> fila.getObject(1, OffsetDateTime.class));
+    }
+
+    public void authResetPin(String token, String pinHash) {
+        DbCall.of("fn_auth_reset_pin").with("p_token", token).with("p_new_hash", pinHash).run(jdbc);
     }
 
     private Optional<IssuedLink> enlace(DbCall llamada, String columna) {
@@ -275,6 +319,30 @@ public class DbApi {
     public OrderTicketRow markPaymentMissing(UUID orderId, String note, boolean fake) {
         return DbCall.of("fn_mark_payment_missing").with("p_order_id", orderId).with("p_note", note)
                 .with("p_fake", fake).list(jdbc, OrderTicketRow.class).getFirst();
+    }
+
+    /** Regala o corrige TiendaCoin. Es falso si esa solicitud ya se había aplicado. */
+    public boolean adjustCoins(UUID userId, BigDecimal amount, String note, CoinReason reason, String requestKey) {
+        return DbCall.of("fn_coin_admin_adjust").with("p_user_id", userId).with("p_amount", amount)
+                .with("p_note", note).withEnum("p_reason", "coin_reason_enum", reason).with("p_request_key", requestKey)
+                .one(jdbc, (fila, n) -> fila.getBoolean(1));
+    }
+
+    /** Las promociones vigentes, con los cupos que le quedan al actor. */
+    public List<PromotionRow> promotions() {
+        return DbCall.of("fn_get_promotions").list(jdbc, PromotionRow.class);
+    }
+
+    /** Publica la versión siguiente y devuelve su número. */
+    public int publishLegalDocument(String code, String title, String url, String sha256) {
+        return DbCall.of("fn_publish_legal_document").with("p_code", code).with("p_title", title).with("p_url", url)
+                .with("p_sha256", sha256).one(jdbc, (fila, n) -> fila.getInt("version"));
+    }
+
+    /** Con 0 días levanta la pausa, y solo lo puede hacer un administrador. */
+    public OffsetDateTime pauseGamification(UUID userId, int days) {
+        return DbCall.of("fn_pause_gamification").with("p_user_id", userId).with("p_days", days)
+                .one(jdbc, (fila, n) -> fila.getObject("gamification_paused_until", OffsetDateTime.class));
     }
 
     /** Las capturas cuyo plazo venció, de la más antigua a la más nueva. */

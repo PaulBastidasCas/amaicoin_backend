@@ -85,6 +85,19 @@ public abstract class StoreTest extends ApiTest {
         return estudiante;
     }
 
+    /** Un estudiante que aceptó el reglamento y tiene ese saldo en TiendaCoin. */
+    protected Dispositivo clienteConMonedas(String saldo) throws Exception {
+        if ("0".equals(consultaComoPropietario("SELECT count(*) FROM legal_documents WHERE code = 'REGLAMENTO_MONEDAS'"))) {
+            comoAdministrador("SELECT version::text FROM fn_publish_legal_document('REGLAMENTO_MONEDAS', 'Reglamento',"
+                    + " 'https://example.com/reglamento', repeat('a', 64))");
+        }
+        Dispositivo estudiante = clienteNuevo();
+        api.perform(con(estudiante, put("/api/student/consents/REGLAMENTO_MONEDAS"))).andExpect(status().isNoContent());
+        comoAdministrador("SELECT fn_coin_admin_adjust(?, ?::numeric, 'Prueba', 'ADMIN_GRANT')::text",
+                estudiante.usuario(), saldo);
+        return estudiante;
+    }
+
     /** Un pedido de agua, como lo envía la PWA. */
     protected static String pedidoDeAgua(Tienda tienda, String pago, int cantidad, String clave) {
         return """

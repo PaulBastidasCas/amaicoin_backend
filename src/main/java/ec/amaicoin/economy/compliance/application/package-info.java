@@ -1,5 +1,5 @@
 /**
  * Servicios de «Reglamento y pausa», con sus transacciones.
- * <p>ConsentService y DocumentService.
+ * <p>ConsentService, DocumentService y PauseService.
  */
 package ec.amaicoin.economy.compliance.application;

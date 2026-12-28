@@ -2,9 +2,6 @@ package ec.amaicoin.files;
 
 import ec.amaicoin.web.error.ApiException;
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,11 +41,7 @@ public record ImageFile(byte[] bytes, MediaType type) {
 
     /** La huella que impide usar la misma captura en dos pedidos. */
     public String sha256() {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("Esta JVM no tiene SHA-256", ex);
-        }
+        return Sha256.of(bytes);
     }
 
     private static boolean contiene(byte[] bytes, int desde, byte[] firma) {

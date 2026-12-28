@@ -56,7 +56,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @Override
     protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException error,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        return handleExceptionInternal(error, problema(status, "FILE_TOO_LARGE", "La imagen pesa demasiado: el límite es 5 MB"),
+        return handleExceptionInternal(error, problema(status, "FILE_TOO_LARGE", "El archivo pesa demasiado: el límite es 5 MB"),
                 headers, status, request);
     }
 

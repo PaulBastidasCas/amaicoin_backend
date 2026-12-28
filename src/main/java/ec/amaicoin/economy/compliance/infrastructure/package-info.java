@@ -1,5 +1,5 @@
 /**
  * Consultas y clientes propios de «Reglamento y pausa».
- * <p>Huella SHA-256 del texto publicado.
+ * <p>La pausa vigente de un estudiante.
  */
 package ec.amaicoin.economy.compliance.infrastructure;

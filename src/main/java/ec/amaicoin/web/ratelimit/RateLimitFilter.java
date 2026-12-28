@@ -59,7 +59,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         rutas("/api/auth/register", "/api/auth/links")),
                 new Regla("ingresos", limites.loginsPerMinute(), Duration.ofMinutes(1),
                         rutas("/api/auth/google", "/api/auth/login", "/api/auth/verify-email", "/api/auth/reset-password",
-                                "/api/auth/unlock")),
+                                "/api/auth/unlock", "/api/auth/reset-pin")),
                 new Regla("pedidos de invitado", limites.guestOrdersPerHour(), Duration.ofHours(1),
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/guest/orders")),
                 new Regla("resto", limites.requestsPerMinute(), Duration.ofMinutes(1),
