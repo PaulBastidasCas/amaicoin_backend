@@ -2,7 +2,8 @@
 
 Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
 catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera, las promociones, los
-juegos, la ruleta y los rankings. Faltan el avatar, los referidos, el Pase y la administración de cuentas. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
+juegos, la ruleta, los rankings, el avatar y los referidos. Faltan el Pase y la administración de cuentas. Cada carpeta
+lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
@@ -71,6 +72,17 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   Conviene revisarlo antes del cierre, que es el domingo a las 00:30.
 - La ruleta se gira con `POST /api/student/roulette/spin` y `{"extra": false}`; el sorteo ocurre en la base y la PWA solo
   lo anima.
+
+## Vestir al personaje e invitar
+
+- `GET /api/student/avatar` devuelve las capas del avatar de atrás hacia adelante: la PWA las dibuja en ese orden, con los
+  nombres de `assets`. Ponerse y quitarse una prenda es `PUT` y `DELETE /api/student/avatar/items/{productId}`.
+- El personaje se cambia aparte, con `PUT /api/student/character` y `{"productId", "priceTc"}`. `priceTc` es el precio que
+  se le mostró: si ya es otro, responde `AP007` y no cobra.
+- Para el concurso del mes, `GET /api/student/avatar-contest/candidates` muestra a los demás estudiantes solo con su nombre
+  público y su avatar.
+- Quien fue invitado ingresa el código con `PUT /api/student/referral/referrer` y `{"code"}`, en sus primeros 7 días y
+  antes de su primera compra.
 
 ## Atender en el carrito
 

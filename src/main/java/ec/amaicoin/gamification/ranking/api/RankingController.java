@@ -36,4 +36,9 @@ public class RankingController {
     public List<PodiumRow> podiums(@RequestParam(required = false) String game) {
         return rankings.podiums(game);
     }
+
+    @GetMapping("/podiums/avatar")
+    public List<PodiumRow> avatarPodiums() {
+        return rankings.avatarPodiums();
+    }
 }

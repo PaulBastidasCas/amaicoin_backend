@@ -11,5 +11,8 @@ public interface UserAvatarEquippedRepository
 
     void delete(UserAvatarEquipped userAvatarEquipped);
 
+    /** Envía ya lo pendiente a la base. */
+    void flush();
+
     List<UserAvatarEquipped> findByUserId(UUID userId);
 }

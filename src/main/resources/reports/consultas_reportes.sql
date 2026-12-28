@@ -264,16 +264,18 @@ HAVING count(*) >= 20 AND count(*) FILTER (WHERE s.won) >= 0.95 * count(*)
  ORDER BY won DESC, u.full_name;
 
 -- name: avatar_por_capas
--- Avatar de un estudiante en orden de capas, de atrás hacia adelante (RF-AVA-01.7).
-SELECT s.code AS slot, s.max_items, s.sort_order,
+-- Avatar de uno o varios estudiantes en orden de capas, de atrás hacia adelante (RF-AVA-01.7).
+-- :usuarios es un arreglo de PostgreSQL con sus id: {id1,id2}.
+SELECT u.user_id, s.code AS slot, s.name AS slot_name, s.max_items, s.sort_order,
        COALESCE(array_agg(p.avatar_asset_key ORDER BY e.equipped_at) FILTER (WHERE p.id IS NOT NULL),
                 CASE WHEN s.default_asset_key IS NULL THEN ARRAY[]::varchar[] ELSE ARRAY[s.default_asset_key] END) AS assets
-  FROM avatar_slots s
-  LEFT JOIN user_avatar_equipped e ON e.slot = s.code AND e.user_id = CAST(:usuario AS uuid)
+  FROM unnest(CAST(:usuarios AS uuid[])) AS u (user_id)
+ CROSS JOIN avatar_slots s
+  LEFT JOIN user_avatar_equipped e ON e.slot = s.code AND e.user_id = u.user_id
   LEFT JOIN products p ON p.id = e.product_id
  WHERE s.is_active
- GROUP BY s.code, s.max_items, s.sort_order, s.default_asset_key
- ORDER BY s.sort_order;
+ GROUP BY u.user_id, s.code
+ ORDER BY u.user_id, s.sort_order, s.code;
 
 -- name: avance_pase
 -- Hasta qué nivel llegan los estudiantes en la temporada :temporada (su número), con y sin el Pase

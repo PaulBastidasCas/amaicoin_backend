@@ -422,6 +422,20 @@ public class DbApi {
                 .withOptional("p_reward_store_coin", storeCoin).list(jdbc, (fila, n) -> fila.getString(1));
     }
 
+    public List<CharacterRow> myCharacters() {
+        return DbCall.of("fn_my_characters").list(jdbc, CharacterRow.class);
+    }
+
+    /** @param priceTc el precio que vio el estudiante: si cambió, no se le cobra */
+    public CharacterChangeRow changeCharacter(UUID userId, UUID productId, BigDecimal priceTc) {
+        return DbCall.of("fn_change_character").with("p_user_id", userId).with("p_product_id", productId)
+                .with("p_price_tc", priceTc).list(jdbc, CharacterChangeRow.class).getFirst();
+    }
+
+    public void setReferrer(UUID userId, String referralCode) {
+        DbCall.of("fn_set_referrer").with("p_user_id", userId).with("p_referral_code", referralCode).run(jdbc);
+    }
+
     /** Regala un producto. Es falso si esa solicitud ya se había aplicado. */
     public boolean grantReward(UUID userId, UUID productId, int quantity, String note, String requestKey) {
         return DbCall.of("fn_admin_grant_reward").with("p_user_id", userId).with("p_product_id", productId)

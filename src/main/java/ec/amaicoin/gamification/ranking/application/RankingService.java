@@ -55,4 +55,9 @@ public class RankingService {
     public List<PodiumRow> podiums(String juego) {
         return podios.findLast(juego == null ? RankingKind.WEEKLY_POINTS : RankingKind.WEEKLY_GAME, juego);
     }
+
+    /** Los ganadores del concurso de avatares en los últimos meses. */
+    public List<PodiumRow> avatarPodiums() {
+        return podios.findLast(RankingKind.MONTHLY_AVATAR, null);
+    }
 }

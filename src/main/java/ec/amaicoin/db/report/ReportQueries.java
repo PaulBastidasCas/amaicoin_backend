@@ -11,6 +11,7 @@ import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.DataClassRowMapper;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -34,7 +35,11 @@ public class ReportQueries {
 
     /** Cada fila, en un registro con los nombres de las columnas. */
     public <T> List<T> list(String nombre, Class<T> registro, Map<String, ?> parametros) {
-        return jdbc.query(sql(nombre), parametros, DataClassRowMapper.newInstance(registro));
+        return list(nombre, DataClassRowMapper.newInstance(registro), parametros);
+    }
+
+    public <T> List<T> list(String nombre, RowMapper<T> fila, Map<String, ?> parametros) {
+        return jdbc.query(sql(nombre), parametros, fila);
     }
 
     /** Solo las filas cuya fecha, que es la primera columna, está entre las dos. De la más nueva a la más antigua. */
