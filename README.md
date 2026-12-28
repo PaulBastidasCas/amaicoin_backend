@@ -42,6 +42,14 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   `X-AmaiCoin-Client: pwa`.
 - Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar.
 
+## Pagar con DeUna
+
+- `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, reciben un `multipart/form-data` con dos partes:
+  `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
+  `Blob` con el tipo `application/json`.
+- El invitado recibe un `qrToken`: con él consulta su pedido en `GET /api/guest/orders/{qrToken}`. La PWA debe guardarlo.
+- Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
+
 ## Probar
 
 `./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación.
@@ -52,7 +60,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 |---|---|
 | `database` | `schema_v16.sql` (la fuente de la base), `crear_roles.sql` y `generar_migraciones.py` |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
-| `src/main/resources/db/migration` | Lo que aplica Flyway: V1, V2 y R |
+| `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
 | `src/test` | Las pruebas, con las mismas carpetas |
 
@@ -61,8 +69,8 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V3__agregar_columna.sql`.
-   Nunca edites V1 ni V2 después de instalar la base.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V4__agregar_columna.sql`.
+   Nunca edites uno que ya se aplicó.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.
 3. Ejecuta `./mvnw verify`.

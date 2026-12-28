@@ -12,6 +12,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -50,6 +51,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 .map(campo -> new FieldProblem(campo.getField(), campo.getDefaultMessage())).toList();
         cuerpo.setProperty("errors", campos);
         return handleExceptionInternal(error, cuerpo, headers, status, request);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException error,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        return handleExceptionInternal(error, problema(status, "FILE_TOO_LARGE", "La imagen pesa demasiado: el límite es 5 MB"),
+                headers, status, request);
     }
 
     @Override

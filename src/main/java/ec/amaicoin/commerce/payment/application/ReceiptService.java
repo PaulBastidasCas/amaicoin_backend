@@ -1,0 +1,97 @@
+package ec.amaicoin.commerce.payment.application;
+
+import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
+import ec.amaicoin.domain.entity.commerce.CustomerOrder;
+import ec.amaicoin.domain.enums.ReceiptClaimStatus;
+import ec.amaicoin.domain.repository.commerce.AdminPendingVerificationsRepository;
+import ec.amaicoin.domain.repository.commerce.AdminReceiptClaimsRepository;
+import ec.amaicoin.domain.repository.commerce.CustomerOrderRepository;
+import ec.amaicoin.domain.repository.commerce.UserRejectedReceiptsRepository;
+import ec.amaicoin.files.FileStorage;
+import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.support.PageResponse;
+import java.time.Duration;
+import java.util.UUID;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Los comprobantes de DeUna (RF-PAG-01 y RF-PAG-04): el administrador los valida, los rechaza y responde los reclamos.
+ * Las consecuencias, como entregar lo digital o suspender la transferencia, las aplica la base.
+ */
+@Service
+@DbRetry
+@Transactional
+public class ReceiptService {
+
+    /** RF-PAG-01.12. */
+    private static final Duration VIGENCIA_DEL_ENLACE = Duration.ofSeconds(60);
+
+    private final DbApi db;
+    private final FileStorage archivos;
+    private final CustomerOrderRepository pedidos;
+    private final AdminPendingVerificationsRepository pendientes;
+    private final AdminReceiptClaimsRepository reclamos;
+    private final UserRejectedReceiptsRepository rechazados;
+
+    public ReceiptService(DbApi db, FileStorage archivos, CustomerOrderRepository pedidos,
+            AdminPendingVerificationsRepository pendientes, AdminReceiptClaimsRepository reclamos,
+            UserRejectedReceiptsRepository rechazados) {
+        this.db = db;
+        this.archivos = archivos;
+        this.pedidos = pedidos;
+        this.pendientes = pendientes;
+        this.reclamos = reclamos;
+        this.rechazados = rechazados;
+    }
+
+    /** Los que esperan validación, del más antiguo al más nuevo. */
+    @Transactional(readOnly = true)
+    public PageResponse<PendingReceipt> pending(Pageable pagina) {
+        return PageResponse.of(pendientes.findAllByOrderByCreatedAt(pagina), PendingReceipt::of);
+    }
+
+    @Transactional(readOnly = true)
+    public ReceiptLink link(UUID orderId) {
+        String direccion = pedidos.findById(orderId).map(CustomerOrder::getReceiptImageUrl).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "RECEIPT_NOT_FOUND", "Ese pedido no tiene una captura guardada"));
+        return new ReceiptLink(archivos.receiptLink(direccion, VIGENCIA_DEL_ENLACE), VIGENCIA_DEL_ENLACE.toSeconds());
+    }
+
+    public void validate(UUID orderId, String referencia) {
+        db.validateDeunaPayment(orderId, referencia);
+    }
+
+    /** @param falso si cuenta como comprobante falso; una foto borrosa o equivocada, no */
+    public void reject(UUID orderId, boolean falso) {
+        db.rejectDeunaReceipt(orderId, falso);
+    }
+
+    /** Los abiertos, del más antiguo al más nuevo, o los ya respondidos, del último al primero. */
+    @Transactional(readOnly = true)
+    public PageResponse<ClaimSummary> claims(boolean abiertos, Pageable pagina) {
+        return PageResponse.of(abiertos ? reclamos.findByStatusOrderByCreatedAt(ReceiptClaimStatus.OPEN, pagina)
+                : reclamos.findByStatusNotOrderByResolvedAtDesc(ReceiptClaimStatus.OPEN, pagina), ClaimSummary::of);
+    }
+
+    public void resolve(UUID claimId, ReceiptClaimStatus resultado, String respuesta, String referencia) {
+        db.resolveReceiptClaim(claimId, resultado, respuesta, referencia);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<RejectedReceipt> rejected(UUID userId, Pageable pagina) {
+        return PageResponse.of(rechazados.findByUserIdOrderByRejectedAtDesc(userId, pagina), RejectedReceipt::of);
+    }
+
+    /** Repetirlo mientras está abierto no crea otro. */
+    public void claim(UUID orderId, String referencia, String mensaje) {
+        db.openReceiptClaim(orderId, referencia, mensaje);
+    }
+
+    public void claimAsGuest(String qrToken, String referencia) {
+        db.openGuestReceiptClaim(qrToken, referencia);
+    }
+}

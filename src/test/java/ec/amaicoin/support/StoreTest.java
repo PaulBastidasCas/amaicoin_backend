@@ -1,5 +1,8 @@
 package ec.amaicoin.support;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -42,6 +45,11 @@ public abstract class StoreTest extends ApiTest {
             texto(base, "SELECT set_config('app.user_id', (SELECT id::text FROM users WHERE role = 'ADMIN'), false)");
             return texto(base, sql, valores);
         }
+    }
+
+    /** Sin la declaración de edad, un estudiante no puede pedir. */
+    protected void marcarCasilla(Dispositivo estudiante) throws Exception {
+        api.perform(con(estudiante, put("/api/student/consents/DECLARACION_EDAD"))).andExpect(status().isNoContent());
     }
 
     private static UUID id(Connection base, String sql, Object... valores) throws SQLException {

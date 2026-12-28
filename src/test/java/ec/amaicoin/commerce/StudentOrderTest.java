@@ -160,10 +160,6 @@ class StudentOrderTest extends StoreTest {
                 .param("at", tienda.apertura().toString())).andExpect(status().isOk());
     }
 
-    private void marcarCasilla(Dispositivo estudiante) throws Exception {
-        api.perform(con(estudiante, put("/api/student/consents/DECLARACION_EDAD"))).andExpect(status().isNoContent());
-    }
-
     private ResultActions pedir(Dispositivo quien, String pago, int cantidad, String precio) throws Exception {
         return pedir(quien, pago, cantidad, precio, UUID.randomUUID().toString());
     }

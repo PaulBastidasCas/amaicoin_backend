@@ -1,14 +1,17 @@
 package ec.amaicoin.commerce.order.api;
 
+import ec.amaicoin.commerce.order.application.CheckoutService;
 import ec.amaicoin.commerce.order.application.NewOrder;
 import ec.amaicoin.commerce.order.application.OrderDetail;
 import ec.amaicoin.commerce.order.application.OrderLine;
 import ec.amaicoin.commerce.order.application.OrderService;
+import ec.amaicoin.files.ImageFile;
 import ec.amaicoin.web.support.CurrentSession;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,23 +20,36 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/student/orders")
 public class OrderController {
 
+    private final CheckoutService caja;
     private final OrderService pedidos;
 
-    public OrderController(OrderService pedidos) {
+    public OrderController(CheckoutService caja, OrderService pedidos) {
+        this.caja = caja;
         this.pedidos = pedidos;
     }
 
-    @PostMapping
+    /** En efectivo o con TiendaCoin. */
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public OrderDetail create(@Valid @RequestBody NewOrder datos, JwtAuthenticationToken sesion) {
-        return pedidos.create(usuario(sesion), datos);
+        return caja.student(usuario(sesion), datos, null);
+    }
+
+    /** Con DeUna: la parte «order» lleva el pedido en JSON, y «receipt», la captura. */
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderDetail createWithReceipt(@Valid @RequestPart("order") NewOrder datos,
+            @RequestPart("receipt") MultipartFile captura, JwtAuthenticationToken sesion) {
+        return caja.student(usuario(sesion), datos, ImageFile.of(captura));
     }
 
     @GetMapping

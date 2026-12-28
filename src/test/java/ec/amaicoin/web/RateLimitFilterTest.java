@@ -14,7 +14,7 @@ import org.springframework.web.servlet.ModelAndView;
 /** RF-AUT-03.12: cada IP tiene sus propios límites, y el de los enlaces no gasta el de los ingresos. */
 class RateLimitFilterTest {
 
-    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 5),
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5),
             (peticion, respuesta, controlador, error) -> {
                 respuesta.setStatus(((ApiException) error).getStatus().value());
                 return new ModelAndView();
@@ -39,6 +39,13 @@ class RateLimitFilterTest {
         assertThat(llamar("/api/auth/register", "10.0.0.3").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/auth/links", "10.0.0.3").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/auth/register", "10.0.0.3").getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void unInvitadoPideDeAPocoPeroConsultaCuandoQuiera() throws Exception {
+        assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(429);
+        assertThat(llamar("/api/guest/orders/abc/claim", "10.0.0.5").getStatus()).isEqualTo(200);
     }
 
     @Test

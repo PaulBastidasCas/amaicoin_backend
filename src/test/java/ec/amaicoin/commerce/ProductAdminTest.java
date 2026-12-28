@@ -1,6 +1,8 @@
 package ec.amaicoin.commerce;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import ec.amaicoin.support.ApiTest;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
 /** RF-OPE-02: el administrador crea y edita productos, y nadie pisa el cambio de otro. */
 class ProductAdminTest extends ApiTest {
@@ -51,6 +54,19 @@ class ProductAdminTest extends ApiTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_DATA"));
         }
+    }
+
+    @Test
+    void laImagenSeSubeAparteYDevuelveSuDireccion() throws Exception {
+        MockMultipartFile imagen = new MockMultipartFile("image", "agua.png", "image/png",
+                new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1});
+        api.perform(multipart("/api/admin/products/images").file(imagen)
+                        .header("Authorization", "Bearer " + administrador().jwt()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.url").value(startsWith("https://")));
+        api.perform(multipart("/api/admin/products/images").file(imagen)
+                        .header("Authorization", "Bearer " + nuevoEstudiante().jwt()))
+                .andExpect(status().isForbidden());
     }
 
     @Test

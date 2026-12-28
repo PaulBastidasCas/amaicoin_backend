@@ -1,9 +1,9 @@
 package ec.amaicoin.commerce.order.application;
 
+import ec.amaicoin.commerce.payment.application.PreparedPayment;
 import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
-import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.domain.repository.commerce.CustomerOrderRepository;
 import ec.amaicoin.domain.repository.commerce.OrderItemRepository;
 import ec.amaicoin.domain.view.commerce.PlacedOrder;
@@ -38,14 +38,11 @@ public class OrderService {
         this.lineas = lineas;
     }
 
-    public OrderDetail create(UUID userId, NewOrder nuevo) {
-        if (nuevo.paymentMethod() == PaymentMethod.DEUNA) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "RECEIPT_REQUIRED",
-                    "Para pagar con DeUna adjunta la captura de la transferencia");
-        }
-        UUID id = db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()), nuevo.requestKey(),
-                nuevo.scheduleId(), nuevo.serviceDate());
-        return leer(userId, id);
+    /** Lo llama {@link CheckoutService}, que antes prepara el pago. */
+    public Placed<OrderDetail> create(UUID userId, NewOrder nuevo, PreparedPayment pago) {
+        DbApi.CreatedOrder creado = db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()),
+                nuevo.requestKey(), nuevo.scheduleId(), nuevo.serviceDate(), pago.receiptUrl(), pago.receiptSha256());
+        return new Placed<>(leer(userId, creado.id()), creado.receiptUrl());
     }
 
     @Transactional(readOnly = true)

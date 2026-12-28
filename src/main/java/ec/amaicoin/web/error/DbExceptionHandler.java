@@ -3,6 +3,7 @@ package ec.amaicoin.web.error;
 import ec.amaicoin.db.error.DbErrorCode;
 import jakarta.persistence.PersistenceException;
 import java.sql.SQLException;
+import java.util.Map;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
 import org.slf4j.Logger;
@@ -25,6 +26,11 @@ public class DbExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(DbExceptionHandler.class);
 
+    /** Datos repetidos que la persona puede entender y corregir. */
+    private static final Map<String, String> REPETIDOS = Map.of(
+            "orders_receipt_sha256_key", "Esa captura ya se usó en otro pedido",
+            "uq_orders_deuna_reference", "Ese número de transacción ya está en otro pedido");
+
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
     public ResponseEntity<ProblemDetail> handle(Exception error) {
         DbErrorCode codigo = DbErrorCode.of(error);
@@ -41,11 +47,13 @@ public class DbExceptionHandler {
 
     /** Solo los AP0NN muestran el mensaje de la base: los demás nombran tablas y columnas. */
     private static String mensaje(DbErrorCode codigo, Exception error) {
-        if (codigo.isBusinessRule() && DbErrorCode.findSqlException(error) instanceof PSQLException sql) {
-            ServerErrorMessage detalle = sql.getServerErrorMessage();
-            if (detalle != null && detalle.getMessage() != null) {
-                return detalle.getMessage();
-            }
+        ServerErrorMessage detalle = DbErrorCode.findSqlException(error) instanceof PSQLException sql
+                ? sql.getServerErrorMessage() : null;
+        if (detalle != null && codigo.isBusinessRule() && detalle.getMessage() != null) {
+            return detalle.getMessage();
+        }
+        if (detalle != null && codigo == DbErrorCode.DUPLICATE && detalle.getConstraint() != null) {
+            return REPETIDOS.getOrDefault(detalle.getConstraint(), codigo.genericMessage());
         }
         return codigo.genericMessage();
     }

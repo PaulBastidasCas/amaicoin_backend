@@ -18,6 +18,8 @@ amaicoin:
       password: ${DB_ADMIN_PASSWORD:amaicoin_dev_admin}
   jwt:
     generate-if-missing: true
+  cloudinary:
+    simulate: true
   session:
     cookie-name: amaicoin_refresh
     cookie-secure: false

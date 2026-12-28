@@ -13,6 +13,10 @@ spring:
     hikari:
       pool-name: comun
       maximum-pool-size: ${DB_POOL_SIZE:8}
+  servlet:
+    multipart:                     # una captura de pantalla pesa mucho menos
+      max-file-size: 5MB
+      max-request-size: 6MB
   jpa:
     open-in-view: false            # fuera de una transacción no hay actor
     hibernate:
@@ -70,8 +74,10 @@ amaicoin:
   rate-limit:                      # por IP: en la red Wi-Fi de una escuela, todos comparten la misma
     logins-per-minute: ${RATE_LIMIT_LOGINS:10}
     links-per-hour: ${RATE_LIMIT_LINKS:5}
+    guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
     requests-per-minute: ${RATE_LIMIT_REQUESTS:300}
   cloudinary:
     url: ${CLOUDINARY_URL:}
+    simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria
   scheduler:
     zone: ${SCHEDULER_ZONE:America/Guayaquil}

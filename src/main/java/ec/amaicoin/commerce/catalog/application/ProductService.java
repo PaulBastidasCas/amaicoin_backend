@@ -3,6 +3,8 @@ package ec.amaicoin.commerce.catalog.application;
 import ec.amaicoin.domain.entity.commerce.Product;
 import ec.amaicoin.domain.enums.ProductType;
 import ec.amaicoin.domain.repository.commerce.ProductRepository;
+import ec.amaicoin.files.FileStorage;
+import ec.amaicoin.files.ImageFile;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.PageResponse;
 import java.util.Objects;
@@ -10,6 +12,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** El catálogo del administrador (RF-OPE-02). Un producto no se borra: se desactiva. */
@@ -18,9 +21,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProductService {
 
     private final ProductRepository productos;
+    private final FileStorage archivos;
 
-    public ProductService(ProductRepository productos) {
+    public ProductService(ProductRepository productos, FileStorage archivos) {
         this.productos = productos;
+        this.archivos = archivos;
+    }
+
+    /** Guarda una imagen pública y devuelve la dirección que va en el producto. No toca la base. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public String uploadImage(ImageFile imagen) {
+        return archivos.saveProductImage(imagen);
     }
 
     /** @param tipo solo los de ese tipo; sin él, todos */

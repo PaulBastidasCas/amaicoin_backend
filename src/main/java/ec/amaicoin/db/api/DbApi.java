@@ -2,6 +2,7 @@ package ec.amaicoin.db.api;
 
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.enums.PaymentMethod;
+import ec.amaicoin.domain.enums.ReceiptClaimStatus;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -30,6 +31,9 @@ public class DbApi {
 
     /** Un enlace de un solo uso recién emitido. El token no se puede volver a leer. */
     public record IssuedLink(UUID userId, String token) {
+    }
+
+    public record CreatedOrder(UUID id, String qrToken, String receiptUrl) {
     }
 
     private final JdbcTemplate jdbc;
@@ -131,16 +135,47 @@ public class DbApi {
         return DbCall.of("fn_get_digital_catalog").list(jdbc, DigitalCatalogRow.class);
     }
 
-    /** Crea el pedido del actor, o devuelve el que ya hizo con esa clave. */
-    public UUID createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
-            LocalDate serviceDate) {
+    /** Crea el pedido del actor, o de un invitado si no hay actor. Con una clave repetida devuelve el que ya existe. */
+    public CreatedOrder createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
+            LocalDate serviceDate, String receiptUrl, String receiptSha256) {
         return DbCall.of("fn_create_order")
                 .withEnum("p_payment_method", "payment_method_enum", method)
                 .withCast("p_items", "jsonb", itemsJson)
                 .with("p_request_key", requestKey)
                 .withOptional("p_schedule_id", scheduleId)
                 .withOptional("p_service_date", serviceDate)
-                .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+                .withOptional("p_receipt_image_url", receiptUrl)
+                .withOptional("p_receipt_sha256", receiptSha256)
+                .one(jdbc, (fila, n) -> new CreatedOrder(fila.getObject("id", UUID.class), fila.getString("qr_token"),
+                        fila.getString("receipt_image_url")));
+    }
+
+    /** El pedido de un invitado, por el secreto de su QR. */
+    public Optional<GuestOrderRow> guestOrder(String qrToken) {
+        return DbCall.of("fn_guest_order").with("p_qr_token", qrToken).list(jdbc, GuestOrderRow.class).stream().findFirst();
+    }
+
+    public void validateDeunaPayment(UUID orderId, String reference) {
+        DbCall.of("fn_validate_deuna_payment").with("p_order_id", orderId).with("p_deuna_reference", reference).run(jdbc);
+    }
+
+    public void rejectDeunaReceipt(UUID orderId, boolean fake) {
+        DbCall.of("fn_reject_deuna_receipt").with("p_order_id", orderId).with("p_fake", fake).run(jdbc);
+    }
+
+    public void openReceiptClaim(UUID orderId, String reference, String message) {
+        DbCall.of("fn_open_receipt_claim").with("p_order_id", orderId).withOptional("p_reference", reference)
+                .withOptional("p_message", message).run(jdbc);
+    }
+
+    public void openGuestReceiptClaim(String qrToken, String reference) {
+        DbCall.of("fn_open_receipt_claim").with("p_qr_token", qrToken).withOptional("p_reference", reference).run(jdbc);
+    }
+
+    public void resolveReceiptClaim(UUID claimId, ReceiptClaimStatus outcome, String answer, String reference) {
+        DbCall.of("fn_resolve_receipt_claim").with("p_claim_id", claimId)
+                .withEnum("p_outcome", "receipt_claim_status_enum", outcome).with("p_answer", answer)
+                .withOptional("p_reference", reference).run(jdbc);
     }
 
     public void addOrderItem(UUID orderId, String itemJson) {
