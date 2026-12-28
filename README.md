@@ -2,8 +2,8 @@
 
 Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
 catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera, las promociones, los
-juegos, la ruleta, los rankings, el avatar, los referidos y el Pase. Falta la administración de cuentas. Cada carpeta
-lleva un `package-info.java` que dice qué va en ella.
+juegos, la ruleta, los rankings, el avatar, los referidos, el Pase y la administración de cuentas. Faltan los parámetros
+y la rentabilidad. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
@@ -97,11 +97,23 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 ## Atender en el carrito
 
 - Primero, el administrador crea la escuela, el carrito y sus franjas (`/api/admin/locations`, `/carts` y `/schedules`),
-  asigna un vendedor (`PUT /api/admin/carts/{id}/staff/{userId}`) y repone el stock
+  crea al vendedor (`POST /api/admin/staff`) y lo asigna (`PUT /api/admin/carts/{id}/staff/{userId}`), y repone el stock
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
 - Cada 5 minutos una tarea vence los pedidos que nadie retiró. Se apaga con `SCHEDULER_ENABLED=false`.
+
+## Administrar las cuentas
+
+- `POST /api/admin/staff` con `{"email", "fullName", "role"}` crea un `VENDOR` o un `ADMIN`. Al vendedor le llega un enlace
+  para elegir contraseña; con Gmail también entra directo con Google. Un administrador entra solo con Google, así que su
+  correo debe ser de Gmail o de Google Workspace.
+- Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
+  `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
+- `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
+- Si alguien pide que borren sus datos, mira lo pendiente en `GET /api/admin/privacy/{userId}` y elimínalos con
+  `POST /api/admin/privacy/{userId}/anonymize`. **No se puede deshacer.** Sus pedidos quedan en la contabilidad, sin su
+  nombre.
 
 ## Probar
 

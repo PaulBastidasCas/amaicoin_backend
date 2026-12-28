@@ -9,6 +9,7 @@ import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.domain.enums.RankingKind;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
 import ec.amaicoin.domain.enums.RefundMethod;
+import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.domain.enums.WalletCurrency;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -147,6 +148,47 @@ public class DbApi {
 
     public void authResetPassword(String token, String passwordHash) {
         DbCall.of("fn_auth_reset_password").with("p_token", token).with("p_new_hash", passwordHash).run(jdbc);
+    }
+
+    /** Cierra las demás sesiones del usuario. Sin {@code keepSessionId}, también la de este dispositivo. */
+    public void authChangePassword(UUID userId, String passwordHash, UUID keepSessionId) {
+        DbCall.of("fn_auth_change_password").with("p_user_id", userId).with("p_new_hash", passwordHash)
+                .withOptional("p_keep_session_id", keepSessionId).run(jdbc);
+    }
+
+    public void authLinkGoogle(UUID userId, String googleSub, String email, boolean emailVerified) {
+        DbCall.of("fn_auth_link_google").with("p_user_id", userId).with("p_google_sub", googleSub)
+                .with("p_email", email).with("p_email_verified", emailVerified).run(jdbc);
+    }
+
+    public UUID createUser(String email, String fullName, UserRole role) {
+        return DbCall.of("fn_admin_create_user").with("p_email", email).with("p_full_name", fullName)
+                .withEnum("p_role", "user_role_enum", role)
+                .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+    }
+
+    public void setUserRole(UUID userId, UserRole role) {
+        DbCall.of("fn_admin_set_user_role").with("p_user_id", userId).withEnum("p_role", "user_role_enum", role)
+                .run(jdbc);
+    }
+
+    public void setUserActive(UUID userId, boolean active) {
+        DbCall.of("fn_admin_set_user_active").with("p_user_id", userId).with("p_active", active).run(jdbc);
+    }
+
+    /** Desbloquea la contraseña y el PIN. */
+    public void unlockCredentials(UUID userId) {
+        DbCall.of("fn_admin_unlock_credentials").with("p_user_id", userId).run(jdbc);
+    }
+
+    /** Levanta el bloqueo para pedir y las dos suspensiones de pago. */
+    public void unblockUser(UUID userId) {
+        DbCall.of("fn_unblock_user").with("p_user_id", userId).run(jdbc);
+    }
+
+    /** @param balanceNote cómo se liquidó su saldo; hace falta solo si le quedan monedas */
+    public void anonymizeUser(UUID userId, String balanceNote) {
+        DbCall.of("fn_anonymize_user").with("p_user_id", userId).withOptional("p_balance_note", balanceNote).run(jdbc);
     }
 
     public PinSecurity walletSecurityStatus(UUID userId) {

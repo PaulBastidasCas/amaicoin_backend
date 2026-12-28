@@ -34,7 +34,9 @@ public class DbExceptionHandler {
             "uq_service_exception", "Ese día ya está marcado sin atención",
             "promotions_code_key", "Ya hay una promoción con ese código",
             "uq_vote_target_month", "Ya votaste por ese avatar este mes",
-            "uq_avatar_equipped", "Ya llevas puesta esa prenda");
+            "uq_avatar_equipped", "Ya llevas puesta esa prenda",
+            "uq_users_email_lower", "Ya hay una cuenta con ese correo: búscala y cámbiale el rol",
+            "users_cedula_key", "Esa cédula ya está registrada en otra cuenta: habla con el administrador");
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
     public ResponseEntity<ProblemDetail> handle(Exception error) {

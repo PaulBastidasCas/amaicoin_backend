@@ -1,0 +1,133 @@
+package ec.amaicoin.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import ec.amaicoin.support.CorreosDePrueba;
+import ec.amaicoin.support.FakeGoogle;
+import ec.amaicoin.support.StoreTest;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.web.servlet.ResultActions;
+
+/** RF-AUT-02: crear al personal, cambiar roles, desactivar y desbloquear cuentas, y ver quién hizo cada cambio. */
+class StaffTest extends StoreTest {
+
+    @Autowired
+    private CorreosDePrueba correos;
+
+    private final String unico = UUID.randomUUID().toString();
+    private final String email = "vende." + unico + "@gmail.com";
+    private Dispositivo admin;
+
+    @BeforeEach
+    void preparar() throws Exception {
+        admin = administrador();
+    }
+
+    @Test
+    void unVendedorNuevoEntraYAtiendeSuCarrito() throws Exception {
+        String id = valor(crear(email.toUpperCase(), "VENDOR").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("VENDOR")).andExpect(jsonPath("$.email").value(email))
+                .andReturn().getResponse(), "id");
+        assertThat(correos.token(email)).isNotBlank();
+        crear(email, "VENDOR").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"))
+                .andExpect(jsonPath("$.detail").value(containsString("cámbiale el rol")));
+        crear("otra." + email, "STUDENT").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("STAFF_ONLY"));
+
+        api.perform(con(admin, put("/api/admin/carts/{carrito}/staff/{id}", nuevaTienda(1).carrito(), id)))
+                .andExpect(status().is2xxSuccessful());
+        api.perform(con(admin, get("/api/admin/staff"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + id + "')].carts[0]").value(hasItem("Carrito de prueba")));
+        api.perform(con(ingresar(unico, email), get("/api/vendor/cash-sessions/turns"))).andExpect(status().isOk());
+        api.perform(con(nuevoEstudiante(), get("/api/admin/staff"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cambiarElRolODesactivarCierraSusSesiones() throws Exception {
+        Dispositivo ana = ingresar(unico, email);
+        cambiar(ana.usuario(), "role", "{\"role\":\"VENDOR\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("VENDOR"));
+        api.perform(renovacion(ana.cookie())).andExpect(status().isUnauthorized());
+
+        cambiar(ana.usuario(), "active", "{\"active\":false}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        api.perform(ingresoConGoogle(FakeGoogle.idToken(unico, email))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
+        cambiar(ana.usuario(), "active", "{\"active\":true}").andExpect(status().isOk());
+        ingresar(unico, email);
+        cambiar(admin.usuario(), "active", "{\"active\":false}").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OWN_ACCOUNT"));
+        cambiar(UUID.randomUUID(), "role", "{\"role\":\"VENDOR\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP007"));
+
+        api.perform(con(admin, get("/api/admin/audit").param("subject", ana.usuario().toString()).param("table", "users")
+                        .param("size", "100"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.changes.role)].changes.role[1]").value(hasItem("VENDOR")))
+                .andExpect(jsonPath("$.items[?(@.changes.role)].actorId").value(hasItem(admin.usuario().toString())))
+                .andExpect(jsonPath("$.items[0].subjectName").isNotEmpty());
+        api.perform(con(admin, get("/api/admin/audit").param("to", "2020-01-01"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void buscarUnaCuentaPorSuCorreoYPorSuEstado() throws Exception {
+        String id = ingresar(unico, email).usuario().toString();
+        buscar("{\"text\":\"" + unico.toUpperCase() + "\",\"role\":\"STUDENT\"}")
+                .andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].id").value(id));
+        buscar("{\"text\":\"" + unico + "\",\"role\":\"VENDOR\"}").andExpect(jsonPath("$.items").isEmpty());
+        buscar("{\"text\":\"" + unico.replace('-', '_') + "\"}").andExpect(jsonPath("$.items").isEmpty());
+
+        sinReglas("UPDATE users SET is_blocked = TRUE, blocked_at = now(), blocked_reason = 'Prueba' WHERE id = ?::uuid"
+                + " RETURNING id", id);
+        buscar("{\"text\":\"" + unico + "\",\"blocked\":true}").andExpect(jsonPath("$.items[0].blocked").value(true));
+        api.perform(con(admin, get("/api/admin/users/{id}", id))).andExpect(jsonPath("$.blockedReason").value("Prueba"));
+        api.perform(con(admin, post("/api/admin/users/{id}/unblock", id))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.blocked").value(false));
+    }
+
+    @Test
+    void elPanelMuestraElPinBloqueadoYSePuedeDesbloquear() throws Exception {
+        Dispositivo ana = ingresar(unico, email);
+        api.perform(con(ana, conJson(put("/api/account/pin"), "{\"pin\":\"4826\"}"))).andExpect(status().isNoContent());
+        for (int i = 0; i < 3; i++) {
+            confirmarPin(ana, "1357");
+        }
+        confirmarPin(ana, "4826").andExpect(status().isLocked());
+        api.perform(con(admin, get("/api/admin/security").param("size", "100"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.userId == '" + ana.usuario() + "')].pinLocked").value(hasItem(true)));
+        api.perform(con(admin, post("/api/admin/users/{id}/unlock-credentials", ana.usuario())))
+                .andExpect(status().isNoContent());
+        confirmarPin(ana, "4826").andExpect(status().isOk());
+        api.perform(con(admin, get("/api/admin/audit").param("subject", ana.usuario().toString())
+                        .param("category", "SECURITY"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].action").value("CREDENTIALS_UNLOCKED"))
+                .andExpect(jsonPath("$.items[0].detail.via").value("ADMIN"));
+        api.perform(con(ana, get("/api/admin/security"))).andExpect(status().isForbidden());
+    }
+
+    private ResultActions crear(String correo, String rol) throws Exception {
+        return api.perform(con(admin, conJson(post("/api/admin/staff"),
+                "{\"email\":\"" + correo + "\",\"fullName\":\"Vende Prueba\",\"role\":\"" + rol + "\"}")));
+    }
+
+    private ResultActions cambiar(UUID quien, String que, String datos) throws Exception {
+        return api.perform(con(admin, conJson(put("/api/admin/users/{id}/" + que, quien), datos)));
+    }
+
+    private ResultActions buscar(String filtro) throws Exception {
+        return api.perform(con(admin, conJson(post("/api/admin/users/search"), filtro))).andExpect(status().isOk());
+    }
+
+    private ResultActions confirmarPin(Dispositivo quien, String pin) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/account/pin/confirm"), "{\"pin\":\"" + pin + "\"}")));
+    }
+}
