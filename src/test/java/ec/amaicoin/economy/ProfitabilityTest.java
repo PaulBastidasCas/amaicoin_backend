@@ -1,0 +1,86 @@
+package ec.amaicoin.economy;
+
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import ec.amaicoin.support.StoreTest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.ResultActions;
+
+/** RF-OPE-02.8 y RF-MON-08: los parámetros, la rentabilidad, el simulador y los guardarraíles. */
+class ProfitabilityTest extends StoreTest {
+
+    private static final String PUESTOS = "monthly_avatar_top_n";
+
+    private Dispositivo admin;
+
+    @BeforeEach
+    void preparar() throws Exception {
+        admin = administrador();
+    }
+
+    @Test
+    void unParametroCambiaDentroDeSuRangoYQuedaEnLaBitacora() throws Exception {
+        api.perform(con(admin, get("/api/admin/settings"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.key == '" + PUESTOS + "')].max").value(hasItem(50)))
+                .andExpect(jsonPath("$[?(@.key == 'spin_sales_enabled')].locked").value(hasItem(true)));
+        cambiar(PUESTOS, "4", "3").andExpect(status().isOk()).andExpect(jsonPath("$.value").value("4"));
+        cambiar(PUESTOS, "5", "3").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        for (String malo : new String[] {"0", "51", "muchos", ""}) {
+            cambiar(PUESTOS, malo, "4").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP016"));
+        }
+        cambiar(PUESTOS, "3", "4").andExpect(status().isOk());
+        api.perform(con(admin, get("/api/admin/audit").param("table", "app_settings"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].rowKey").value(PUESTOS))
+                .andExpect(jsonPath("$.items[0].changes.value[0]").value("4"))
+                .andExpect(jsonPath("$.items[0].changes.value[1]").value("3"));
+
+        cambiar("spin_sales_enabled", "true", "false").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("AP010"));
+        cambiar("no_existe", "1", "1").andExpect(status().isNotFound());
+        api.perform(con(nuevoEstudiante(), get("/api/admin/settings"))).andExpect(status().isForbidden());
+    }
+
+    /** 1.000 USD al 2 % son 18,18 TC, más 5 de los referidos y 10 de los juegos: 33,18. */
+    @Test
+    void elSimuladorCalculaElCostoDeLaFidelizacion() throws Exception {
+        simular(40).andExpect(status().isOk()).andExpect(jsonPath("$.grossMarginUsd").value(400.0))
+                .andExpect(jsonPath("$.coinsIssued").value(33.18)).andExpect(jsonPath("$.coinsSpent").value(26.55))
+                .andExpect(jsonPath("$.loyaltyCostUsd").value(17.52)).andExpect(jsonPath("$.finalMarginUsd").value(382.48));
+        simular(120).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("grossMarginPct"));
+    }
+
+    @Test
+    void unaEntregaCuentaEnLaRentabilidadDelMes() throws Exception {
+        Tienda tienda = tiendaAbierta(5);
+        entregarEnElCarrito(tienda, pedirEnEfectivo(clienteNuevo(), tienda, 2));
+        ver("monthly").andExpect(jsonPath("$[0].goodsSoldMoneyUsd").value(greaterThanOrEqualTo(1.5), Double.class))
+                .andExpect(jsonPath("$[0].linesWithoutCost").value(greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$[0].month").value(consultaComoPropietario("SELECT fn_month_start(fn_local_today())")));
+        ver("indicators").andExpect(jsonPath("$[0].ordersDelivered").value(greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$[0].newUsers").value(greaterThanOrEqualTo(1)));
+        ver("guardrails").andExpect(jsonPath("$.length()").value(7)).andExpect(jsonPath("$[1].status").value("OK"))
+                .andExpect(jsonPath("$[3].status").value("OK"));
+    }
+
+    private ResultActions cambiar(String clave, String valor, String visto) throws Exception {
+        return api.perform(con(admin, conJson(put("/api/admin/settings/{clave}", clave),
+                "{\"value\":\"" + valor + "\",\"previousValue\":\"" + visto + "\"}")));
+    }
+
+    private ResultActions simular(int margen) throws Exception {
+        return api.perform(con(admin, conJson(post("/api/admin/profitability/simulation"), """
+                {"salesUsd":1000,"grossMarginPct":%d,"unusedCoinsPct":20,"extraCoins":10,"passMembers":0,
+                 "memberSalesPct":0,"paidReferrals":5}""".formatted(margen))));
+    }
+
+    private ResultActions ver(String reporte) throws Exception {
+        return api.perform(con(admin, get("/api/admin/profitability/" + reporte))).andExpect(status().isOk());
+    }
+}

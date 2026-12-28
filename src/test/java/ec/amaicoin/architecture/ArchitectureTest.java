@@ -1,0 +1,60 @@
+package ec.amaicoin.architecture;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import java.util.Arrays;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** SAD 8.4: las reglas que mantienen separados los módulos y las capas. */
+class ArchitectureTest {
+
+    private static final List<String> MODULOS = List.of("security", "commerce", "gamification", "avatar", "economy");
+
+    private static final JavaClasses CLASES = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS).importPackages("ec.amaicoin");
+
+    @Test
+    void lasCapasSeUsanEnUnSoloSentido() {
+        noClasses().that().resideInAnyPackage(capa("infrastructure"))
+                .should().dependOnClassesThat().resideInAnyPackage(capas("application", "api")).check(CLASES);
+        noClasses().that().resideInAnyPackage(capa("application"))
+                .should().dependOnClassesThat().resideInAnyPackage(capa("api")).check(CLASES);
+    }
+
+    /** Ni sus clases, ni sus repositorios ni sus entidades: lo que cruza módulos lo hace la base. */
+    @Test
+    void unModuloNoUsaOtro() {
+        for (String modulo : MODULOS) {
+            String[] ajenos = MODULOS.stream().filter(otro -> !otro.equals(modulo))
+                    .flatMap(otro -> List.of("ec.amaicoin." + otro + "..", "ec.amaicoin.domain.repository." + otro + "..",
+                            "ec.amaicoin.domain.entity." + otro + "..").stream()).toArray(String[]::new);
+            noClasses().that().resideInAPackage("ec.amaicoin." + modulo + "..")
+                    .should().dependOnClassesThat().resideInAnyPackage(ajenos).check(CLASES);
+        }
+    }
+
+    @Test
+    void unaEntidadNoLlegaALaApi() {
+        noClasses().that().resideInAnyPackage(capa("api")).should().dependOnClassesThat()
+                .resideInAnyPackage("ec.amaicoin.domain.entity..", "ec.amaicoin.domain.repository..").check(CLASES);
+    }
+
+    @Test
+    void losServiciosNoEscribenSql() {
+        noClasses().that().resideInAnyPackage(capas("application", "api"))
+                .should().dependOnClassesThat().resideInAnyPackage("org.springframework.jdbc..", "java.sql..").check(CLASES);
+    }
+
+    /** El paquete de esa capa en cada módulo. */
+    private static String[] capa(String nombre) {
+        return MODULOS.stream().map(modulo -> "ec.amaicoin." + modulo + ".*." + nombre + "..").toArray(String[]::new);
+    }
+
+    private static String[] capas(String... nombres) {
+        return Arrays.stream(nombres).flatMap(nombre -> Arrays.stream(capa(nombre))).toArray(String[]::new);
+    }
+}

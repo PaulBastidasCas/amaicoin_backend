@@ -2,8 +2,8 @@
 
 Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
 catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera, las promociones, los
-juegos, la ruleta, los rankings, el avatar, los referidos, el Pase y la administración de cuentas. Faltan los parámetros
-y la rentabilidad. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
+juegos, la ruleta, los rankings, el avatar, los referidos, el Pase, la administración de cuentas, los parámetros y la
+rentabilidad. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
@@ -114,6 +114,15 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si alguien pide que borren sus datos, mira lo pendiente en `GET /api/admin/privacy/{userId}` y elimínalos con
   `POST /api/admin/privacy/{userId}/anonymize`. **No se puede deshacer.** Sus pedidos quedan en la contabilidad, sin su
   nombre.
+
+## Cuidar la economía
+
+- Los parámetros se ven y se cambian en `/api/admin/settings`. Cada uno dice su rango y qué hace; el valor de la moneda y
+  la venta de giros están bloqueados y solo cambian con una migración.
+- Antes de subir un premio, prueba el efecto en `POST /api/admin/profitability/simulation`. Después, revisa
+  `GET /api/admin/profitability/guardrails`: siete reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`.
+- `GET /api/admin/profitability/monthly` da el margen de cada mes. Solo es fiable si cada producto tiene su costo: mira
+  `linesWithoutCost`.
 
 ## Probar
 

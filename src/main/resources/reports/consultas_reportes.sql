@@ -179,7 +179,7 @@ SELECT 5, 'Todo juego encendido da corazones gratis cada día: nadie necesita pa
        CASE WHEN sin_gratis IS NOT NULL THEN 'ALERTA' ELSE 'OK' END FROM s, z
 UNION ALL
 SELECT 6, 'Hay una temporada del Pase en curso o programada',
-       COALESCE((SELECT season FROM t), 'ninguna: prográmala con fn_admin_schedule_pass_season'), CASE WHEN EXISTS (SELECT 1 FROM t) THEN 'OK' ELSE 'REVISAR' END
+       COALESCE((SELECT season FROM t), 'ninguna: dale fecha a la siguiente'), CASE WHEN EXISTS (SELECT 1 FROM t) THEN 'OK' ELSE 'REVISAR' END
 UNION ALL
 SELECT 7, 'Hay un marco sin usar para la siguiente temporada del Pase',
        format('%s marcos sin usar', libres), CASE WHEN libres = 0 THEN 'REVISAR' ELSE 'OK' END FROM f
