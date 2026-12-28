@@ -29,6 +29,10 @@ spring:
       "[admin_email]": ${ADMIN_EMAIL}
       "[admin_name]": ${ADMIN_NAME}
 
+server:
+  tomcat:
+    max-swallow-size: 20MB         # para responder que la imagen pesa demasiado, en vez de cortar la conexión
+
 management:
   endpoints:
     web:
