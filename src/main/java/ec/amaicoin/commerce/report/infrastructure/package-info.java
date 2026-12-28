@@ -1,5 +1,5 @@
 /**
  * Consultas y clientes propios de «Reportes de ventas».
- * <p>Lector de la consulta de reportes.
+ * <p>Los productos vendidos y el historial de un pedido.
  */
 package ec.amaicoin.commerce.report.infrastructure;

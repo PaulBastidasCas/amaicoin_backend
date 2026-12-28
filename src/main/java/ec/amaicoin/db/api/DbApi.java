@@ -5,6 +5,7 @@ import ec.amaicoin.domain.enums.CancelReason;
 import ec.amaicoin.domain.enums.InventoryReason;
 import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
+import ec.amaicoin.domain.enums.RefundMethod;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -57,6 +58,11 @@ public class DbApi {
     /** La fecha de hoy en Ecuador. */
     public LocalDate today() {
         return jdbc.queryForObject("SELECT fn_local_today()", LocalDate.class);
+    }
+
+    /** El instante en que empieza ese día en Ecuador. */
+    public OffsetDateTime midnight(LocalDate day) {
+        return jdbc.queryForObject("SELECT fn_local_midnight(?)", OffsetDateTime.class, day);
     }
 
     /** Un parámetro entero de app_settings. */
@@ -258,6 +264,17 @@ public class DbApi {
 
     public void purgeSecurityData() {
         jdbc.execute("CALL sp_purge_security_data()");
+    }
+
+    public OrderTicketRow registerRefund(UUID orderId, RefundMethod method, String reference) {
+        return DbCall.of("fn_register_refund").with("p_order_id", orderId).with("p_reference", reference)
+                .withEnum("p_method", "refund_method_enum", method).list(jdbc, OrderTicketRow.class).getFirst();
+    }
+
+    /** El dinero de un pedido anulado sin validar nunca llegó. */
+    public OrderTicketRow markPaymentMissing(UUID orderId, String note, boolean fake) {
+        return DbCall.of("fn_mark_payment_missing").with("p_order_id", orderId).with("p_note", note)
+                .with("p_fake", fake).list(jdbc, OrderTicketRow.class).getFirst();
     }
 
     /** Las capturas cuyo plazo venció, de la más antigua a la más nueva. */
