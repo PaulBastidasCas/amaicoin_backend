@@ -15,5 +15,5 @@ import java.util.UUID;
  */
 public record CoinAdjustment(@NotNull UUID userId, @NotNull @Digits(integer = 6, fraction = 6) BigDecimal amount,
         @NotNull CoinReason reason, @NotBlank @Size(max = 200) String note,
-        @NotNull @Pattern(regexp = "[A-Za-z0-9_.:-]{8,50}") String requestKey) {
+        @NotNull @Pattern(regexp = "[A-Za-z0-9_:-]{8,50}") String requestKey) {
 }

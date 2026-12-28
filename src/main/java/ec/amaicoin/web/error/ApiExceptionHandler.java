@@ -1,6 +1,8 @@
 package ec.amaicoin.web.error;
 
 import java.util.List;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -20,6 +23,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * Spring MVC (ruta inexistente, JSON mal escrito) usan el nombre de su estado HTTP.
  */
 @RestControllerAdvice
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     public record FieldProblem(String field, String message) {
@@ -27,8 +31,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler
     public ResponseEntity<ProblemDetail> handle(ApiException error) {
-        return ResponseEntity.status(error.getStatus())
-                .body(problema(error.getStatus(), error.getCode(), error.getMessage()));
+        ResponseEntity.BodyBuilder respuesta = ResponseEntity.status(error.getStatus());
+        if (error.getRetryAfter() != null) {
+            respuesta.header(HttpHeaders.RETRY_AFTER, String.valueOf(error.getRetryAfter().toSeconds() + 1));
+        }
+        return respuesta.body(problema(error.getStatus(), error.getCode(), error.getMessage()));
     }
 
     @ExceptionHandler
@@ -41,6 +48,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<ProblemDetail> handle(AccessDeniedException error) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(problema(HttpStatus.FORBIDDEN, "FORBIDDEN", "No tienes permiso para hacer esto"));
+    }
+
+    /** Un formulario con archivos que llegó cortado o mal armado. */
+    @ExceptionHandler
+    public ResponseEntity<ProblemDetail> handle(MultipartException error) {
+        return ResponseEntity.badRequest()
+                .body(problema(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "No pudimos leer los datos: envíalos otra vez"));
     }
 
     @Override

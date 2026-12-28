@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -11,7 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.support.DatabaseTest;
+import ec.amaicoin.web.error.ApiExceptionHandler;
 import ec.amaicoin.web.error.DbExceptionHandler;
+import ec.amaicoin.web.error.UnexpectedExceptionHandler;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -27,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -49,12 +53,18 @@ class DbExceptionHandlerTest extends DatabaseTest {
     @Autowired
     DbExceptionHandler manejador;
 
+    @Autowired
+    ApiExceptionHandler deLaApi;
+
+    @Autowired
+    UnexpectedExceptionHandler inesperados;
+
     MockMvc api;
 
     @BeforeEach
     void preparar() {
         api = MockMvcBuilders.standaloneSetup(new ControladorDePrueba(new TransactionTemplate(transacciones), jdbc))
-                .setControllerAdvice(manejador)
+                .setControllerAdvice(inesperados, manejador, deLaApi)
                 .build();
     }
 
@@ -102,6 +112,17 @@ class DbExceptionHandlerTest extends DatabaseTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().exists("Retry-After"))
                 .andExpect(jsonPath("$.code").value("BUSY"));
+    }
+
+    /** Los demás manejadores van antes: por eso las otras pruebas, que también los tienen a los tres, no cambian. */
+    @Test
+    void unErrorDeProgramacionRecibe500SinSuMensajeYConUnNumeroParaBuscarlo() throws Exception {
+        api.perform(get("/error-de-programacion"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.errorId").isNotEmpty())
+                .andExpect(content().string(not(containsString("dato interno"))));
     }
 
     @Test
@@ -157,6 +178,11 @@ class DbExceptionHandlerTest extends DatabaseTest {
         void errorAlConfirmar() {
             DbChannel.ADMIN.call(() -> transaccion.execute(estado -> jdbc.update(
                     "UPDATE game_levels SET reward_tc = 0.05 WHERE game_code = 'bloques' AND level = 'EASY'")));
+        }
+
+        @GetMapping("/error-de-programacion")
+        void errorDeProgramacion() {
+            throw new IllegalStateException("dato interno");
         }
 
         @GetMapping("/interbloqueo")

@@ -58,6 +58,18 @@ class DeUnaPaymentTest extends StoreTest {
         assertThat(guardadas()).isEqualTo(antes + 1);
     }
 
+    /** Cada captura se guarda antes de saber si la base acepta el pedido. */
+    @Test
+    void enviarMuchasCapturasSeguidasSeFrena() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        byte[] otroArchivo = "no es una imagen".getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < 10; i++) {
+            pedir(ana, clave(), otroArchivo).andExpect(status().isBadRequest());
+        }
+        pedir(ana, clave(), captura()).andExpect(status().isTooManyRequests());
+        pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+    }
+
     @Test
     void elAdministradorMiraLaCapturaYValida() throws Exception {
         Dispositivo ana = clienteNuevo();

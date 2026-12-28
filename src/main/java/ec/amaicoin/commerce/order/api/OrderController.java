@@ -6,6 +6,7 @@ import ec.amaicoin.commerce.order.application.OrderDetail;
 import ec.amaicoin.commerce.order.application.OrderLine;
 import ec.amaicoin.commerce.order.application.OrderService;
 import ec.amaicoin.files.ImageFile;
+import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import ec.amaicoin.web.support.CurrentSession;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
@@ -31,10 +32,12 @@ public class OrderController {
 
     private final CheckoutService caja;
     private final OrderService pedidos;
+    private final UserRateLimiter limite;
 
-    public OrderController(CheckoutService caja, OrderService pedidos) {
+    public OrderController(CheckoutService caja, OrderService pedidos, UserRateLimiter limite) {
         this.caja = caja;
         this.pedidos = pedidos;
+        this.limite = limite;
     }
 
     /** En efectivo o con TiendaCoin. */
@@ -49,6 +52,7 @@ public class OrderController {
     @ResponseStatus(HttpStatus.CREATED)
     public OrderDetail createWithReceipt(@Valid @RequestPart("order") NewOrder datos,
             @RequestPart("receipt") MultipartFile captura, JwtAuthenticationToken sesion) {
+        limite.check(usuario(sesion), UserRateLimiter.Use.SEND_RECEIPT);
         return caja.student(usuario(sesion), datos, ImageFile.of(captura));
     }
 

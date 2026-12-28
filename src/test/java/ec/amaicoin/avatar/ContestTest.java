@@ -1,5 +1,6 @@
 package ec.amaicoin.avatar;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -45,6 +46,16 @@ class ContestTest extends StoreTest {
                 .andReturn().getResponse(), "userId");
         candidatos(ana, 0).andExpect(jsonPath("$.items[0].userId").value(primero));
         candidatos(ana, 1).andExpect(jsonPath("$.items[0].userId").value(not(primero)));
+    }
+
+    @Test
+    void unaCuentaBloqueadaNoEsCandidata() throws Exception {
+        UUID eva = nuevoEstudiante().usuario();
+        String perfiles = "SELECT count(*) FROM vw_public_profiles WHERE user_id = '" + eva + "'";
+        assertThat(consultaComoPropietario(perfiles)).isEqualTo("1");
+        comoAdministrador("UPDATE users SET is_blocked = TRUE, blocked_at = now() WHERE id = ? RETURNING id::text", eva);
+        assertThat(consultaComoPropietario(perfiles)).isEqualTo("0");
+        votar(nuevoEstudiante(), eva).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP005"));
     }
 
     private ResultActions concurso(Dispositivo quien) throws Exception {

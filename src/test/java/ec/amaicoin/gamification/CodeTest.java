@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,7 +54,7 @@ class CodeTest extends StoreTest {
         for (int i = 0; i < 20; i++) {
             canjear(ana, "NO-EXISTE-" + i).andExpect(status().isBadRequest());
         }
-        canjear(ana, "NO-EXISTE").andExpect(status().isTooManyRequests());
+        canjear(ana, "NO-EXISTE").andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
         canjear(clienteConMonedas("1"), "NO-EXISTE").andExpect(status().isBadRequest());
     }
 

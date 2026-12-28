@@ -42,7 +42,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   cookie que JavaScript no puede leer.
 - `POST /api/auth/refresh` y `POST /api/auth/logout` usan la cookie: llámalas con `credentials: "include"` y la cabecera
   `X-AmaiCoin-Client: pwa`.
-- Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar.
+- Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar. Un 429
+  trae además la cabecera `Retry-After` con los segundos que faltan, y un error inesperado (`INTERNAL_ERROR`), un
+  `errorId`: búscalo en los registros del backend para saber qué pasó.
 
 ## Pagar con DeUna
 
@@ -50,6 +52,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
   `Blob` con el tipo `application/json`.
 - El invitado recibe un `qrToken`: con él consulta su pedido en `GET /api/guest/orders/{qrToken}`. La PWA debe guardarlo.
+- Cada cuenta puede enviar 10 capturas por hora. Se cambia con `RATE_LIMIT_RECEIPTS`.
 - Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
 
 ## Pagar con TiendaCoin
@@ -124,9 +127,18 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - `GET /api/admin/profitability/monthly` da el margen de cada mes. Solo es fiable si cada producto tiene su costo: mira
   `linesWithoutCost`.
 
+## Publicar
+
+- Usa `SPRING_PROFILES_ACTIVE=prod` y las variables de `.env.example`. Si falta una obligatoria, no arranca.
+- El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
+  hosting. Compruébalo después de publicar: ingresa y mira tu IP en `GET /api/account/sessions`. Si todos aparecen con la
+  misma, el proxy llega desde una IP pública: pon su red en `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`, en el formato
+  `203.0.113.0/24`.
+
 ## Probar
 
-`./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación.
+`./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación. GitHub hace lo
+mismo en cada push a `main`: el resultado sale en la pestaña Actions.
 
 ## Carpetas
 
@@ -137,6 +149,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
 | `src/test` | Las pruebas, con las mismas carpetas |
+| `.github/workflows` | La verificación automática de cada push |
 
 Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` (servicios con transacción) e
 `infrastructure` (consultas y clientes propios).

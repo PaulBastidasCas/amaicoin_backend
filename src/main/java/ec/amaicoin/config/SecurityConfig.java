@@ -5,6 +5,8 @@ import ec.amaicoin.web.error.SecurityProblemHandler;
 import ec.amaicoin.web.filter.ChannelFilter;
 import ec.amaicoin.web.filter.CookieCsrfFilter;
 import ec.amaicoin.web.ratelimit.RateLimitFilter;
+import ec.amaicoin.web.ratelimit.UserRateLimitFilter;
+import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import jakarta.servlet.DispatcherType;
 import java.time.Duration;
 import java.util.List;
@@ -39,6 +41,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain api(HttpSecurity http, WebProperties web, RateLimitProperties limites,
+            UserRateLimiter porCuenta,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errores) throws Exception {
         SecurityProblemHandler rechazo = new SecurityProblemHandler(errores);
         return http
@@ -70,6 +73,7 @@ public class SecurityConfig {
                         .accessDeniedHandler(rechazo))
                 .addFilterAfter(new RateLimitFilter(limites, errores), CorsFilter.class)
                 .addFilterAfter(new CookieCsrfFilter(errores), CorsFilter.class)
+                .addFilterAfter(new UserRateLimitFilter(porCuenta, errores), AuthorizationFilter.class)
                 .addFilterAfter(new ChannelFilter(), AuthorizationFilter.class)
                 .build();
     }

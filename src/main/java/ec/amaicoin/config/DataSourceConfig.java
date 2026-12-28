@@ -5,6 +5,7 @@ import ec.amaicoin.db.actor.ActorAwareJpaTransactionManager;
 import ec.amaicoin.db.actor.ActorProvider;
 import ec.amaicoin.db.channel.ChannelRoutingDataSource;
 import jakarta.persistence.EntityManagerFactory;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,6 +13,9 @@ import org.springframework.context.annotation.Configuration;
 /** Las dos conexiones con la base y el gestor de transacciones que declara al actor. Flyway usa la suya, aparte. */
 @Configuration(proxyBeanMethods = false)
 public class DataSourceConfig {
+
+    /** Por una conexión libre. Con los 30 s de fábrica, las peticiones se acumularían en la hora pico. */
+    private static final Duration ESPERA = Duration.ofSeconds(10);
 
     @Bean
     ChannelRoutingDataSource dataSource(
@@ -40,6 +44,7 @@ public class DataSourceConfig {
         grupo.setUsername(usuario);
         grupo.setPassword(clave);
         grupo.setMaximumPoolSize(conexiones);
+        grupo.setConnectionTimeout(ESPERA.toMillis());
         return grupo;
     }
 }

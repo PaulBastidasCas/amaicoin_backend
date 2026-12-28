@@ -1,10 +1,14 @@
 package ec.amaicoin.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.DURATION;
 
 import ec.amaicoin.config.RateLimitProperties;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.ratelimit.RateLimitFilter;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -14,9 +18,12 @@ import org.springframework.web.servlet.ModelAndView;
 /** RF-AUT-03.12: cada IP tiene sus propios límites, y el de los enlaces no gasta el de los ingresos. */
 class RateLimitFilterTest {
 
-    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1),
+    private final List<Duration> esperas = new ArrayList<>();
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1, 1),
             (peticion, respuesta, controlador, error) -> {
-                respuesta.setStatus(((ApiException) error).getStatus().value());
+                ApiException rechazo = (ApiException) error;
+                respuesta.setStatus(rechazo.getStatus().value());
+                esperas.add(rechazo.getRetryAfter());
                 return new ModelAndView();
             });
 
@@ -27,7 +34,7 @@ class RateLimitFilterTest {
         }
         MockHttpServletResponse rechazo = llamar("/api/auth/login", "10.0.0.1");
         assertThat(rechazo.getStatus()).isEqualTo(429);
-        assertThat(Integer.parseInt(rechazo.getHeader("Retry-After"))).isBetween(1, 21);
+        assertThat(esperas).singleElement(DURATION).isBetween(Duration.ofSeconds(1), Duration.ofSeconds(20));
         // Entrar con Google cuenta en el mismo límite; otra IP y los enlaces, no.
         assertThat(llamar("/api/auth/google", "10.0.0.1").getStatus()).isEqualTo(429);
         assertThat(llamar("/api/auth/login", "10.0.0.2").getStatus()).isEqualTo(200);

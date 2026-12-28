@@ -1,0 +1,30 @@
+# Corre todas las pruebas en cada push a main, con el mismo PostgreSQL en Docker que usa ./mvnw verify.
+name: Verificar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:                       # un push nuevo cancela la verificación del anterior
+  group: verificar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Las migraciones corresponden al esquema
+        run: python3 database/generar_migraciones.py --revisar
+      - name: Compilar y probar
+        run: ./mvnw --batch-mode --no-transfer-progress verify

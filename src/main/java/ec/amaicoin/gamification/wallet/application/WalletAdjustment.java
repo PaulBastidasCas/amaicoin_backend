@@ -13,5 +13,5 @@ import java.util.UUID;
  */
 public record WalletAdjustment(@NotNull UUID userId, @NotNull WalletCurrency currency, @NotNull Integer delta,
         @Size(max = 30) String gameCode, @NotBlank @Size(max = 200) String note,
-        @NotNull @Pattern(regexp = "[A-Za-z0-9_.:-]{8,50}") String requestKey) {
+        @NotNull @Pattern(regexp = "[A-Za-z0-9_:-]{8,50}") String requestKey) {
 }

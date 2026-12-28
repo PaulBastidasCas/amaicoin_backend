@@ -14,5 +14,5 @@ import java.util.UUID;
  */
 public record RewardGrant(@NotNull UUID userId, @NotNull UUID productId, @NotNull @Positive @Max(20) Integer quantity,
         @NotBlank @Size(max = 200) String note,
-        @NotNull @Pattern(regexp = "[A-Za-z0-9_.:-]{8,50}") String requestKey) {
+        @NotNull @Pattern(regexp = "[A-Za-z0-9_:-]{8,50}") String requestKey) {
 }

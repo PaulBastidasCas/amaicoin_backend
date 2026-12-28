@@ -9,9 +9,10 @@ server:
   request:
     header:
       forwarded:
-        # La IP real llega en las cabeceras X-Forwarded-* del proxy del hosting. Ese proxy debe borrar o
-        # sobrescribir las que mande el cliente: si no, cualquiera falsifica su IP y evita el límite de frecuencia.
-        strategy: framework
+        # La IP real llega en X-Forwarded-For, que agrega el proxy del hosting. Tomcat la lee de derecha a izquierda y
+        # solo cree lo que escribió un proxy de una red privada. «framework» tomaría la primera, que la escribe el
+        # cliente: con una distinta en cada petición evitaría el límite de frecuencia.
+        strategy: web-server
 
 amaicoin:
   jwt:

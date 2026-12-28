@@ -2,7 +2,7 @@ package ec.amaicoin.gamification.code.api;
 
 import ec.amaicoin.db.api.RedeemedCodeRow;
 import ec.amaicoin.gamification.code.application.CodeService;
-import ec.amaicoin.gamification.code.infrastructure.RedemptionLimiter;
+import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import ec.amaicoin.web.support.CurrentSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -22,9 +22,9 @@ public class CodeController {
     }
 
     private final CodeService codigos;
-    private final RedemptionLimiter limite;
+    private final UserRateLimiter limite;
 
-    public CodeController(CodeService codigos, RedemptionLimiter limite) {
+    public CodeController(CodeService codigos, UserRateLimiter limite) {
         this.codigos = codigos;
         this.limite = limite;
     }
@@ -32,7 +32,7 @@ public class CodeController {
     @PostMapping("/redeem")
     public RedeemedCodeRow redeem(@Valid @RequestBody Redemption datos, JwtAuthenticationToken sesion) {
         UUID estudiante = CurrentSession.of(sesion).userId();
-        limite.check(estudiante);
+        limite.check(estudiante, UserRateLimiter.Use.REDEEM_CODE);
         return codigos.redeem(estudiante, datos.code());
     }
 }

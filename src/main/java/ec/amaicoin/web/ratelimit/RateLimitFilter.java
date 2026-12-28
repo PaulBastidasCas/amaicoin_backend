@@ -18,9 +18,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -84,9 +82,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private void rechazar(HttpServletRequest request, HttpServletResponse response, Duration espera) {
-        response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(espera.toSeconds() + 1));
-        errores.resolveException(request, response, null, new ApiException(HttpStatus.TOO_MANY_REQUESTS,
-                "TOO_MANY_REQUESTS", "Demasiados intentos seguidos: espera un momento"));
+        errores.resolveException(request, response, null,
+                ApiException.tooManyRequests("Demasiados intentos seguidos: espera un momento", espera));
     }
 
     /** En IPv6 cada equipo tiene millones de direcciones, así que se cuenta su red. */

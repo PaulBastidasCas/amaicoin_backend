@@ -13,5 +13,5 @@ import java.util.UUID;
  */
 public record StockChange(@NotNull UUID cartId, @NotNull UUID productId, @NotNull Integer delta,
         @NotNull InventoryReason reason, @NotBlank @Size(max = 200) String note,
-        @NotNull @Pattern(regexp = "[A-Za-z0-9_.:-]{8,50}") String requestKey) {
+        @NotNull @Pattern(regexp = "[A-Za-z0-9_:-]{8,50}") String requestKey) {
 }

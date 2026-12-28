@@ -4,7 +4,7 @@
 -- ============================================================================
 
 -- ============================================================================
---  AMAICOIN · ESQUEMA V16 (PostgreSQL 15 o superior; probado en PostgreSQL 15, 16, 17 y 18)
+--  AMAICOIN · ESQUEMA V16, revisión 1 (PostgreSQL 15 o superior; probado en PostgreSQL 15 a 19)
 -- ============================================================================
 --  AmaiCoin (amai = dulce, en japonés) es el nombre definitivo del sistema; hasta la V10 se
 --  llamó Malvavisco. Primera versión que se instala: no hay datos previos que migrar.
@@ -1372,7 +1372,8 @@ END $$;
 -- Alta con correo y nombre, sin contraseña (opcional: local_login_enabled). La contraseña la define quien abre
 -- el enlace, con fn_auth_verify_email. Devuelve el token para enviarlo por correo, o NULL si ese correo ya tiene
 -- una cuenta o se llegó al tope por hora: el backend responde lo mismo en todos los casos. Si la cuenta existe y
--- nadie la confirmó, reenvía el enlace.
+-- nadie la confirmó, reenvía el enlace y se queda con el último nombre: el primero pudo escribirlo otra persona.
+-- El de un vendedor no cambia, porque lo escribió el ADMIN.
 CREATE FUNCTION fn_auth_register_local(p_email text, p_full_name text, p_ip inet DEFAULT NULL)
 RETURNS TABLE (user_id uuid, verify_token text)
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -1388,6 +1389,8 @@ BEGIN
         INSERT INTO users (email, full_name) VALUES (v_email, left(trim(p_full_name), 120)) RETURNING * INTO u;
     ELSIF u.role = 'ADMIN' OR u.email_verified_at IS NOT NULL OR NOT u.is_active THEN
         RETURN QUERY SELECT NULL::uuid, NULL::text; RETURN;
+    ELSIF u.role = 'STUDENT' AND u.full_name <> left(trim(p_full_name), 120) THEN
+        UPDATE users SET full_name = left(trim(p_full_name), 120) WHERE id = u.id;
     END IF;
     RETURN QUERY SELECT u.id, fn_auth_issue_token(u.id, 'EMAIL_VERIFY', p_ip);
 END $$;
@@ -1802,6 +1805,7 @@ LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_u users%ROWTYPE;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_lock_accounts(ARRAY[p_user_id]);             -- puede recibir sus prendas iniciales (8.6)
     UPDATE users SET role = p_role WHERE id = p_user_id RETURNING * INTO v_u;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El usuario no existe';
@@ -1814,6 +1818,7 @@ LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_u users%ROWTYPE;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_lock_accounts(ARRAY[p_user_id]);             -- puede recibir sus prendas iniciales (8.6)
     UPDATE users SET is_active = p_active WHERE id = p_user_id RETURNING * INTO v_u;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El usuario no existe';
@@ -2078,9 +2083,10 @@ CREATE TABLE products (
      OR (type <> 'AVATAR_ITEM' AND avatar_slot IS NULL AND avatar_asset_key IS NULL
          AND rarity IS NULL AND max_supply IS NULL)),
     CONSTRAINT chk_avatar_key_format CHECK (avatar_asset_key ~ '^[a-z0-9_]+$'),
+    -- Se exige que no sea NULL aparte: NULL > 0 es desconocido, y un CHECK solo rechaza lo falso.
     CONSTRAINT chk_digital_amount CHECK (
-        (type IN ('DIGITAL_HEART', 'DIGITAL_SPIN', 'CHARACTER_CHANGE') AND digital_amount > 0)
-     OR (type NOT IN ('DIGITAL_HEART', 'DIGITAL_SPIN', 'CHARACTER_CHANGE') AND digital_amount IS NULL)),
+        (digital_amount IS NOT NULL) = (type IN ('DIGITAL_HEART', 'DIGITAL_SPIN', 'CHARACTER_CHANGE'))
+        AND COALESCE(digital_amount, 1) > 0),
     CONSTRAINT chk_product_game CHECK (game_code IS NULL OR type = 'DIGITAL_HEART'),
     CONSTRAINT chk_pass_product CHECK (type <> 'PASS' OR (price > 0 AND NOT is_exclusive AND NOT members_only)),
     -- Nadie tiene un marco gratis ni lo compra suelto: es el premio del nivel 10 del Pase.
@@ -4602,6 +4608,8 @@ BEGIN
     IF o.status <> 'PENDING_VERIFICATION' THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s ya no está por validar (%s)', o.order_code, o.status);
     END IF;
+    -- Un comprobante falso marca la cuenta y además devuelve stock: la cuenta va antes (8.6).
+    PERFORM fn_lock_accounts(ARRAY[o.user_id]);
     UPDATE orders SET status = 'CANCELLED', cancel_reason = 'INVALID_RECEIPT', receipt_is_fake = COALESCE(p_fake, TRUE) WHERE id = p_order_id;
     RETURN fn_order_ticket(p_order_id);
 END $$;
@@ -6837,8 +6845,8 @@ BEGIN
                 OR (status = 'PENDING_VERIFICATION' AND schedule_id IS NULL
                     AND created_at < now() - make_interval(hours => fn_setting_int('deuna_unscheduled_expiry_hours')))
              ORDER BY id FOR UPDATE SKIP LOCKED) x;
-    -- Primero las cuentas que recuperan monedas y después el stock, como los pedidos nuevos (8.6).
-    PERFORM fn_lock_accounts(ARRAY(SELECT user_id FROM orders WHERE id = ANY (v_ids) AND payment_method = 'STORE_COIN'));
+    -- Primero las cuentas que recuperan monedas o suman una falta y después el stock, como los pedidos nuevos (8.6).
+    PERFORM fn_lock_accounts(ARRAY(SELECT user_id FROM orders WHERE id = ANY (v_ids) AND payment_method <> 'DEUNA'));
     PERFORM fn_lock_order_stock(v_ids);
 
     -- Nadie abrió la caja: el carrito no atendió y el estudiante no tiene la culpa.
@@ -7745,12 +7753,13 @@ SELECT rp.id AS prize_id, rp.label, rp.tier, rp.product_id, rp.quantity,
 
 -- 15.22 Perfiles públicos (rankings, concurso, referidos): solo alias o
 --       "Nombre I."; el avatar se lee de user_avatar_equipped, que es público. security_invoker = false a propósito: muestra a
---       otros estudiantes sin exponer su correo, cédula ni saldos.
+--       otros estudiantes sin exponer su correo, cédula ni saldos. Sin los bloqueados, igual que los rankings: tampoco
+--       se puede votar por ellos.
 CREATE VIEW vw_public_profiles AS
 SELECT u.id AS user_id, fn_public_name(u.full_name, u.display_name) AS public_name, gs.best_streak
   FROM users u
   JOIN user_game_stats gs ON gs.user_id = u.id
- WHERE u.role = 'STUDENT' AND u.is_active AND u.anonymized_at IS NULL;
+ WHERE u.role = 'STUDENT' AND u.is_active AND NOT u.is_blocked AND u.anonymized_at IS NULL;
 
 -- 15.24 Panel de seguridad del administrador: cuentas con contraseña o PIN
 --       bloqueados, con fallos en 24 horas o con eventos de los últimos 30 días. Vista del propietario
@@ -7881,7 +7890,6 @@ CREATE INDEX idx_user_rewards_available   ON user_rewards (user_id) WHERE status
 CREATE INDEX idx_user_rewards_product     ON user_rewards (product_id) WHERE status = 'AVAILABLE';
 CREATE INDEX idx_user_rewards_order       ON user_rewards (claimed_order_id) WHERE claimed_order_id IS NOT NULL;
 CREATE INDEX idx_user_rewards_expiry      ON user_rewards (expires_at) WHERE status = 'AVAILABLE';
-CREATE INDEX idx_user_avatar_items_prod   ON user_avatar_items (product_id);
 CREATE INDEX idx_user_avatar_equipped_slot ON user_avatar_equipped (user_id, slot);
 CREATE INDEX idx_code_redemptions_user    ON code_redemptions (user_id);
 CREATE INDEX idx_roulette_spins_user      ON roulette_spins (user_id, created_at);
@@ -8306,7 +8314,7 @@ COMMENT ON VIEW vw_inventory_status IS 'Personal: stock por carrito con alerta d
 COMMENT ON VIEW vw_ledger_mismatches IS 'Monitoreo: saldos que no coinciden con su ledger (debe estar vacía).';
 COMMENT ON VIEW vw_game_leaderboard IS 'Público: los 100 primeros del ranking semanal en vivo de cada juego encendido, con alias.';
 COMMENT ON VIEW vw_monthly_avatar_leaderboard IS 'Público: concurso de avatares del mes en vivo.';
-COMMENT ON VIEW vw_public_profiles IS 'Público: alias o "Nombre I." y avatar de los estudiantes activos (sin correo, cédula ni saldos).';
+COMMENT ON VIEW vw_public_profiles IS 'Público: alias o "Nombre I." y avatar de los estudiantes activos y no bloqueados (sin correo, cédula ni saldos).';
 COMMENT ON VIEW vw_roulette_odds IS 'Público: probabilidad vigente de cada premio de la ruleta.';
 COMMENT ON VIEW vw_user_coin_history IS 'Estudiante: su historial de monedas, fragmento por fragmento. Filtra por user_id: así usa su índice.';
 COMMENT ON VIEW vw_user_game_profile IS 'Estudiante: su perfil (giros, racha, puntos, saldo, Pase, faltas y suspensiones, cambios de personaje, código de invitación). Sus corazones y niveles, en fn_get_games; su Pase, en fn_get_pass.';

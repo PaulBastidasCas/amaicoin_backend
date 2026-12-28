@@ -6,6 +6,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  task:
+    execution:
+      shutdown:                    # al reiniciar, termina de enviar los correos que ya están en camino
+        await-termination: true
+        await-termination-period: 20s
   datasource:                      # canal común: estudiantes, invitados y vendedores
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:amaicoin}${DB_PARAMS:}
     username: ${DB_USER:amaicoin_backend}
@@ -75,12 +80,13 @@ amaicoin:
       account-unlock: ${BREVO_TPL_ACCOUNT_UNLOCK:0}
       password-reset: ${BREVO_TPL_PASSWORD_RESET:0}
       pin-reset: ${BREVO_TPL_PIN_RESET:0}
-  rate-limit:                      # por IP: en la red Wi-Fi de una escuela, todos comparten la misma
+  rate-limit:                      # en la red Wi-Fi de una escuela, todos comparten la misma IP
     logins-per-minute: ${RATE_LIMIT_LOGINS:10}
     links-per-hour: ${RATE_LIMIT_LINKS:5}
     guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
-    requests-per-minute: ${RATE_LIMIT_REQUESTS:300}
-    codes-per-hour: ${RATE_LIMIT_CODES:20}      # este va por estudiante, no por IP
+    requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por IP sin sesión y por cuenta con ella
+    codes-per-hour: ${RATE_LIMIT_CODES:20}               # por cuenta, como el siguiente
+    receipts-per-hour: ${RATE_LIMIT_RECEIPTS:10}
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria

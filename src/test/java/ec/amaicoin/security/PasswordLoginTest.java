@@ -78,6 +78,17 @@ class PasswordLoginTest extends ApiTest {
                 .andExpect(status().isAccepted());
     }
 
+    /** El primero pudo escribirlo otra persona, o quien se registra se equivocó. */
+    @Test
+    void siSeRegistraDeNuevoSinConfirmarQuedaElUltimoNombre() throws Exception {
+        for (String nombre : new String[] {"Nombre Ajeno", "Ana Pérez"}) {
+            enviar("/register", "{\"email\":\"%s\",\"fullName\":\"%s\"}", email, nombre)
+                    .andExpect(status().isAccepted());
+        }
+        assertThat(consultaComoPropietario("SELECT full_name FROM users WHERE email = '" + email + "'"))
+                .isEqualTo("Ana Pérez");
+    }
+
     @Test
     void alTercerFalloSeBloqueaYElEnlaceLaDesbloquea() throws Exception {
         crearCuenta();
