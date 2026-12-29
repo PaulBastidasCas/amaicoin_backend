@@ -86,6 +86,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si llegan muchas capturas inventadas, `POST /api/admin/payments/reject` con `{"orderIds": [...], "fake"}` rechaza hasta 50
   a la vez y dice cuáles no pudo.
 - Cada cuenta puede enviar 10 capturas por hora. Se cambia con `RATE_LIMIT_RECEIPTS`.
+- El servidor recibe hasta 20 archivos a la vez, la mitad reservada para quien ingresó. Si no hay lugar en 5 segundos, responde
+  503 con `BUSY` y la cabecera `Retry-After`: la PWA debe reintentar con la misma `requestKey`. Se cambia con
+  `RATE_LIMIT_UPLOADS`; si lo subes, sube también el `tmpfs` y la memoria en `despliegue/compose.yml`.
 - Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
 
 ## Pagar con TiendaCoin
@@ -139,6 +142,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
+- Para entregar lo que ya está pagado, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código secreto, tenga
+  cuenta o no el cliente: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. En efectivo no hace falta,
+  porque se cobra en ese momento. Si el cliente perdió su teléfono, lo entrega un administrador, y queda en la bitácora.
 - Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona
   cambió lo mismo mientras tanto, responde 409 con `VERSION_CONFLICT` y hay que volver a cargar. Sin ella, gana el último.
 - Si alguien reclama por un pedido, el administrador lo busca por su código en
@@ -153,6 +159,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   correo debe ser de Gmail o de Google Workspace.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
+- Crear personal, cambiar un rol, volver a activar a alguien del personal y ajustar monedas exigen haber ingresado en los
+  últimos 5 minutos. Si no, responde 428 con `AP018` y el panel debe pedir otra vez el ingreso con Google. De cada
+  administrador nuevo se avisa por correo a los que ya había.
 - `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
 - El alias lleva letras, espacios, guiones y hasta 4 números: con un enlace, un teléfono o una palabra como «admin» responde
   400 con `INVALID_ALIAS`, y un nombre así, con `INVALID_NAME`. El nombre de una cuenta de Google entra sin los signos que
@@ -195,8 +204,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   ```
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
   reiniciar el backend no ayuda. Las dos cuentan en el límite por IP de las rutas sin JWT.
-- Define `ALERT_EMAIL`: si falla una tarea programada, o si se llena el tope de registros por correo, el backend te escribe, una
-  vez cada 6 horas por asunto. Si se cae el servidor entero no puede avisar: eso lo vigila un servicio de afuera.
+- Define `ALERT_EMAIL`: si falla una tarea programada, si quedan capturas vencidas sin borrar o si se llena el tope de registros
+  por correo, el backend te escribe, una vez cada 6 horas por asunto. Si se cae el servidor entero no puede avisar: eso lo
+  vigila un servicio de afuera.
 - Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
   `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
@@ -281,12 +291,24 @@ python3 preparar.py --url "<la misma>" --revisar
   para dos mediciones completas. Si vas a hacer más de 81.000 peticiones, dilo al preparar, con `--peticiones`.
 - Al terminar, vuelve a poner en el VPS la base y las claves de producción.
 
+Para medir solo la base, sin backend ni JMeter, usa un PostgreSQL de tu computadora que tenga `pgbench`:
+
+```bash
+python3 carga/medir_base.py --url postgresql://postgres:postgres@localhost:5432/postgres                     # unos 4 minutos
+python3 carga/medir_base.py --url ... --historia 200000    # con cinco años de pedidos: más de media hora
+python3 carga/medir_base.py --url ... --estres 180         # todo a la vez y al azar, durante 180 segundos
+```
+
+Crea y borra la misma base aparte que `probar_base.py`: no corras los dos a la vez. Termina con error si algo falla, si más del
+5 % pasa de 350 ms o si al final los saldos no cuadran.
+
 ## Probar
 
 `./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación.
 
 `python3 database/probar_base.py` prueba la base sin Java: instala las migraciones con un propietario que no es superusuario
-y la ataca con los dos usuarios del backend, también con muchas personas a la vez. Tarda unos segundos. Necesita Docker y
+y la ataca con los dos usuarios del backend, también con muchas personas a la vez. Repite cada caso de la base del SRS (el
+número, CP-NN, va en el nombre de cada sección). Tarda alrededor de un minuto. Necesita Docker y
 `pip install "psycopg[binary]"`; con `--url` usa un PostgreSQL que ya tengas, en una base aparte que borra al terminar.
 
 GitHub hace las dos cosas en cada push a `main`: el resultado sale en la pestaña Actions.
@@ -300,6 +322,7 @@ propia copia del backend con una base aparte, que borran al terminar.
 | Carpeta | Qué contiene |
 |---|---|
 | `database` | `schema_v16.sql` (la fuente de la base), `crear_roles.sql`, `generar_migraciones.py` y `probar_base.py` |
+| `carga` | `medir_base.py` (la base, con pgbench), el plan de JMeter y `preparar.py` |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
@@ -312,7 +335,7 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V6__agregar_columna.sql`.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V9__agregar_columna.sql`.
    Nunca edites uno que ya se aplicó.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.

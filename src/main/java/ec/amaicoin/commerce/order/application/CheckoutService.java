@@ -50,6 +50,9 @@ public class CheckoutService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "AP007",
                     "La clave del pedido de un invitado debe ser un secreto de 16 caracteres o más");
         }
+        if (!invitados.enabled()) {      // no se sube nada: la base lo rechaza o, si es un reintento, devuelve el que ya existía
+            return invitados.create(nuevo, PreparedPayment.SIN_CAPTURA).order();
+        }
         return confirmar(nuevo, captura, pago -> invitados.create(nuevo, pago));
     }
 

@@ -44,6 +44,7 @@ CREAR_CUENTAS = """
 DO $$
 DECLARE v_admin text := current_setting('app.user_id'); v_id uuid;
 BEGIN
+    INSERT INTO login_attempts (user_id, email_hash, method, success) VALUES (v_admin::uuid, repeat('0', 64), 'GOOGLE', TRUE);   -- regalar monedas pide un ingreso reciente
     FOR n IN %d..%d LOOP
         INSERT INTO users (email, full_name, email_verified_at) VALUES ('carga' || n || '@%s', 'Cuenta Carga', now()) RETURNING id INTO v_id;
         PERFORM set_config('app.user_id', v_id::text, true);

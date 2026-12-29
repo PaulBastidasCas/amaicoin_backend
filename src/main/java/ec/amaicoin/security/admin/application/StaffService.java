@@ -6,6 +6,7 @@ import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
+import ec.amaicoin.mail.event.NewAdminMail;
 import ec.amaicoin.security.account.application.Cedula;
 import ec.amaicoin.security.admin.infrastructure.StaffAccount;
 import ec.amaicoin.security.admin.infrastructure.UserFilter;
@@ -18,6 +19,8 @@ import ec.amaicoin.web.support.PageResponse;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,7 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * El personal y las cuentas (RF-AUT-02). La base audita cada cambio, cierra las sesiones afectadas y no deja que falte un
- * administrador activo.
+ * administrador activo. Crear personal, cambiar un rol o volver a activar a alguien del personal exige haber ingresado hace
+ * poco, y de cada administrador nuevo se avisa por correo a los que ya había.
  */
 @Service
 public class StaffService {
@@ -35,14 +39,16 @@ public class StaffService {
     private final AppUserRepository usuarios;
     private final UserReader lector;
     private final RegistrationService registro;
+    private final ApplicationEventPublisher eventos;
     private final TransactionTemplate transaccion;
 
     public StaffService(DbApi db, AppUserRepository usuarios, UserReader lector, RegistrationService registro,
-            TransactionTemplate transaccion) {
+            ApplicationEventPublisher eventos, TransactionTemplate transaccion) {
         this.db = db;
         this.usuarios = usuarios;
         this.lector = lector;
         this.registro = registro;
+        this.eventos = eventos;
         this.transaccion = transaccion;
     }
 
@@ -73,7 +79,7 @@ public class StaffService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "STAFF_ONLY",
                     "Aquí se crean vendedores y administradores: un estudiante se registra solo");
         }
-        UserDetail nuevo = transaccion.execute(estado -> detalle(db.createUser(email, nombre, rol)));
+        UserDetail nuevo = transaccion.execute(estado -> avisando(() -> db.createUser(email, nombre, rol)));
         registro.requestLink(nuevo.email(), AuthTokenPurpose.EMAIL_VERIFY, cliente);   // aparte: cambia de actor
         return nuevo;
     }
@@ -82,16 +88,20 @@ public class StaffService {
     @Transactional
     public UserDetail setRole(UUID adminId, UUID id, UserRole rol) {
         noEsLaPropia(adminId, id);
-        db.setUserRole(id, rol);
-        return detalle(id);
+        return avisando(() -> {
+            db.setUserRole(id, rol);
+            return id;
+        });
     }
 
     @DbRetry
     @Transactional
     public UserDetail setActive(UUID adminId, UUID id, boolean activa) {
         noEsLaPropia(adminId, id);
-        db.setUserActive(id, activa);
-        return detalle(id);
+        return avisando(() -> {
+            db.setUserActive(id, activa);
+            return id;
+        });
     }
 
     /** Corrige una cédula ya registrada. Vacía, la quita. */
@@ -139,6 +149,20 @@ public class StaffService {
     public void unlockCredentials(UUID id) {
         buscar(id);
         db.unlockCredentials(id);
+    }
+
+    /** Hace el cambio y, si con él alguien pasó a ser administrador, les avisa a los que ya había, también a quien lo hizo. */
+    private UserDetail avisando(Supplier<UUID> cambio) {
+        List<DbApi.AlertRecipient> antes = db.adminAlertRecipients();
+        UserDetail cuenta = detalle(cambio.get());
+        if (cuenta.role() == UserRole.ADMIN && cuenta.active()
+                && antes.stream().noneMatch(admin -> admin.email().equalsIgnoreCase(cuenta.email()))) {
+            String quien = antes.stream().filter(DbApi.AlertRecipient::isActor).map(DbApi.AlertRecipient::fullName)
+                    .findFirst().orElse("Alguien");
+            antes.forEach(admin -> eventos.publishEvent(
+                    new NewAdminMail(admin.email(), admin.fullName(), quien, cuenta.fullName(), cuenta.email())));
+        }
+        return cuenta;
     }
 
     /** Un descuido no debe dejarlo fuera: su propia cuenta la cambia otro administrador. */

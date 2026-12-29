@@ -19,7 +19,7 @@ import org.springframework.web.servlet.ModelAndView;
 class RateLimitFilterTest {
 
     private final List<Duration> esperas = new ArrayList<>();
-    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1, 1, 1),
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1, 1, 1, 2),
             (peticion, respuesta, controlador, error) -> {
                 ApiException rechazo = (ApiException) error;
                 respuesta.setStatus(rechazo.getStatus().value());

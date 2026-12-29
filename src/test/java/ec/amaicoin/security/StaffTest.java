@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ec.amaicoin.mail.MailMessage;
 import ec.amaicoin.support.CorreosDePrueba;
 import ec.amaicoin.support.FakeGoogle;
 import ec.amaicoin.support.StoreTest;
@@ -80,6 +81,30 @@ class StaffTest extends StoreTest {
                 .andExpect(jsonPath("$.items[0].subjectName").isNotEmpty());
         api.perform(con(admin, get("/api/admin/audit").param("to", "2020-01-01"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    /** RF-AUT-02.13: con un panel que quedó abierto, nadie suma a otro administrador, le cambia el rol ni regala monedas. */
+    @Test
+    void darPermisosPideIngresarOtraVezYDeUnAdministradorNuevoSeAvisa() throws Exception {
+        UUID ana = ingresar(unico, email).usuario();
+        String monedas = "{\"userId\":\"%s\",\"amount\":5,\"note\":\"Prueba\",\"reason\":\"ADMIN_GRANT\",\"requestKey\":\"%s\"}"
+                .formatted(ana, UUID.randomUUID());
+        sinReglas("WITH viejos AS (UPDATE login_attempts SET created_at = created_at - interval '1 hour'"
+                + " WHERE user_id = ? RETURNING id) SELECT count(*) FROM viejos", admin.usuario());
+        crear("jefe." + email, "ADMIN").andExpect(status().isPreconditionRequired()).andExpect(jsonPath("$.code").value("AP018"));
+        cambiar(ana, "role", "{\"role\":\"ADMIN\"}").andExpect(status().isPreconditionRequired());
+        api.perform(con(admin, conJson(post("/api/admin/coin-adjustments"), monedas))).andExpect(status().isPreconditionRequired());
+        cambiar(ana, "active", "{\"active\":false}").andExpect(status().isOk());       // cerrarle el paso a alguien no espera
+        cambiar(ana, "active", "{\"active\":true}").andExpect(status().isOk());
+        assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
+
+        admin = administrador();
+        cambiar(ana, "role", "{\"role\":\"ADMIN\"}").andExpect(status().isOk());
+        MailMessage aviso = correos.siguiente("admin.prueba@gmail.com");
+        assertThat(aviso.tag()).isEqualTo("new-admin");
+        assertThat(aviso.html()).contains(email);
+        cambiar(ana, "role", "{\"role\":\"STUDENT\"}").andExpect(status().isOk());    // las demás pruebas cuentan con uno solo
+        assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
     }
 
     @Test

@@ -3,6 +3,7 @@ package ec.amaicoin.jobs;
 import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.api.DbApi.StoredReceipt;
 import ec.amaicoin.files.FileStorage;
+import ec.amaicoin.mail.alert.OperationsAlert;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 import org.slf4j.Logger;
@@ -24,11 +25,13 @@ public class PurgeJobs {
     private final JobRunner tareas;
     private final DbApi db;
     private final FileStorage archivos;
+    private final OperationsAlert avisos;
 
-    public PurgeJobs(JobRunner tareas, DbApi db, FileStorage archivos) {
+    public PurgeJobs(JobRunner tareas, DbApi db, FileStorage archivos, OperationsAlert avisos) {
         this.tareas = tareas;
         this.db = db;
         this.archivos = archivos;
+        this.avisos = avisos;
     }
 
     @Scheduled(cron = "0 0 3 * * *", zone = "${amaicoin.scheduler.zone}")
@@ -54,17 +57,22 @@ public class PurgeJobs {
         } while (borradas == lote);
     }
 
+    /** Las que no se pudieron borrar vuelven en el lote siguiente: se sigue mientras alguna se borre. */
     private void borrarCapturas() {
-        boolean quedan = true;
-        while (quedan) {
-            List<StoredReceipt> lote = db.receiptsToPurge(LOTE);
-            List<StoredReceipt> borradas = lote.stream()
-                    .filter(captura -> archivos.deleteReceipt(captura.url())).toList();
+        List<StoredReceipt> lote;
+        List<StoredReceipt> borradas;
+        do {
+            lote = db.receiptsToPurge(LOTE);
+            borradas = lote.stream().filter(captura -> archivos.deleteReceipt(captura.url())).toList();
             db.markReceiptsPurged(borradas.stream().map(StoredReceipt::orderId).toList());
-            if (borradas.size() < lote.size()) {
-                log.warn("No se pudieron borrar {} capturas vencidas", lote.size() - borradas.size());
-            }
-            quedan = lote.size() == LOTE && borradas.size() == LOTE;
+        } while (lote.size() == LOTE && !borradas.isEmpty());
+        int quedan = lote.size() - borradas.size();
+        if (quedan > 0) {
+            String cuantas = quedan + (lote.size() == LOTE ? " o más" : "");
+            log.warn("No se pudieron borrar {} capturas vencidas", cuantas);
+            avisos.send("Quedaron capturas vencidas sin borrar", "Cloudinary no confirmó el borrado de " + cuantas
+                    + " capturas de pagos que ya cumplieron su plazo. Se intenta otra vez mañana; si se repite, revisa"
+                    + " CLOUDINARY_URL y el estado de Cloudinary.");
         }
     }
 }

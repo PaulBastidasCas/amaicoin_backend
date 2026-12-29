@@ -5,6 +5,7 @@ import ec.amaicoin.web.error.SecurityProblemHandler;
 import ec.amaicoin.web.filter.ChannelFilter;
 import ec.amaicoin.web.filter.CookieCsrfFilter;
 import ec.amaicoin.web.ratelimit.RateLimitFilter;
+import ec.amaicoin.web.ratelimit.UploadLimitFilter;
 import ec.amaicoin.web.ratelimit.UserRateLimitFilter;
 import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import jakarta.servlet.DispatcherType;
@@ -74,6 +75,7 @@ public class SecurityConfig {
                 .addFilterAfter(new RateLimitFilter(limites, errores), CorsFilter.class)
                 .addFilterAfter(new CookieCsrfFilter(errores), CorsFilter.class)
                 .addFilterAfter(new UserRateLimitFilter(porCuenta, errores), AuthorizationFilter.class)
+                .addFilterAfter(new UploadLimitFilter(limites, errores), AuthorizationFilter.class)
                 .addFilterAfter(new ChannelFilter(), AuthorizationFilter.class)
                 .build();
     }

@@ -95,6 +95,11 @@ public class DbApi {
         return jdbc.queryForObject("SELECT fn_setting_int(?)", Integer.class, clave);
     }
 
+    /** Un parámetro de sí o no de app_settings. */
+    public boolean boolSetting(String clave) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT fn_setting_bool(?)", Boolean.class, clave));
+    }
+
     /** Crea, une o reconoce la cuenta y registra el intento, también si lo rechaza: por eso no lanza un error. */
     public GoogleLogin authGoogleLogin(String googleSub, String email, boolean emailVerified, String fullName,
             String hostedDomain, String ip, String userAgent) {

@@ -56,7 +56,7 @@ class ShiftAdminTest extends StoreTest {
                 .doesNotContain(escuela);
     }
 
-    /** RNF-INT-09: con la versión que leyó, nadie pisa el cambio de otro. Sin ella, gana el último. */
+    /** RNF-FIA-06: con la versión que leyó, nadie pisa el cambio de otro. Sin ella, gana el último. */
     @Test
     void dosAdministradoresNoSePisan() throws Exception {
         String escuela = valor(crear("locations", "{\"name\":\"Escuela Uno\",\"active\":true}")

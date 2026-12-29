@@ -50,6 +50,22 @@ class CartOperationTest extends StoreTest {
                 .andExpect(jsonPath("$.items[0].expectedAmount").value(11.5));
     }
 
+    /** RF-DSP-01.11: lo pagado no se entrega sin el código del cliente; un administrador sí puede, y queda anotado. */
+    @Test
+    void loYaPagadoSeEntregaSoloConElCodigo() throws Exception {
+        String pedido = pagarConMonedas();
+        String codigo = consultaComoPropietario("SELECT pickup_code FROM orders WHERE id = '" + pedido + "'");
+        entregar(vendedor, pedido).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"))
+                .andExpect(jsonPath("$.detail").value("Ya está pagado: pide al cliente su QR o su código secreto"));
+        entregarConCodigo(pedido, "ZZZZZZ").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
+        entregarConCodigo(pedido, codigo).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
+
+        String perdido = pagarConMonedas();
+        entregar(administrador(), perdido).andExpect(status().isOk());
+        assertThat(consultaComoPropietario("SELECT count(*) FROM audit_log a JOIN orders o ON o.order_code = a.detail ->> 'order_code'"
+                + " WHERE a.action = 'DISPATCHED_WITHOUT_CODE' AND o.id = '" + perdido + "'")).isEqualTo("1");
+    }
+
     @Test
     void elVendedorDeOtroCarritoNoVeNiEntregaNada() throws Exception {
         String pedido = pedirEnEfectivo(clienteNuevo(), tienda, 1);
@@ -123,6 +139,19 @@ class CartOperationTest extends StoreTest {
 
     private ResultActions entregar(Dispositivo quien, String pedido) throws Exception {
         return api.perform(con(quien, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}")));
+    }
+
+    private ResultActions entregarConCodigo(String pedido, String codigo) throws Exception {
+        return api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido),
+                "{\"code\":\"" + codigo + "\"}")));
+    }
+
+    /** Un agua que un estudiante ya pagó con TiendaCoin. Devuelve el id del pedido. */
+    private String pagarConMonedas() throws Exception {
+        String pedido = pedidoDeAgua(tienda, "STORE_COIN", 1, UUID.randomUUID().toString())
+                .replace("\"unitPrice\":0.75", "\"unitCoins\":0.681818");
+        return valor(api.perform(con(clienteConMonedas("1"), conJson(post("/api/student/orders"), pedido)))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "id");
     }
 
     private ResultActions anular(String pedido, String motivo) throws Exception {

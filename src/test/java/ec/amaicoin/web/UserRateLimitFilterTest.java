@@ -23,7 +23,7 @@ import org.springframework.web.servlet.ModelAndView;
 /** RNF-SEG-08: una cuenta no puede acaparar la base ni llenar el almacenamiento, aunque cambie de red. */
 class UserRateLimitFilterTest {
 
-    private final UserRateLimiter limite = new UserRateLimiter(new RateLimitProperties(1, 1, 1, 1, 3, 1, 2));
+    private final UserRateLimiter limite = new UserRateLimiter(new RateLimitProperties(1, 1, 1, 1, 3, 1, 2, 2));
     private final UserRateLimitFilter filtro = new UserRateLimitFilter(limite,
             (peticion, respuesta, controlador, error) -> {
                 respuesta.setStatus(((ApiException) error).getStatus().value());

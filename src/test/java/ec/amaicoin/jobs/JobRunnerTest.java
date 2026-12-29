@@ -10,7 +10,9 @@ import ec.amaicoin.mail.alert.OperationsAlert;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.QueryTimeoutException;
 
 /** Una tarea que falla de madrugada avisa por correo, y el error no se traga. */
@@ -26,6 +28,19 @@ class JobRunnerTest {
         tareas.run("prueba", () -> canales.add(DbChannel.current()));
         assertThat(canales).containsExactly(DbChannel.ADMIN);
         assertThat(DbChannel.current()).isEqualTo(DbChannel.COMMON);
+        assertThat(enviados).isEmpty();
+    }
+
+    /** RNF-REN-04: un choque a medianoche no debe dejar un ranking sin cerrar. */
+    @Test
+    void siChocaConOtraTransaccionSeRepite() {
+        AtomicInteger veces = new AtomicInteger();
+        tareas.run("cerrar el ranking", () -> {
+            if (veces.incrementAndGet() == 1) {
+                throw new CannotAcquireLockException("ocupado", new SQLException("ocupado", "55P03"));
+            }
+        });
+        assertThat(veces).hasValue(2);
         assertThat(enviados).isEmpty();
     }
 

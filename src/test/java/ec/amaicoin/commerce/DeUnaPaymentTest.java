@@ -165,10 +165,19 @@ class DeUnaPaymentTest extends StoreTest {
 
     @Test
     void elAdministradorPuedeApagarLosPedidosSinCuenta() throws Exception {
+        String hecho = clave();
+        String qr = valor(api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", hecho), captura()))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "qrToken");
         cambiarPedidosDeInvitado(true, false);
         try {
             api.perform(get("/api/public/config")).andExpect(jsonPath("$.guestOrders").value(false));
+            int antes = guardadas();
             pedirComoInvitado("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
+            assertThat(guardadas()).isEqualTo(antes);
+            // Quien no recibió la respuesta de un pedido hecho antes de apagarlos todavía recupera su QR.
+            api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", hecho), captura())).andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.qrToken").value(qr));
+            assertThat(guardadas()).isEqualTo(antes);
             pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
         } finally {
             cambiarPedidosDeInvitado(false, true);

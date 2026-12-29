@@ -554,7 +554,7 @@ def _():
 @seccion("Lo que la PWA sabe antes de pedir")
 def _():
     ver(llamar("GET /api/public/config")["deuna"] is None, "ofrece DeUna sin decir a dónde transferir")
-    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})       # cambiar esa cuenta pide un ingreso reciente
+    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})        # la cuenta DeUna, el personal y las monedas piden un ingreso reciente
     for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
         llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
         d.correos += 1                                                           # se avisa a los administradores

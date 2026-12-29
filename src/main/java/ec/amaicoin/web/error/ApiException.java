@@ -26,6 +26,11 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", message, espera);
     }
 
+    /** El servidor está lleno por ahora: responde lo mismo que cuando lo está la base. */
+    public static ApiException busy(String message, Duration espera) {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", message, espera);
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

@@ -54,11 +54,13 @@ public abstract class StoreTest extends ApiTest {
         }
     }
 
-    /** Ejecuta algo como el administrador, por fuera de la API. */
+    /** Ejecuta algo como el administrador, por fuera de la API. Anota antes un ingreso suyo: hay cosas que lo exigen reciente. */
     protected static String comoAdministrador(String sql, Object... valores) throws SQLException {
         try (Connection base = DriverManager.getConnection(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
             texto(base, "SELECT set_config('app.user_id', (SELECT id::text FROM users WHERE role = 'ADMIN'), false)");
+            texto(base, "INSERT INTO login_attempts (user_id, email_hash, method, success)"
+                    + " SELECT id, repeat('0', 64), 'GOOGLE', TRUE FROM users WHERE role = 'ADMIN' RETURNING id::text");
             return texto(base, sql, valores);
         }
     }

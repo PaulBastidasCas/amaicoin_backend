@@ -43,7 +43,7 @@ public class DispatchService {
     }
 
     /**
-     * @param codigo el que muestra el cliente; obligatorio si es un invitado
+     * @param codigo el que muestra el cliente; obligatorio si no hay nada que cobrarle, porque ya pagó
      * @param cartId el carrito que entrega; sin él, la base elige el que está en turno
      */
     public OrderTicketRow dispatch(UUID orderId, String codigo, UUID cartId) {

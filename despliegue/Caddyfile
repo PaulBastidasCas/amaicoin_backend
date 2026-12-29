@@ -1,4 +1,12 @@
 # Caddy pide y renueva solo el certificado de HTTPS. El dominio debe apuntar a la IP del servidor antes de encenderlo.
+{
+	servers {
+		timeouts {
+			read_body 60s # una captura no tarda más; quien la envía a gotas ocuparía un lugar sin soltarlo
+		}
+	}
+}
+
 {$API_DOMAIN} {
 	# Lo único que se publica. Ni /actuator, que consulta la base, ni nada que se agregue después sin pensarlo.
 	handle /api/* {

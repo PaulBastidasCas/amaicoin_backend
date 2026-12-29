@@ -20,6 +20,12 @@ public class GuestOrderService {
         this.db = db;
     }
 
+    /** Si el administrador tiene encendidos los pedidos sin cuenta. */
+    @Transactional(readOnly = true)
+    public boolean enabled() {
+        return db.boolSetting("guest_orders_enabled");
+    }
+
     public Placed<GuestOrder> create(NewOrder nuevo, PreparedPayment pago) {
         DbApi.CreatedOrder creado = db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()),
                 nuevo.requestKey(), nuevo.scheduleId(), nuevo.serviceDate(), pago.receiptUrl(), pago.receiptSha256());

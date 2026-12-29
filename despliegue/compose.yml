@@ -18,7 +18,7 @@ services:
     mem_limit: 1600m
     stop_grace_period: 30s             # termina las peticiones y los correos en camino
     read_only: true
-    tmpfs: /tmp
+    tmpfs: /tmp:size=256m              # los archivos que se están recibiendo: cuentan en mem_limit (RATE_LIMIT_UPLOADS)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging: &registro

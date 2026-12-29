@@ -107,6 +107,7 @@ amaicoin:
     requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por cuenta, como los dos siguientes
     codes-per-hour: ${RATE_LIMIT_CODES:20}
     receipts-per-hour: ${RATE_LIMIT_RECEIPTS:10}
+    simultaneous-uploads: ${RATE_LIMIT_UPLOADS:20}       # archivos a la vez, entre todos: cada uno ocupa hasta 11 MB de memoria
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria

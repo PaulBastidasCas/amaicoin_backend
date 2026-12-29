@@ -3,7 +3,7 @@ package ec.amaicoin.web.support;
 import ec.amaicoin.web.error.ApiException;
 import org.springframework.http.HttpStatus;
 
-/** Que un administrador no pise lo que otro guardó mientras él editaba (RNF-INT-09). */
+/** Que un administrador no pise lo que otro guardó mientras él editaba (RNF-FIA-06). */
 public final class EditedVersion {
 
     private EditedVersion() {
