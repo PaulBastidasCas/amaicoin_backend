@@ -37,6 +37,12 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 - `POST /api/auth/register` con `{"email", "fullName"}` envía un correo; la contraseña se elige al abrir su enlace, con
   `POST /api/auth/verify-email` y `{"token", "password"}`.
+- Un buzón tiene una sola cuenta: `ana+1@gmail.com` y `a.na@gmail.com` son `ana@gmail.com`, y cualquiera de los tres sirve
+  para ingresar. Si varios hermanos usan el correo de su mamá, apaga `one_account_per_mailbox`.
+- Se envían hasta 250 correos de confirmación en 24 horas (`registration_emails_per_day`), porque el plan gratuito de Brevo
+  da 300 al día para todos los correos. Pasado eso, el registro responde `AP014` y pide entrar con Google. Desde una misma
+  IP se admiten 60 por hora; se cambia con `RATE_LIMIT_LINKS`.
+- Los demás estudiantes no ven una cuenta que no confirmó su correo, y a los 7 días se borran sus datos.
 - `POST /api/auth/login` con `{"email", "password"}` responde igual que Google.
 - `POST /api/auth/links` con `{"email", "purpose"}` pide otro enlace: `EMAIL_VERIFY`, `ACCOUNT_UNLOCK` (se usa con
   `POST /api/auth/unlock`) o `PASSWORD_RESET` (con `POST /api/auth/reset-password`).
@@ -58,15 +64,24 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   los dos, y `deuna_account_name`. La imagen del QR se sube con `POST /api/admin/products/images`, que devuelve su
   dirección. Mientras falten el celular y el QR, `GET /api/public/config` trae `deuna` en `null` y la
   PWA no debe ofrecer ese pago.
+- Cambiar cualquiera de los tres exige haber ingresado en los últimos 5 minutos: si no, responde 428 con `AP018`, y el
+  panel debe pedir otra vez el ingreso con Google. Cada cambio llega por correo a todos los administradores.
 - Cada franja de `GET /api/public/locations/{id}/turns` dice hasta cuándo se retira: `cashPickupUntil` si se paga en
   efectivo y `paidPickupUntil` si ya se pagó.
 - `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, reciben un `multipart/form-data` con dos partes:
   `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
   `Blob` con el tipo `application/json`.
-- El invitado recibe un `qrToken`: con él consulta su pedido en `GET /api/guest/orders/{qrToken}`. La PWA debe guardarlo.
-- Mientras un administrador no valide sus pagos, todos los invitados juntos apartan hasta el 30 % del stock de cada producto
-  de un carrito; pasado eso, reciben `AP013`. Se cambia con el parámetro `guest_stock_pct`, y `guest_orders_enabled` apaga
-  los pedidos sin cuenta.
+- El invitado recibe un `qrToken` y la PWA debe guardarlo. Con él consulta su pedido en `POST /api/guest/orders/search` con
+  `{"qrToken"}`, y reclama en `POST /api/guest/orders/claims` con `{"qrToken", "reference"}`. Va en el cuerpo, y no en la
+  dirección, porque con él se retira el pedido.
+- **Antes de mostrar a dónde transferir**, la PWA compara la cantidad con `reservableUnits`, que trae cada producto del
+  catálogo: es cuántas puede apartar quien lo mira. Pedir más responde `AP013` cuando la persona ya transfirió.
+- Lo que limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
+  - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 10 hasta que retira su primera
+    compra (`new_account_max_units`).
+  - Los invitados y quienes aún no han retirado ninguna compra apartan, entre todos, hasta el 60 % del stock de cada
+    producto de un carrito (`unproven_stock_pct`). Dentro de eso, los invitados, hasta el 30 % (`guest_stock_pct`).
+  - `guest_orders_enabled` apaga los pedidos sin cuenta.
 - Si llegan muchas capturas inventadas, `POST /api/admin/payments/reject` con `{"orderIds": [...], "fake"}` rechaza hasta 50
   a la vez y dice cuáles no pudo.
 - Cada cuenta puede enviar 10 capturas por hora. Se cambia con `RATE_LIMIT_RECEIPTS`.
@@ -76,8 +91,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 - Antes, el administrador publica el reglamento en `POST /api/admin/documents` (código `REGLAMENTO_MONEDAS`) y el
   estudiante lo acepta con `PUT /api/student/consents/REGLAMENTO_MONEDAS`. Sin eso, nadie usa las monedas.
-- Un pago de más de 5 TC responde 428 con `AP018` si falta el PIN: la PWA lo crea con `PUT /api/account/pin`, o lo pide y
-  lo confirma con `POST /api/account/pin/confirm`, y repite el pedido con la misma clave.
+- Gastar más de 5 TC en 24 horas, en un pago o en varios, responde 428 con `AP018` si falta el PIN: la PWA lo crea con
+  `PUT /api/account/pin`, o lo pide y lo confirma con `POST /api/account/pin/confirm`, y repite el pedido con la misma clave.
 - `POST /api/auth/reset-pin` con `{"token", "pin"}` define otro PIN desde el enlace del correo.
 
 ## Jugar
@@ -134,8 +149,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
 - `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
-- El nombre público lo ven los demás estudiantes. Si es ofensivo, bórralo con
-  `DELETE /api/admin/users/{id}/display-name`.
+- El nombre público lo ven los demás estudiantes. Si el alias es ofensivo, bórralo con
+  `DELETE /api/admin/users/{id}/display-name`; entonces sale el nombre abreviado, que se corrige con
+  `PUT /api/admin/users/{id}/full-name` y `{"fullName"}`.
 - Si alguien pide que borren sus datos, mira lo pendiente en `GET /api/admin/privacy/{userId}` y elimínalos con
   `POST /api/admin/privacy/{userId}/anonymize`. **No se puede deshacer.** Sus pedidos quedan en la contabilidad, sin su
   nombre.
@@ -180,8 +196,13 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 ## Probar
 
-`./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación. GitHub hace lo
-mismo en cada push a `main`: el resultado sale en la pestaña Actions.
+`./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación.
+
+`python3 database/probar_base.py` prueba la base sin Java: instala las migraciones con un propietario que no es superusuario
+y la ataca con los dos usuarios del backend, también con muchas personas a la vez. Tarda unos segundos. Necesita Docker y
+`pip install "psycopg[binary]"`; con `--url` usa un PostgreSQL que ya tengas, en una base aparte que borra al terminar.
+
+GitHub hace las dos cosas en cada push a `main`: el resultado sale en la pestaña Actions.
 
 Con tu `.env` y Docker encendido, `python3 scripts/probar_api.py` prueba todas las rutas con Google, Brevo y Cloudinary de
 verdad, y `python3 scripts/simular_compra.py` abre una página para hacer una compra de principio a fin. Los dos arrancan su
@@ -191,7 +212,7 @@ propia copia del backend con una base aparte, que borran al terminar.
 
 | Carpeta | Qué contiene |
 |---|---|
-| `database` | `schema_v16.sql` (la fuente de la base), `crear_roles.sql` y `generar_migraciones.py` |
+| `database` | `schema_v16.sql` (la fuente de la base), `crear_roles.sql`, `generar_migraciones.py` y `probar_base.py` |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
@@ -204,8 +225,9 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V5__agregar_columna.sql`.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V6__agregar_columna.sql`.
    Nunca edites uno que ya se aplicó.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.
-3. Ejecuta `./mvnw verify`.
+3. Agrega la regla nueva a `database/probar_base.py` y ejecútalo.
+4. Ejecuta `./mvnw verify`.

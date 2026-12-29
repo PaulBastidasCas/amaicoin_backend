@@ -39,6 +39,7 @@ public class DbExceptionHandler {
             "uq_vote_target_month", "Ya votaste por ese avatar este mes",
             "uq_avatar_equipped", "Ya llevas puesta esa prenda",
             "uq_users_email_lower", "Ya hay una cuenta con ese correo: búscala y cámbiale el rol",
+            "uq_users_email_key", "Ya hay una cuenta con ese correo escrito de otra forma: búscala y cámbiale el rol",
             "users_cedula_key", "Esa cédula ya está registrada en otra cuenta: habla con el administrador");
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})

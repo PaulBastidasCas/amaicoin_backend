@@ -44,7 +44,8 @@ class StudentOrderTest extends StoreTest {
         catalogo().andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].productName").value("Agua"))
                 .andExpect(jsonPath("$[0].price").value(0.75))
-                .andExpect(jsonPath("$[0].availableStock").value(5));
+                .andExpect(jsonPath("$[0].availableStock").value(5))
+                .andExpect(jsonPath("$[0].reservableUnits").value(2));               // un invitado, el 30 %
         api.perform(get("/api/student/digital-catalog")).andExpect(status().isUnauthorized());
     }
 

@@ -1,11 +1,15 @@
 package ec.amaicoin.economy.profitability.application;
 
+import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.AppSetting;
 import ec.amaicoin.domain.repository.economy.AppSettingRepository;
+import ec.amaicoin.mail.event.PaymentAccountMail;
 import ec.amaicoin.web.error.ApiException;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,10 +23,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class SettingsService {
 
-    private final AppSettingRepository parametros;
+    /** A dónde transfieren todos: la base exige haber ingresado hace poco para cambiarlo, y aquí se avisa por correo. */
+    private static final Map<String, String> CUENTA_DE_PAGOS = Map.of(
+            "deuna_phone", "el celular", "deuna_qr_url", "la imagen del QR", "deuna_account_name", "el nombre");
 
-    public SettingsService(AppSettingRepository parametros) {
+    private final AppSettingRepository parametros;
+    private final DbApi db;
+    private final ApplicationEventPublisher eventos;
+
+    public SettingsService(AppSettingRepository parametros, DbApi db, ApplicationEventPublisher eventos) {
         this.parametros = parametros;
+        this.db = db;
+        this.eventos = eventos;
     }
 
     @Transactional(readOnly = true)
@@ -45,7 +57,20 @@ public class SettingsService {
             throw new ApiException(HttpStatus.CONFLICT, "VERSION_CONFLICT",
                     "Alguien cambió este parámetro mientras lo editabas: vuelve a cargarlo");
         }
-        parametro.setValue(valor.strip());
+        String nuevo = valor.strip();
+        if (CUENTA_DE_PAGOS.containsKey(clave) && !nuevo.equals(visto)) {
+            avisar(CUENTA_DE_PAGOS.get(clave), nuevo);
+        }
+        parametro.setValue(nuevo);
         return SettingInfo.of(parametros.save(parametro));
+    }
+
+    /** Los correos salen solo si el cambio se confirma. */
+    private void avisar(String dato, String nuevo) {
+        List<DbApi.AlertRecipient> administradores = db.adminAlertRecipients();
+        String quien = administradores.stream().filter(DbApi.AlertRecipient::isActor).map(DbApi.AlertRecipient::fullName)
+                .findFirst().orElse("Alguien");
+        administradores.forEach(admin ->
+                eventos.publishEvent(new PaymentAccountMail(admin.email(), admin.fullName(), quien, dato, nuevo)));
     }
 }

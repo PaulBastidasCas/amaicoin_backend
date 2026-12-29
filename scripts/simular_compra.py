@@ -251,13 +251,13 @@ function pintarProductos() {
   $('productos').replaceChildren(...catalogo.map(p => {
     const cuantos = crear('output', {}, String(carrito[p.productId] || 0));
     const cambiar = n => () => {
-      carrito[p.productId] = Math.min(p.availableStock, Math.max(0, (carrito[p.productId] || 0) + n));
+      carrito[p.productId] = Math.min(p.reservableUnits, Math.max(0, (carrito[p.productId] || 0) + n));
       cuantos.value = carrito[p.productId];
       intento = crypto.randomUUID();
       pintarTotal();
     };
     return crear('div', { className: 'producto' },
-      crear('div', {}, crear('b', {}, p.productName), crear('br'), crear('span', { className: 'suave' }, `${dolares(p.price)} · quedan ${p.availableStock}`)),
+      crear('div', {}, crear('b', {}, p.productName), crear('br'), crear('span', { className: 'suave' }, `${dolares(p.price)} · quedan ${p.availableStock}, puedes apartar ${p.reservableUnits}`)),
       crear('button', { type: 'button', ariaLabel: 'Quitar ' + p.productName, onclick: cambiar(-1) }, '−'), cuantos,
       crear('button', { type: 'button', ariaLabel: 'Agregar ' + p.productName, onclick: cambiar(1) }, '+'));
   }));

@@ -7,8 +7,8 @@ import java.util.Map;
 /**
  * Lo que la PWA necesita saber antes de pedir o de ingresar. Nada es secreto y todo lo cambia el administrador en los
  * parámetros. {@code deuna} no viene si faltan el celular y el QR: entonces la PWA no ofrece ese medio de pago.
- * {@code pinThresholdTc}: desde qué pago en TiendaCoin se pide el PIN; no viene si nunca se pide. {@code guestOrders}: si se
- * puede pedir sin cuenta.
+ * {@code pinThresholdTc}: cuánto TiendaCoin se gasta en 24 horas sin confirmar el PIN; no viene si nunca se pide.
+ * {@code guestOrders}: si se puede pedir sin cuenta.
  */
 public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPolicy, String coinName,
         BigDecimal coinUsdValue, BigDecimal pinThresholdTc, boolean guestOrders, boolean passwordLogin,
@@ -18,8 +18,13 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
     public record DeUnaAccount(String accountName, String phone, String qrImageUrl) {
     }
 
-    /** Unidades por pedido, pedidos abiertos a la vez y con cuántos días de anticipación se pide. */
-    public record Limits(int studentUnits, int guestUnits, int openOrders, int openCashOrders, int preorderDays) {
+    /**
+     * {@code studentUnits}: unidades que un estudiante tiene apartadas sin pago validado, entre todos sus pedidos;
+     * {@code newAccountUnits}, lo mismo hasta que retire su primera compra. {@code guestUnits}, las de un pedido de
+     * invitado. Después, los pedidos abiertos a la vez y con cuántos días de anticipación se pide.
+     */
+    public record Limits(int studentUnits, int newAccountUnits, int guestUnits, int openOrders, int openCashOrders,
+            int preorderDays) {
     }
 
     /**
@@ -30,7 +35,8 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
     }
 
     static final List<String> PARAMETROS = List.of("deuna_account_name", "deuna_phone", "deuna_qr_url",
-            "student_max_units", "guest_max_units", "max_open_orders_per_user", "max_open_cash_orders", "max_preorder_days",
+            "student_max_units", "new_account_max_units", "guest_max_units", "max_open_orders_per_user",
+            "max_open_cash_orders", "max_preorder_days",
             "abandon_cash_threshold", "cash_suspension_days", "abandon_block_threshold", "abandon_lookback_days",
             "store_coin_name", "store_coin_usd_value", "wallet_pin_required", "wallet_pin_threshold_tc",
             "guest_orders_enabled", "local_login_enabled", "password_min_length");
@@ -38,7 +44,8 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
     /** @param p el valor de cada uno de los {@link #PARAMETROS} */
     static PublicConfig of(Map<String, String> p) {
         return new PublicConfig(cuenta(p),
-                new Limits(entero(p, "student_max_units"), entero(p, "guest_max_units"),
+                new Limits(entero(p, "student_max_units"),
+                        Math.min(entero(p, "student_max_units"), entero(p, "new_account_max_units")), entero(p, "guest_max_units"),
                         entero(p, "max_open_orders_per_user"), entero(p, "max_open_cash_orders"),
                         entero(p, "max_preorder_days")),
                 new CashPolicy(entero(p, "abandon_cash_threshold"), entero(p, "cash_suspension_days"),

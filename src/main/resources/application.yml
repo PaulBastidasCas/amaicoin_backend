@@ -100,8 +100,8 @@ amaicoin:
       password-reset: ${BREVO_TPL_PASSWORD_RESET:0}
       pin-reset: ${BREVO_TPL_PIN_RESET:0}
   rate-limit:                      # en la red Wi-Fi de una escuela, todos comparten la misma IP
-    logins-per-minute: ${RATE_LIMIT_LOGINS:10}
-    links-per-hour: ${RATE_LIMIT_LINKS:5}
+    logins-per-minute: ${RATE_LIMIT_LOGINS:30}
+    links-per-hour: ${RATE_LIMIT_LINKS:60}            # un curso que se registra a la vez; por cuenta, la base admite 3
     guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
     public-requests-per-minute: ${RATE_LIMIT_PUBLIC:1200}   # por IP en las rutas sin JWT: toda la escuela a la vez
     requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por cuenta, como los dos siguientes

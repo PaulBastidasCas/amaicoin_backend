@@ -7,8 +7,12 @@ import ec.amaicoin.security.admin.infrastructure.UserFilter;
 import ec.amaicoin.security.admin.infrastructure.UserSummary;
 import ec.amaicoin.web.support.CurrentSession;
 import ec.amaicoin.web.support.PageResponse;
+import ec.amaicoin.web.support.PersonName;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -35,6 +39,10 @@ public class UserAdminController {
 
     /** Vacía, la quita. */
     public record NewCedula(String cedula) {
+    }
+
+    public record NewFullName(
+            @NotBlank @Size(max = 120) @Pattern(regexp = PersonName.PATTERN, message = PersonName.MESSAGE) String fullName) {
     }
 
     private final StaffService cuentas;
@@ -70,6 +78,12 @@ public class UserAdminController {
     @PutMapping("/{id}/cedula")
     public UserDetail setCedula(@PathVariable UUID id, @RequestBody NewCedula datos) {
         return cuentas.setCedula(id, datos.cedula() == null || datos.cedula().isBlank() ? null : datos.cedula().strip());
+    }
+
+    /** Corrige un nombre ofensivo o falso: abreviado, lo ven los demás estudiantes cuando no hay alias. */
+    @PutMapping("/{id}/full-name")
+    public UserDetail setFullName(@PathVariable UUID id, @Valid @RequestBody NewFullName datos) {
+        return cuentas.setFullName(id, datos.fullName().strip());
     }
 
     /** Le quita el alias: lo ven los demás estudiantes, y puede ser ofensivo. */

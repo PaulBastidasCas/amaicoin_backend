@@ -35,6 +35,10 @@ public class AppUser {
     @Column(name = "email", insertable = false, updatable = false)
     private String email;
 
+    /** El buzón al que llega ese correo: la base lo calcula y no admite dos cuentas con el mismo. */
+    @Column(name = "email_key", insertable = false, updatable = false)
+    private String emailKey;
+
     @Column(name = "google_sub", insertable = false, updatable = false)
     private String googleSub;
 
@@ -138,6 +142,10 @@ public class AppUser {
 
     public String getEmail() {
         return email;
+    }
+
+    public String getEmailKey() {
+        return emailKey;
     }
 
     public String getGoogleSub() {

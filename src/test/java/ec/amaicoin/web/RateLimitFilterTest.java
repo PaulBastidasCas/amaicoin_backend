@@ -52,7 +52,7 @@ class RateLimitFilterTest {
     void unInvitadoPideDeAPocoPeroConsultaCuandoQuiera() throws Exception {
         assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(429);
-        assertThat(llamar("/api/guest/orders/abc/claim", "10.0.0.5").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/guest/orders/search", "10.0.0.5").getStatus()).isEqualTo(200);
     }
 
     /** RNF-SEG-08: es por IP y no por cuenta, porque toda la escuela puede salir por la misma. */

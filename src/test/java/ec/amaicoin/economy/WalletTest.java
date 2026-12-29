@@ -39,6 +39,19 @@ class WalletTest extends StoreTest {
                 .andExpect(jsonPath("$.items[1].reason").value("ADMIN_GRANT"));
     }
 
+    /** El tope es de lo gastado en 24 horas: partir un pago en varios no evita el PIN. */
+    @Test
+    void variosPagosPequenosTambienPidenElPin() throws Exception {
+        Tienda tienda = nuevaTienda(20);
+        Dispositivo ana = clienteConMonedas("10");
+        for (int i = 0; i < 2; i++) {
+            pagar(ana, tienda, UUID.randomUUID().toString(), 3).andExpect(status().isCreated());
+        }
+        pagar(ana, tienda, UUID.randomUUID().toString(), 3).andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018"));
+        billetera(ana).andExpect(jsonPath("$.balance").value(5.909092));
+    }
+
     @Test
     void unAjusteRepetidoSeAplicaUnaVezYElSaldoNuncaEsNegativo() throws Exception {
         Dispositivo admin = administrador();
@@ -63,10 +76,14 @@ class WalletTest extends StoreTest {
     }
 
     private ResultActions pagar(Dispositivo quien, Tienda tienda, String clave) throws Exception {
+        return pagar(quien, tienda, clave, 8);
+    }
+
+    private ResultActions pagar(Dispositivo quien, Tienda tienda, String clave, int cantidad) throws Exception {
         return api.perform(con(quien, conJson(post("/api/student/orders"), """
                 {"paymentMethod":"STORE_COIN","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
-                 "items":[{"productId":"%s","quantity":8,"unitCoins":0.681818}]}"""
-                .formatted(clave, tienda.turno(), tienda.dia(), tienda.producto()))));
+                 "items":[{"productId":"%s","quantity":%d,"unitCoins":0.681818}]}"""
+                .formatted(clave, tienda.turno(), tienda.dia(), tienda.producto(), cantidad))));
     }
 
     private ResultActions ajustar(Dispositivo quien, Dispositivo aQuien, String monto, String motivo, String clave)

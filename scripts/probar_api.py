@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 198 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 199 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -165,6 +165,7 @@ POST /api/admin/users/search
 GET /api/admin/users/{id}
 PUT /api/admin/users/{id}/active
 PUT /api/admin/users/{id}/cedula
+PUT /api/admin/users/{id}/full-name
 DELETE /api/admin/users/{id}/display-name
 PUT /api/admin/users/{id}/role
 POST /api/admin/users/{id}/unblock
@@ -182,8 +183,8 @@ POST /api/auth/reset-pin
 POST /api/auth/unlock
 POST /api/auth/verify-email
 POST /api/guest/orders
-GET /api/guest/orders/{qrToken}
-POST /api/guest/orders/{qrToken}/claim
+POST /api/guest/orders/search
+POST /api/guest/orders/claims
 GET /api/public/catalog
 GET /api/public/config
 GET /api/public/documents
@@ -452,6 +453,15 @@ def _():
     llamar("POST /api/auth/google", datos={"idToken": "falso"}, espera=401, codigo="INVALID_GOOGLE_TOKEN")
 
 
+@seccion("Una cuenta por buzón")
+def _():
+    # El alias llega al buzón del administrador, que ya tiene cuenta: responde igual que siempre, pero no crea otra.
+    llamar("POST /api/auth/register", datos={"email": alias("nadie"), "fullName": "Nadie Prueba"}, espera=202)
+    ver(psql("SELECT count(*) FROM users") == "1", "un alias del mismo buzón creó otra cuenta")
+    # Las demás personas de esta prueba reciben sus correos en ese mismo buzón, así que aquí la regla se apaga.
+    llamar("PUT /api/admin/settings/{key}", d.admin, {"value": "false", "previousValue": "true"}, key="one_account_per_mailbox")
+
+
 @seccion("Registro y contraseña")
 def _():
     d.ana = registrar("ana", "Ana Prueba")
@@ -544,8 +554,10 @@ def _():
 @seccion("Lo que la PWA sabe antes de pedir")
 def _():
     ver(llamar("GET /api/public/config")["deuna"] is None, "ofrece DeUna sin decir a dónde transferir")
+    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})       # cambiar esa cuenta pide un ingreso reciente
     for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
         llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
+        d.correos += 1                                                           # se avisa a los administradores
     ver(llamar("GET /api/public/config")["deuna"]["phone"] == "0991234567", "no dice a dónde transferir")
     error = llamar("GET /api/public/catalog", espera=400, codigo="INVALID_REQUEST")
     ver(error["errors"] == [{"field": "locationId", "message": "es obligatorio"}], "no dice qué dato falta")
@@ -580,6 +592,8 @@ def _():
     for activa in (False, True):
         llamar("PUT /api/admin/users/{id}/active", d.admin, {"active": activa}, id=caro)
     llamar("PUT /api/admin/users/{id}/cedula", d.admin, {"cedula": cedula()}, id=caro)
+    corregida = llamar("PUT /api/admin/users/{id}/full-name", d.admin, {"fullName": "Caro Corregida"}, id=caro)
+    ver(corregida["fullName"] == "Caro Corregida", "no se corrigió el nombre")
     psql(f"UPDATE users SET display_name = 'Ofensivo' WHERE id = '{caro}'", sin_reglas=True)
     ver(llamar("DELETE /api/admin/users/{id}/display-name", d.admin, id=caro)["displayName"] is None, "siguió el alias")
     psql(f"UPDATE users SET is_blocked = TRUE, blocked_at = now(), blocked_reason = 'Prueba' WHERE id = '{caro}'",
@@ -636,6 +650,7 @@ def _():
     for ruta, quien in (("GET /api/public/catalog", None), ("GET /api/student/catalog", d.ana)):
         d.en_catalogo = fila(llamar(ruta, quien, consulta={"locationId": d.escuela}), "productId", d.agua)
         ver(d.en_catalogo, "el agua no sale en el catálogo")
+        ver(d.en_catalogo["reservableUnits"] == 10, "una cuenta nueva o un invitado debería poder apartar 10")
     ver(llamar("GET /api/student/digital-catalog", d.ana), "el catálogo digital está vacío")
 
 
@@ -727,7 +742,7 @@ def _():
     invitado = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))
     captura = d.captura
     qr, codigo = invitado["qrToken"], invitado["order"]["pickupCode"]
-    ver(llamar("GET /api/guest/orders/{qrToken}", qrToken=qr)["order"]["status"] == "PENDING_VERIFICATION", "otro estado")
+    ver(llamar("POST /api/guest/orders/search", datos={"qrToken": qr})["order"]["status"] == "PENDING_VERIFICATION", "otro estado")
     pedido, direccion = psql(f"SELECT id || ' ' || receipt_image_url FROM orders WHERE qr_token = '{qr}'").split(" ")
     ver("/image/authenticated/" in direccion, "la captura no quedó como privada")
     ver(fila(llamar("GET /api/admin/payments", d.admin)["items"], "orderId", pedido), "falta en la cola de comprobantes")
@@ -767,7 +782,7 @@ def _():
     qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
     pedido = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": False}, orderId=pedido, espera=204)
-    llamar("POST /api/guest/orders/{qrToken}/claim", datos={"reference": "TX-1"}, qrToken=qr, espera=204)
+    llamar("POST /api/guest/orders/claims", datos={"qrToken": qr, "reference": "TX-1"}, espera=204)
     qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
     otro = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     lote = llamar("POST /api/admin/payments/reject", d.admin, {"orderIds": [otro, pedido], "fake": False})

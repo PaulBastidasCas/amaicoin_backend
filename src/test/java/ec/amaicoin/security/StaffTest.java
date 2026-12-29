@@ -104,6 +104,11 @@ class StaffTest extends StoreTest {
         api.perform(con(ana, delete("/api/admin/users/{id}/display-name", ana.usuario()))).andExpect(status().isForbidden());
         api.perform(con(admin, delete("/api/admin/users/{id}/display-name", ana.usuario()))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").isEmpty()).andExpect(jsonPath("$.fullName").value("Ana Prueba"));
+        // Sin alias sale el nombre abreviado, así que también se puede corregir.
+        cambiar(ana.usuario(), "full-name", "{\"fullName\":\"Entra a premios.example\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("fullName"));
+        cambiar(ana.usuario(), "full-name", "{\"fullName\":\" Ana Corregida \"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.fullName").value("Ana Corregida"));
         api.perform(con(admin, get("/api/admin/audit").param("subject", ana.usuario().toString()).param("table", "users")))
                 .andExpect(jsonPath("$.items[0].actorId").value(admin.usuario().toString()));
     }

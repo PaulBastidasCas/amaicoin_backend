@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN V16 · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema_v16.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: d588d82ffa8ffaec6fd30775a4206b1b2ff26f39e28970e6db65208d0e175819
+--  Huella de las migraciones V: e9b9064f7f7e55f34ad36f70e401acc6f34a4ef01c5c2714b960cbb7f5a0bb99
 -- ============================================================================
 
 -- ============================================================================
@@ -213,6 +213,7 @@ DECLARE
                                'fn_student_starter_items', 'fn_refresh_open_orders',
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
+                               'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left',
                                -- comprobaciones que solo llaman las funciones de la API
                                'fn_assert_can_play', 'fn_assert_step_up', 'fn_game_open_session',
                                -- azar y hashes: los usan las funciones; Java tiene los suyos

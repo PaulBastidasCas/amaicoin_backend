@@ -43,6 +43,10 @@ public class DbApi {
     public record IssuedLink(UUID userId, String token) {
     }
 
+    /** Un administrador al que se le avisa. {@code isActor}: es el que hizo el cambio. */
+    public record AlertRecipient(String email, String fullName, boolean isActor) {
+    }
+
     /** {@code stepUpUntil} viene vacío si la confirmación ya venció. */
     public record PinSecurity(boolean hasPin, boolean pinLocked, OffsetDateTime stepUpUntil) {
     }
@@ -165,6 +169,11 @@ public class DbApi {
         return DbCall.of("fn_admin_create_user").with("p_email", email).with("p_full_name", fullName)
                 .withEnum("p_role", "user_role_enum", role)
                 .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
+    }
+
+    /** Los administradores activos, para avisarles de un cambio delicado. */
+    public List<AlertRecipient> adminAlertRecipients() {
+        return DbCall.of("fn_admin_alert_recipients").list(jdbc, AlertRecipient.class);
     }
 
     public void setUserRole(UUID userId, UserRole role) {

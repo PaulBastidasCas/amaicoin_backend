@@ -49,6 +49,13 @@ class AccountTest extends StoreTest {
         perfil(ana, "", nuevaCedula()).andExpect(status().isOk());
     }
 
+    /** Abreviado, lo ven los demás estudiantes: vale la misma regla que al registrarse. */
+    @Test
+    void elNombreDelPerfilNoPuedeTraerUnEnlace() throws Exception {
+        api.perform(con(nuevoEstudiante(), conJson(put("/api/account/profile"), "{\"fullName\":\"Entra a premios.example\"}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("fullName"));
+    }
+
     @Test
     void cambiarLaContrasenaCierraLosDemasDispositivos() throws Exception {
         Dispositivo telefono = cuentaConContrasena();

@@ -100,6 +100,15 @@ public class StaffService {
         return UserDetail.of(usuario);
     }
 
+    /** Sin alias, los rankings muestran este nombre abreviado: quitar un alias no basta si el nombre también es ofensivo. */
+    @Transactional
+    public UserDetail setFullName(UUID id, String nombre) {
+        AppUser usuario = buscar(id);
+        usuario.setFullName(nombre);
+        usuarios.flush();
+        return UserDetail.of(usuario);
+    }
+
     /** Quita un alias ofensivo o que se hace pasar por otro. En los rankings vuelve a salir «Nombre I.». */
     @Transactional
     public UserDetail removeAlias(UUID id) {

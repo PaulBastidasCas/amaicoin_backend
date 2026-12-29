@@ -2,6 +2,7 @@ package ec.amaicoin.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -65,6 +66,35 @@ class PasswordLoginTest extends ApiTest {
         crearCuenta();
         registrar(email).andExpect(status().isAccepted());
         assertThat(correos.sinMas(email)).isTrue();
+    }
+
+    /** ana+1@gmail.com y a.na@gmail.com llegan al buzón de ana@gmail.com. */
+    @Test
+    void unBuzonTieneUnaSolaCuenta() throws Exception {
+        String base = "ana" + UUID.randomUUID().toString().replace("-", "");
+        String correo = base + "@gmail.com";
+        registrar(correo).andExpect(status().isAccepted());
+        enviar("/verify-email", "{\"token\":\"%s\",\"password\":\"%s\"}", correos.token(correo), CLAVE)
+                .andExpect(status().isNoContent());
+
+        String variante = base.substring(0, 5) + "." + base.substring(5) + "+otra@gmail.com";
+        registrar(variante).andExpect(status().isAccepted());
+        assertThat(correos.sinMas(variante)).isTrue();
+        assertThat(consultaComoPropietario("SELECT count(*) FROM users WHERE email_key = '" + correo + "'")).isEqualTo("1");
+        entrar(variante, CLAVE).andExpect(status().isOk());
+    }
+
+    /** El plan de Brevo es uno solo: si el registro lo agota, nadie recupera su contraseña ni su PIN. */
+    @Test
+    void elRegistroNoAgotaLosCorreosDelDia() throws Exception {
+        registrar(email).andExpect(status().isAccepted());
+        cambiarTope("250", "1");
+        try {
+            registrar("otra." + email).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
+        } finally {
+            cambiarTope("1", "250");
+        }
+        registrar("otra." + email).andExpect(status().isAccepted());
     }
 
     @Test
@@ -154,6 +184,11 @@ class PasswordLoginTest extends ApiTest {
         assertThat(correos.sinMas(email)).isTrue();
         transaccion.executeWithoutResult(estado -> eventos.publishEvent(correo));
         assertThat(correos.siguiente(email).html()).contains("Hola, Ana:", "#token=token", "30 minutos");
+    }
+
+    private void cambiarTope(String visto, String nuevo) throws Exception {
+        api.perform(con(administrador(), conJson(put("/api/admin/settings/registration_emails_per_day"),
+                "{\"value\":\"" + nuevo + "\",\"previousValue\":\"" + visto + "\"}"))).andExpect(status().isOk());
     }
 
     private void crearCuenta() throws Exception {

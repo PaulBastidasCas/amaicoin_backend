@@ -7,11 +7,10 @@ import ec.amaicoin.commerce.order.application.NewOrder;
 import ec.amaicoin.commerce.payment.application.ReceiptService;
 import ec.amaicoin.files.ImageFile;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,8 +23,12 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/guest/orders")
 public class GuestOrderController {
 
+    /** Con el {@code qrToken} se retira el pedido: va en el cuerpo para que no quede en la dirección ni en los registros. */
+    public record GuestOrderSearch(@NotBlank @Size(max = 64) String qrToken) {
+    }
+
     /** De un invitado no se guarda ningún texto, solo el número de transacción. */
-    public record GuestClaim(@Size(max = 60) String reference) {
+    public record GuestClaim(@NotBlank @Size(max = 64) String qrToken, @Size(max = 60) String reference) {
     }
 
     private final CheckoutService caja;
@@ -44,14 +47,14 @@ public class GuestOrderController {
         return caja.guest(datos, ImageFile.of(captura));
     }
 
-    @GetMapping("/{qrToken}")
-    public GuestOrder get(@PathVariable String qrToken) {
-        return pedidos.get(qrToken);
+    @PostMapping("/search")
+    public GuestOrder search(@Valid @RequestBody GuestOrderSearch datos) {
+        return pedidos.get(datos.qrToken());
     }
 
-    @PostMapping("/{qrToken}/claim")
+    @PostMapping("/claims")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void claim(@PathVariable String qrToken, @Valid @RequestBody GuestClaim datos) {
-        comprobantes.claimAsGuest(qrToken, datos.reference());
+    public void claim(@Valid @RequestBody GuestClaim datos) {
+        comprobantes.claimAsGuest(datos.qrToken(), datos.reference());
     }
 }

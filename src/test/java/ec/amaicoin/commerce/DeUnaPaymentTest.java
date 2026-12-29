@@ -100,17 +100,17 @@ class DeUnaPaymentTest extends StoreTest {
                 .andExpect(jsonPath("$.order.itemsSummary").value("1x Agua"))
                 .andReturn().getResponse(), "qrToken");
         String pedido = consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
-        api.perform(get("/api/guest/orders/{qr}", "no-existe")).andExpect(status().isNotFound());
+        consultarComoInvitado("no-existe").andExpect(status().isNotFound());
         reclamarComoInvitado(qr).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
 
         rechazar(pedido, false).andExpect(status().isNoContent());
-        api.perform(get("/api/guest/orders/{qr}", qr)).andExpect(status().isOk())
+        consultarComoInvitado(qr).andExpect(status().isOk())
                 .andExpect(jsonPath("$.order.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.order.claimUntil").isNotEmpty());
         reclamarComoInvitado(qr).andExpect(status().isNoContent());
         responder(pedido, "PAYMENT_FOUND", "\"TX" + UUID.randomUUID().toString().substring(0, 13) + "\"")
                 .andExpect(status().isNoContent());
-        api.perform(get("/api/guest/orders/{qr}", qr)).andExpect(jsonPath("$.order.claimStatus").value("PAYMENT_FOUND"))
+        consultarComoInvitado(qr).andExpect(jsonPath("$.order.claimStatus").value("PAYMENT_FOUND"))
                 .andExpect(jsonPath("$.order.claimAnswer").value("Ya lo revisamos"));
     }
 
@@ -144,6 +144,23 @@ class DeUnaPaymentTest extends StoreTest {
         rechazarVarios(admin, pedidos).andExpect(status().isOk()).andExpect(jsonPath("$.rejected").isEmpty())
                 .andExpect(jsonPath("$.skipped.length()").value(3)).andExpect(jsonPath("$.skipped[0].code").value("AP001"));
         pedirComoInvitado("DEUNA").andExpect(status().isCreated());
+    }
+
+    /** Con tres capturas inventadas, una cuenta recién creada dejaba sin producto a los demás. */
+    @Test
+    void unaCuentaNuevaNoApartaTodoElStock() throws Exception {
+        tienda = nuevaTienda(30);
+        Dispositivo ana = clienteNuevo();
+        pedir(ana, 6).andExpect(status().isCreated());
+        api.perform(con(ana, get("/api/student/catalog").param("locationId", tienda.escuela().toString())
+                        .param("at", tienda.apertura().toString()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].availableStock").value(24)).andExpect(jsonPath("$[0].reservableUnits").value(4));
+        pedir(ana, 5).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
+        pedir(ana, 4).andExpect(status().isCreated());
+
+        // Entre todas las cuentas nuevas, el 60 %: 18 de 30.
+        pedir(clienteNuevo(), 8).andExpect(status().isCreated());
+        pedir(clienteNuevo(), 1).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
     }
 
     @Test
@@ -196,6 +213,11 @@ class DeUnaPaymentTest extends StoreTest {
                 .header("Authorization", "Bearer " + quien.jwt()));
     }
 
+    private ResultActions pedir(Dispositivo quien, int cantidad) throws Exception {
+        return api.perform(conCaptura("/api/student/orders", pedidoDeAgua(tienda, "DEUNA", cantidad, clave()), captura())
+                .header("Authorization", "Bearer " + quien.jwt()));
+    }
+
     private ResultActions pedirComoInvitado(String pago) throws Exception {
         return api.perform(conCaptura("/api/guest/orders", pedido(pago, clave()), captura()));
     }
@@ -229,7 +251,11 @@ class DeUnaPaymentTest extends StoreTest {
     }
 
     private ResultActions reclamarComoInvitado(String qr) throws Exception {
-        return api.perform(conJson(post("/api/guest/orders/{qr}/claim", qr), "{\"reference\":\"TX-1\"}"));
+        return api.perform(conJson(post("/api/guest/orders/claims"), "{\"qrToken\":\"" + qr + "\",\"reference\":\"TX-1\"}"));
+    }
+
+    private ResultActions consultarComoInvitado(String qr) throws Exception {
+        return api.perform(conJson(post("/api/guest/orders/search"), "{\"qrToken\":\"" + qr + "\"}"));
     }
 
     private ResultActions responder(String pedido, String resultado, String referencia) throws Exception {

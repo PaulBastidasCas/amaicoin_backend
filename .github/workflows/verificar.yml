@@ -26,5 +26,9 @@ jobs:
           cache: maven
       - name: Las migraciones corresponden al esquema
         run: python3 database/generar_migraciones.py --revisar
+      - name: Reglas de la base
+        run: |
+          pip install --break-system-packages "psycopg[binary]==3.*"
+          python3 database/probar_base.py
       - name: Compilar y probar
         run: ./mvnw --batch-mode --no-transfer-progress verify

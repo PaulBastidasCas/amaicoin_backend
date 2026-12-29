@@ -58,6 +58,19 @@ class ContestTest extends StoreTest {
         votar(nuevoEstudiante(), eva).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP005"));
     }
 
+    /** Registrarse no exige abrir el correo: hasta confirmarlo, nadie ve el nombre que alguien escribió. */
+    @Test
+    void unaCuentaSinConfirmarNoEsCandidata() throws Exception {
+        String email = "nadie." + UUID.randomUUID() + "@example.com";
+        api.perform(conJson(post("/api/auth/register"), "{\"email\":\"" + email + "\",\"fullName\":\"Insulto Grave\"}"))
+                .andExpect(status().isAccepted());
+        String cuenta = consultaComoPropietario("SELECT id FROM users WHERE email = '" + email + "'");
+        assertThat(consultaComoPropietario("SELECT count(*) FROM vw_public_profiles WHERE user_id = '" + cuenta + "'"))
+                .isEqualTo("0");
+        votar(nuevoEstudiante(), UUID.fromString(cuenta)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP005"));
+    }
+
     private ResultActions concurso(Dispositivo quien) throws Exception {
         return api.perform(con(quien, get("/api/student/avatar-contest"))).andExpect(status().isOk());
     }
