@@ -43,7 +43,7 @@ public class DbApi {
     public record IssuedLink(UUID userId, String token) {
     }
 
-    /** Un administrador al que se le avisa. {@code isActor}: es el que hizo el cambio. */
+    /** Un administrador al que se le avisa. {@code isActor}: es el que hizo el cambio; nadie, si avisa una tarea programada. */
     public record AlertRecipient(String email, String fullName, boolean isActor) {
     }
 
@@ -63,7 +63,15 @@ public class DbApi {
     public record GameWeek(int bestScore, int rankPosition) {
     }
 
-    public record CreatedOrder(UUID id, String qrToken, String receiptUrl) {
+    public record CreatedOrder(UUID id, String qrToken) {
+    }
+
+    /** Una captura ya guardada. {@code late}: el apartado había vencido, y lo que queda es devolver el dinero. */
+    public record SubmittedReceipt(UUID orderId, String receiptUrl, boolean late) {
+    }
+
+    /** Las capturas por validar. {@code urgent}: las que llevan rato y su turno ya empezó o está por empezar. */
+    public record ReceiptsWaiting(int waiting, int oldestMinutes, int urgent) {
     }
 
     public record StoredReceipt(UUID orderId, String url) {
@@ -176,9 +184,10 @@ public class DbApi {
                 .one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
     }
 
-    /** Los administradores activos, para avisarles de un cambio delicado. */
+    /** Los administradores activos, para avisarles de un cambio delicado o de lo que espera por ellos. */
     public List<AlertRecipient> adminAlertRecipients() {
-        return DbCall.of("fn_admin_alert_recipients").list(jdbc, AlertRecipient.class);
+        return DbCall.of("fn_admin_alert_recipients").list(jdbc, (fila, n) -> new AlertRecipient(fila.getString("email"),
+                fila.getString("full_name"), fila.getBoolean("is_actor")));       // sin actor llega vacío: es falso
     }
 
     public void setUserRole(UUID userId, UserRole role) {
@@ -193,6 +202,11 @@ public class DbApi {
     /** Desbloquea la contraseña y el PIN. */
     public void unlockCredentials(UUID userId) {
         DbCall.of("fn_admin_unlock_credentials").with("p_user_id", userId).run(jdbc);
+    }
+
+    /** Le quita el PIN a otro administrador que lo olvidó. */
+    public void clearPin(UUID userId) {
+        DbCall.of("fn_admin_clear_pin").with("p_user_id", userId).run(jdbc);
     }
 
     /** Levanta el bloqueo para pedir y las dos suspensiones de pago. */
@@ -211,6 +225,11 @@ public class DbApi {
 
     public void authSetPin(UUID userId, String pinHash) {
         DbCall.of("fn_auth_set_pin").with("p_user_id", userId).with("p_pin_hash", pinHash).run(jdbc);
+    }
+
+    /** ¿La sesión del actor ingresó hace poco? Un ingreso en otro dispositivo no cuenta. */
+    public boolean recentLogin() {
+        return DbCall.of("fn_auth_my_recent_login").one(jdbc, (fila, n) -> fila.getBoolean(1));
     }
 
     /** Lo que hace falta para comparar el PIN. */
@@ -260,19 +279,43 @@ public class DbApi {
         return DbCall.of("fn_get_digital_catalog").list(jdbc, DigitalCatalogRow.class);
     }
 
-    /** Crea el pedido del actor, o de un invitado si no hay actor. Con una clave repetida devuelve el que ya existe. */
+    /**
+     * Crea el pedido del actor, o de un invitado si no hay actor. Con una clave repetida devuelve el que ya existe. Uno por
+     * DeUna queda apartado unos minutos, hasta que llegue su captura con {@link #submitReceipt}.
+     */
     public CreatedOrder createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
-            LocalDate serviceDate, String receiptUrl, String receiptSha256) {
+            LocalDate serviceDate) {
         return DbCall.of("fn_create_order")
                 .withEnum("p_payment_method", "payment_method_enum", method)
                 .withCast("p_items", "jsonb", itemsJson)
                 .with("p_request_key", requestKey)
                 .withOptional("p_schedule_id", scheduleId)
                 .withOptional("p_service_date", serviceDate)
-                .withOptional("p_receipt_image_url", receiptUrl)
-                .withOptional("p_receipt_sha256", receiptSha256)
-                .one(jdbc, (fila, n) -> new CreatedOrder(fila.getObject("id", UUID.class), fila.getString("qr_token"),
-                        fila.getString("receipt_image_url")));
+                .one(jdbc, (fila, n) -> new CreatedOrder(fila.getObject("id", UUID.class), fila.getString("qr_token")));
+    }
+
+    /**
+     * ¿Hay que guardar esa captura? Es falso si ya está guardada, porque el cliente reintentó. Si ese pedido no la espera, lanza
+     * el error. El estudiante lo identifica con {@code orderId}, y el invitado, con {@code qrToken}.
+     */
+    public boolean receiptExpected(String receiptSha256, UUID orderId, String qrToken) {
+        return DbCall.of("fn_receipt_expected").with("p_receipt_sha256", receiptSha256)
+                .withOptional("p_order_id", orderId).withOptional("p_qr_token", qrToken)
+                .one(jdbc, (fila, n) -> fila.getBoolean(1));
+    }
+
+    /** @param reference el número de transacción que muestra DeUna */
+    public SubmittedReceipt submitReceipt(String receiptUrl, String receiptSha256, String reference, UUID orderId,
+            String qrToken) {
+        return DbCall.of("fn_submit_deuna_receipt").withCast("p_receipt_image_url", "text", receiptUrl)
+                .with("p_receipt_sha256", receiptSha256).with("p_reference", reference)
+                .withOptional("p_order_id", orderId).withOptional("p_qr_token", qrToken)
+                .one(jdbc, (fila, n) -> new SubmittedReceipt(fila.getObject("order_id", UUID.class),
+                        fila.getString("receipt_image_url"), fila.getBoolean("is_late")));
+    }
+
+    public ReceiptsWaiting receiptsWaiting() {
+        return DbCall.of("fn_receipts_waiting").list(jdbc, ReceiptsWaiting.class).getFirst();
     }
 
     /** El pedido de un invitado, por el secreto de su QR. */
@@ -367,6 +410,11 @@ public class DbApi {
     /** Vence los pedidos fuera de plazo y las partidas sin terminar. */
     public void closeFinishedShifts() {
         jdbc.execute("CALL sp_close_finished_shifts()");
+    }
+
+    /** Suelta los pedidos por DeUna que se apartaron y cuya captura no llegó a tiempo. */
+    public void expireReceiptHolds() {
+        jdbc.execute("CALL sp_expire_receipt_holds()");
     }
 
     /** Borra hasta {@code limit} filas de cada tabla. Si devuelve {@code limit}, quedan más. */

@@ -3,7 +3,6 @@ package ec.amaicoin.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -21,14 +20,15 @@ class PinTest extends ApiTest {
     @Autowired
     private CorreosDePrueba correos;
 
+    private String sub;
     private String email;
     private Dispositivo ana;
 
     @BeforeEach
     void preparar() throws Exception {
-        String unico = UUID.randomUUID().toString();
-        email = unico + "@gmail.com";
-        ana = ingresar(unico, email);
+        sub = UUID.randomUUID().toString();
+        email = sub + "@gmail.com";
+        ana = ingresar(sub, email);
     }
 
     @Test
@@ -84,16 +84,30 @@ class PinTest extends ApiTest {
         api.perform(get("/api/account/pin")).andExpect(status().isUnauthorized());
     }
 
+    /** RF-AUT-05.7: confirmarlo en el teléfono no habilita el navegador que quedó abierto en otra parte. */
+    @Test
+    void loConfirmadoValeSoloEnEsaSesion() throws Exception {
+        definir("4826").andExpect(status().isNoContent());
+        confirmar("4826").andExpect(status().isOk());
+        Dispositivo telefono = ana;
+        ana = ingresar(sub, email);
+        estado().andExpect(jsonPath("$.hasPin").value(true)).andExpect(jsonPath("$.confirmedUntil").isEmpty())
+                .andExpect(jsonPath("$.recentLogin").value(true));
+        definir("7391").andExpect(status().isPreconditionRequired()).andExpect(jsonPath("$.code").value("AP018"));
+        ana = telefono;
+        estado().andExpect(jsonPath("$.confirmedUntil").isNotEmpty());
+    }
+
     private ResultActions estado() throws Exception {
         return api.perform(con(ana, get("/api/account/pin"))).andExpect(status().isOk());
     }
 
     private ResultActions definir(String pin) throws Exception {
-        return api.perform(con(ana, conJson(put("/api/account/pin"), "{\"pin\":\"" + pin + "\"}")));
+        return definirPin(ana, pin);
     }
 
     private ResultActions confirmar(String pin) throws Exception {
-        return api.perform(con(ana, conJson(post("/api/account/pin/confirm"), "{\"pin\":\"" + pin + "\"}")));
+        return confirmarPin(ana, pin);
     }
 
     private ResultActions pedirEnlace() throws Exception {

@@ -1,6 +1,7 @@
 package ec.amaicoin.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
@@ -12,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.files.LocalStorage;
+import ec.amaicoin.jobs.ReceiptJobs;
 import ec.amaicoin.support.StoreTest;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -21,11 +23,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** RF-PAG-01, RF-PAG-04 y RF-PED-02: pagar con una captura, revisarla y reclamar si se rechaza. */
+/** RF-PAG-01, RF-PAG-04 y RF-PED-02: apartar, pagar, enviar la captura, revisarla y reclamar si se rechaza. */
 class DeUnaPaymentTest extends StoreTest {
 
     @Autowired
     private FileStorage archivos;
+
+    @Autowired
+    private ReceiptJobs tareas;
 
     private Tienda tienda;
     private Dispositivo admin;
@@ -36,46 +41,102 @@ class DeUnaPaymentTest extends StoreTest {
         admin = administrador();
     }
 
+    /** Primero se aparta y después se transfiere: nadie paga por algo que ya se vendió. */
     @Test
-    void laCapturaSeGuardaUnaVezYSuDireccionNoSale() throws Exception {
+    void elPedidoSeApartaAntesDePagarYLaCapturaSeGuardaUnaVez() throws Exception {
         Dispositivo ana = clienteNuevo();
         int antes = guardadas();
-        byte[] captura = captura();
         String clave = clave();
-        MockHttpServletResponse creado = pedir(ana, clave, captura).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION")).andReturn().getResponse();
-        assertThat(creado.getContentAsString()).doesNotContain("archivos.invalid");
-        assertThat(guardadas()).isEqualTo(antes + 1);
+        String id = valor(apartar(ana, clave).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.receiptDueAt").isNotEmpty()).andExpect(jsonPath("$.receiptSentAt").isEmpty())
+                .andReturn().getResponse(), "id");
+        apartar(ana, clave).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        porValidar().andExpect(jsonPath("$.items[*].orderId").value(not(hasItem(id))));     // no hay nada que mirar
 
-        // Reintentar no crea otro pedido ni deja otra captura.
-        pedir(ana, clave, captura).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(valor(creado, "id")));
+        byte[] captura = captura();
+        String numero = transaccion();
+        MockHttpServletResponse enviada = enviarCaptura(ana, id, captura, numero).andExpect(status().isOk())
+                .andExpect(jsonPath("$.late").value(false)).andExpect(jsonPath("$.order.receiptDueAt").isEmpty())
+                .andExpect(jsonPath("$.order.receiptSentAt").isNotEmpty()).andReturn().getResponse();
+        assertThat(enviada.getContentAsString()).doesNotContain("archivos.invalid");
+        enviarCaptura(ana, id, captura, numero).andExpect(status().isOk());                 // se perdió la respuesta: la repite
+        enviarCaptura(ana, id, captura(), numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         assertThat(guardadas()).isEqualTo(antes + 1);
-
-        // Usar la misma captura en otro pedido, tampoco.
-        pedir(ana, clave(), captura).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"))
-                .andExpect(jsonPath("$.detail").value("Esa captura ya se usó en otro pedido"));
-        pedir(ana, clave(), "<svg/>".getBytes(StandardCharsets.UTF_8)).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_IMAGE"));
-        assertThat(guardadas()).isEqualTo(antes + 1);
+        porValidar().andExpect(jsonPath("$.items[?(@.orderId == '" + id + "')].claimedReference").value(hasItem(numero)));
     }
 
-    /** Cada captura se guarda antes de saber si la base acepta el pedido. */
+    @Test
+    void unaCapturaRechazadaNoQuedaGuardada() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        byte[] captura = captura();
+        enviarCaptura(ana, apartarConDeUna(ana, tienda, 1), captura, transaccion()).andExpect(status().isOk());
+        String otro = apartarConDeUna(ana, tienda, 1);
+        int antes = guardadas();
+        enviarCaptura(ana, otro, captura, transaccion()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DUPLICATE"))
+                .andExpect(jsonPath("$.detail").value("Esa captura ya se usó en otro pedido"));
+        enviarCaptura(ana, otro, "<svg/>".getBytes(StandardCharsets.UTF_8), transaccion()).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IMAGE"));
+        enviarCaptura(ana, otro, captura(), " ").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("reference"));
+        enviarCaptura(clienteNuevo(), otro, captura(), transaccion()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("AP010"));
+        enviarCaptura(ana, pedirEnEfectivo(ana, tienda, 1), captura(), transaccion()).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP007"));
+        assertThat(guardadas()).isEqualTo(antes);
+    }
+
+    /** Pagó, pero su captura llegó tarde: el producto ya es de otro, y su dinero queda a la vista del administrador. */
+    @Test
+    void unaCapturaTardiaVaADevoluciones() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        String id = apartarConDeUna(ana, tienda, 1);
+        envejecer(id, "receipt_due_at = now() - interval '1 minute'");
+        tareas.expireHolds();
+        api.perform(con(ana, get("/api/student/orders/{id}", id))).andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("NOT_PAID"));
+
+        String numero = transaccion();
+        enviarCaptura(ana, id, captura(), numero).andExpect(status().isOk()).andExpect(jsonPath("$.late").value(true))
+                .andExpect(jsonPath("$.order.status").value("CANCELLED"));
+        String fila = "$.items[?(@.orderId == '" + id + "')]";
+        api.perform(con(admin, get("/api/admin/refunds").param("size", "100"))).andExpect(status().isOk())
+                .andExpect(jsonPath(fila + ".claimedReference").value(hasItem(numero)))
+                .andExpect(jsonPath(fila + ".receiptWasLate").value(hasItem(true)))
+                .andExpect(jsonPath(fila + ".hasReceipt").value(hasItem(true)));
+    }
+
+    /** Se cuentan antes de leerlas, aunque después no sirvan. */
     @Test
     void enviarMuchasCapturasSeguidasSeFrena() throws Exception {
         Dispositivo ana = clienteNuevo();
+        String pedido = apartarConDeUna(ana, tienda, 1);
         byte[] otroArchivo = "no es una imagen".getBytes(StandardCharsets.UTF_8);
         for (int i = 0; i < 10; i++) {
-            pedir(ana, clave(), otroArchivo).andExpect(status().isBadRequest());
+            enviarCaptura(ana, pedido, otroArchivo, transaccion()).andExpect(status().isBadRequest());
         }
-        pedir(ana, clave(), captura()).andExpect(status().isTooManyRequests());
-        pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+        enviarCaptura(ana, pedido, captura(), transaccion()).andExpect(status().isTooManyRequests());
+        pagarConDeUna(clienteNuevo(), tienda, 1);
+    }
+
+    /** El panel avisa en pantalla. Con el turno ya empezado y 10 minutos de espera, además urge. */
+    @Test
+    void elPanelSabeCuantasCapturasEsperan() throws Exception {
+        String pedido = pagarConDeUna(clienteNuevo(), tiendaAbierta(5), 1);
+        api.perform(con(admin, get("/api/admin/payments/waiting"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.waiting").value(greaterThanOrEqualTo(1)));
+        envejecer(pedido, "receipt_sent_at = now() - interval '30 minutes'");
+        api.perform(con(admin, get("/api/admin/payments/waiting"))).andExpect(jsonPath("$.urgent").value(greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.oldestMinutes").value(greaterThanOrEqualTo(30)));
+        rechazar(pedido, false).andExpect(status().isNoContent());
     }
 
     @Test
     void elAdministradorMiraLaCapturaYValida() throws Exception {
         Dispositivo ana = clienteNuevo();
-        String pedido = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
-        String otro = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
+        String pedido = pagarConDeUna(ana, tienda, 1);
+        String otro = pagarConDeUna(ana, tienda, 1);
         porValidar().andExpect(jsonPath("$.items[*].orderId").value(hasItem(pedido)));
         api.perform(con(admin, get("/api/admin/payments/{id}/receipt", pedido))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.url").value(startsWith("data:image/png")))
@@ -83,7 +144,9 @@ class DeUnaPaymentTest extends StoreTest {
         api.perform(con(admin, get("/api/admin/payments/{id}/receipt", UUID.randomUUID()))).andExpect(status().isNotFound());
         api.perform(con(ana, get("/api/admin/payments/{id}/receipt", pedido))).andExpect(status().isForbidden());
 
-        String referencia = "TX" + UUID.randomUUID().toString().substring(0, 13);
+        String referencia = transaccion();
+        validar(apartarConDeUna(ana, tienda, 1), referencia).andExpect(status().isConflict())      // falta su captura
+                .andExpect(jsonPath("$.code").value("AP001"));
         validar(pedido, referencia).andExpect(status().isNoContent());
         validar(pedido, referencia).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         validar(otro, referencia).andExpect(status().isConflict())
@@ -96,11 +159,16 @@ class DeUnaPaymentTest extends StoreTest {
     void unInvitadoPideConsultaYReclamaConSuQr() throws Exception {
         String qr = valor(pedirComoInvitado("DEUNA").andExpect(status().isCreated())
                 .andExpect(jsonPath("$.order.status").value("PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.order.receiptDueAt").isNotEmpty())
+                .andExpect(jsonPath("$.order.receiptSent").value(false))
                 .andExpect(jsonPath("$.order.pickupCode").isNotEmpty())
                 .andExpect(jsonPath("$.order.itemsSummary").value("1x Agua"))
                 .andReturn().getResponse(), "qrToken");
         String pedido = consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
         consultarComoInvitado("no-existe").andExpect(status().isNotFound());
+        enviarCapturaDeInvitado("no-existe", captura(), transaccion()).andExpect(status().isForbidden());
+        enviarCapturaDeInvitado(qr, captura(), transaccion()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.late").value(false)).andExpect(jsonPath("$.order.order.receiptSent").value(true));
         reclamarComoInvitado(qr).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
 
         rechazar(pedido, false).andExpect(status().isNoContent());
@@ -108,31 +176,27 @@ class DeUnaPaymentTest extends StoreTest {
                 .andExpect(jsonPath("$.order.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.order.claimUntil").isNotEmpty());
         reclamarComoInvitado(qr).andExpect(status().isNoContent());
-        responder(pedido, "PAYMENT_FOUND", "\"TX" + UUID.randomUUID().toString().substring(0, 13) + "\"")
-                .andExpect(status().isNoContent());
+        responder(pedido, "PAYMENT_FOUND", "\"" + transaccion() + "\"").andExpect(status().isNoContent());
         consultarComoInvitado(qr).andExpect(jsonPath("$.order.claimStatus").value("PAYMENT_FOUND"))
                 .andExpect(jsonPath("$.order.claimAnswer").value("Ya lo revisamos"));
     }
 
+    /** Su clave es el único secreto que tiene antes de recibir el QR. */
     @Test
-    void unInvitadoSoloPagaConDeUnaYSuCapturaNoQuedaSuelta() throws Exception {
-        int antes = guardadas();
+    void unInvitadoSoloPagaConDeUnaYConUnaClaveLarga() throws Exception {
         pedirComoInvitado("CASH").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
-        api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", "corta-123"), captura()))
+        api.perform(conJson(post("/api/guest/orders"), pedido("DEUNA", "corta-123")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
-        assertThat(guardadas()).isEqualTo(antes);
     }
 
     /** RF-PED-02.7: de 10 aguas, los invitados apartan 3 mientras nadie valide sus pagos. */
     @Test
     void losInvitadosNoApartanTodoElStock() throws Exception {
-        int antes = guardadas();
         for (int i = 0; i < 3; i++) {
-            pedirComoInvitado("DEUNA").andExpect(status().isCreated());
+            pedirComoInvitado(tienda);
         }
         pedirComoInvitado("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
-        assertThat(guardadas()).isEqualTo(antes + 3);
-        pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+        apartarConDeUna(clienteNuevo(), tienda, 1);
 
         // Al rechazarlos todos juntos, vuelve a haber sitio.
         String pedidos = consultaComoPropietario("SELECT string_agg('\"' || id || '\"', ',') FROM orders"
@@ -146,7 +210,10 @@ class DeUnaPaymentTest extends StoreTest {
         pedirComoInvitado("DEUNA").andExpect(status().isCreated());
     }
 
-    /** Con tres capturas inventadas, una cuenta recién creada dejaba sin producto a los demás. */
+    /**
+     * Sin pagar nada, una cuenta recién creada dejaba sin producto a los demás. El tope que comparten todas las nuevas rige cuando
+     * el carrito ya tiene clientes: el primer día, todas lo son.
+     */
     @Test
     void unaCuentaNuevaNoApartaTodoElStock() throws Exception {
         tienda = nuevaTienda(30);
@@ -158,27 +225,25 @@ class DeUnaPaymentTest extends StoreTest {
         pedir(ana, 5).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
         pedir(ana, 4).andExpect(status().isCreated());
 
-        // Entre todas las cuentas nuevas, el 60 %: 18 de 30.
+        // Entre todas las cuentas nuevas, el 60 % serían 18 de 30; con el carrito recién abierto, pasan.
         pedir(clienteNuevo(), 8).andExpect(status().isCreated());
-        pedir(clienteNuevo(), 1).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
+        pedir(clienteNuevo(), 1).andExpect(status().isCreated());
     }
 
     @Test
     void elAdministradorPuedeApagarLosPedidosSinCuenta() throws Exception {
         String hecho = clave();
-        String qr = valor(api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", hecho), captura()))
+        String qr = valor(api.perform(conJson(post("/api/guest/orders"), pedido("DEUNA", hecho)))
                 .andExpect(status().isCreated()).andReturn().getResponse(), "qrToken");
         cambiarPedidosDeInvitado(true, false);
         try {
             api.perform(get("/api/public/config")).andExpect(jsonPath("$.guestOrders").value(false));
-            int antes = guardadas();
             pedirComoInvitado("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
-            assertThat(guardadas()).isEqualTo(antes);
-            // Quien no recibió la respuesta de un pedido hecho antes de apagarlos todavía recupera su QR.
-            api.perform(conCaptura("/api/guest/orders", pedido("DEUNA", hecho), captura())).andExpect(status().isCreated())
+            // Quien no recibió la respuesta de un pedido hecho antes de apagarlos todavía recupera su QR y envía su captura.
+            api.perform(conJson(post("/api/guest/orders"), pedido("DEUNA", hecho))).andExpect(status().isCreated())
                     .andExpect(jsonPath("$.qrToken").value(qr));
-            assertThat(guardadas()).isEqualTo(antes);
-            pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+            enviarCapturaDeInvitado(qr, captura(), transaccion()).andExpect(status().isOk());
+            apartarConDeUna(clienteNuevo(), tienda, 1);
         } finally {
             cambiarPedidosDeInvitado(false, true);
         }
@@ -188,7 +253,7 @@ class DeUnaPaymentTest extends StoreTest {
     @Test
     void unEstudianteReclamaSuComprobanteRechazado() throws Exception {
         Dispositivo ana = clienteNuevo();
-        String pedido = valor(pedir(ana, clave(), captura()).andReturn().getResponse(), "id");
+        String pedido = pagarConDeUna(ana, tienda, 1);
         api.perform(con(admin, conJson(post("/api/admin/payments/{id}/reject", pedido), "{}")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("fake"));
         rechazar(pedido, true).andExpect(status().isNoContent());
@@ -217,18 +282,16 @@ class DeUnaPaymentTest extends StoreTest {
         return ((LocalStorage) archivos).count();
     }
 
-    private ResultActions pedir(Dispositivo quien, String clave, byte[] captura) throws Exception {
-        return api.perform(conCaptura("/api/student/orders", pedido("DEUNA", clave), captura)
-                .header("Authorization", "Bearer " + quien.jwt()));
+    private ResultActions apartar(Dispositivo quien, String clave) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/student/orders"), pedido("DEUNA", clave))));
     }
 
     private ResultActions pedir(Dispositivo quien, int cantidad) throws Exception {
-        return api.perform(conCaptura("/api/student/orders", pedidoDeAgua(tienda, "DEUNA", cantidad, clave()), captura())
-                .header("Authorization", "Bearer " + quien.jwt()));
+        return api.perform(con(quien, conJson(post("/api/student/orders"), pedidoDeAgua(tienda, "DEUNA", cantidad, clave()))));
     }
 
     private ResultActions pedirComoInvitado(String pago) throws Exception {
-        return api.perform(conCaptura("/api/guest/orders", pedido(pago, clave()), captura()));
+        return api.perform(conJson(post("/api/guest/orders"), pedido(pago, clave())));
     }
 
     private ResultActions porValidar() throws Exception {

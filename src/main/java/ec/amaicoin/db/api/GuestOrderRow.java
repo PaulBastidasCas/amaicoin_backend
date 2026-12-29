@@ -8,9 +8,13 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 
-/** Lo que ve un invitado de su pedido. Resultado de {@code fn_guest_order}. */
+/**
+ * Lo que ve un invitado de su pedido. Resultado de {@code fn_guest_order}. {@code receiptDueAt}: hasta cuándo se aparta mientras
+ * envía su captura; vacío si ya la envió o venció.
+ */
 public record GuestOrderRow(String orderCode, OrderStatus status, CancelReason cancelReason, BigDecimal totalAmount,
         String pickupCode, LocalDate serviceDate, String slotName, LocalTime startTime, LocalTime endTime,
         String locationName, String cartName, OffsetDateTime pickupUntil, OffsetDateTime refundedAt,
-        String itemsSummary, OffsetDateTime claimUntil, ReceiptClaimStatus claimStatus, String claimAnswer) {
+        String itemsSummary, OffsetDateTime claimUntil, ReceiptClaimStatus claimStatus, String claimAnswer,
+        OffsetDateTime receiptDueAt, boolean receiptSent) {
 }

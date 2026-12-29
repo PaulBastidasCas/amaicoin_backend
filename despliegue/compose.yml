@@ -1,11 +1,11 @@
 # El servidor entero: el backend y un proxy con HTTPS. Pensado para un VPS de 1 núcleo y 4 GB (README, Publicar en un VPS).
-#   docker compose -f despliegue/compose.yml up -d --build
+#   despliegue/publicar.sh        compila la versión de esta carpeta, la enciende y, si no arranca, vuelve a la anterior
 name: amaicoin
 
 services:
   backend:
     build: ..
-    image: amaicoin-backend
+    image: amaicoin-backend:${VERSION:-local}      # la escribe publicar.sh en despliegue/.env
     restart: unless-stopped
     env_file:
       - path: backend.env              # las variables de .env.example; no se sube a Git

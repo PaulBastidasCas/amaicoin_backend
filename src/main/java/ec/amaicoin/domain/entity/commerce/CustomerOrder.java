@@ -20,8 +20,8 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * Pre-órdenes con método de pago, máquina de estados, auditoría y reembolso. Solo lectura para JPA: se crean y
- * cambian con {@code fn_create_order}, {@code fn_validate_deuna_payment}, {@code fn_dispatch_order},
- * {@code fn_cancel_order}, {@code fn_admin_extend_pickup}, {@code fn_register_refund} y
+ * cambian con {@code fn_create_order}, {@code fn_submit_deuna_receipt}, {@code fn_validate_deuna_payment},
+ * {@code fn_dispatch_order}, {@code fn_cancel_order}, {@code fn_admin_extend_pickup}, {@code fn_register_refund} y
  * {@code fn_mark_payment_missing}.
  */
 @Entity
@@ -75,6 +75,15 @@ public class CustomerOrder {
 
     @Column(name = "receipt_sha256")
     private String receiptSha256;
+
+    @Column(name = "receipt_due_at")
+    private OffsetDateTime receiptDueAt;
+
+    @Column(name = "receipt_sent_at")
+    private OffsetDateTime receiptSentAt;
+
+    @Column(name = "claimed_reference")
+    private String claimedReference;
 
     @Column(name = "deuna_reference")
     private String deunaReference;
@@ -216,6 +225,18 @@ public class CustomerOrder {
 
     public String getReceiptSha256() {
         return receiptSha256;
+    }
+
+    public OffsetDateTime getReceiptDueAt() {
+        return receiptDueAt;
+    }
+
+    public OffsetDateTime getReceiptSentAt() {
+        return receiptSentAt;
+    }
+
+    public String getClaimedReference() {
+        return claimedReference;
     }
 
     public String getDeunaReference() {

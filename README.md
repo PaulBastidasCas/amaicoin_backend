@@ -64,30 +64,51 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   los dos, y `deuna_account_name`. La imagen del QR se sube con `POST /api/admin/products/images`, que devuelve su
   dirección. Mientras falten el celular y el QR, `GET /api/public/config` trae `deuna` en `null` y la
   PWA no debe ofrecer ese pago.
-- Cambiar cualquiera de los tres exige haber ingresado en los últimos 5 minutos: si no, responde 428 con `AP018`, y el
-  panel debe pedir otra vez el ingreso con Google. Cada cambio llega por correo a todos los administradores.
+- Cambiar cualquiera de los tres es un cambio delicado: exige un ingreso reciente y el PIN del administrador (sección
+  Administrar las cuentas). Cada cambio llega por correo a todos los administradores.
 - Cada franja de `GET /api/public/locations/{id}/turns` dice hasta cuándo se retira: `cashPickupUntil` si se paga en
   efectivo y `paidPickupUntil` si ya se pagó.
-- `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, reciben un `multipart/form-data` con dos partes:
-  `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
-  `Blob` con el tipo `application/json`.
+- Se paga en dos pasos, **en este orden**, para que nadie transfiera por algo que ya se vendió:
+  1. `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, con el pedido en JSON y `"paymentMethod": "DEUNA"`. El
+     producto queda apartado 10 minutos (`deuna_hold_minutes`, que la PWA lee en `limits.deunaHoldMinutes`). La respuesta trae en
+     `receiptDueAt` hasta cuándo, y solo entonces la PWA muestra a dónde transferir.
+  2. `POST /api/student/orders/{id}/receipt`, o `POST /api/guest/orders/receipt`, con un `multipart/form-data` de dos partes:
+     `data`, con `{"reference"}`, el número de transacción que muestra DeUna, y `receipt`, la captura (JPG, PNG o WebP de hasta
+     5 MB). El invitado agrega en `data` su `qrToken`. En la PWA, `data` debe ser un `Blob` con el tipo `application/json`.
+- Si se cierra la app entre los dos pasos, `GET /api/student/orders` devuelve el pedido con su `receiptDueAt`: la PWA debe
+  ofrecer enviar la captura. Los dos pasos se pueden repetir sin duplicar nada.
+- Si la captura llega con el plazo vencido, la respuesta trae `"late": true`: el pedido no revive, y el pago aparece en
+  `GET /api/admin/refunds` con su captura para devolverlo. Se recibe hasta 7 días después (`late_receipt_days`). **Ningún
+  rechazo debe decirle al cliente que perdió su dinero**: con un 5xx o sin señal, la PWA guarda la captura y la reenvía.
+- Quien en una hora aparta 5 pedidos y no envía su captura espera un rato (`AP003`, `deuna_max_unpaid_holds`).
+- La PWA debe reducir la imagen antes de enviarla, a unos 1.600 píxeles de alto en JPEG: pasa de varios MB a unos 200 KB, y con
+  poca señal es la diferencia entre 2 segundos y un minuto.
 - En el pedido de un invitado, `requestKey` es su único secreto: tiene 16 caracteres o más (un UUID sirve).
 - El invitado recibe un `qrToken` y la PWA debe guardarlo. Con él consulta su pedido en `POST /api/guest/orders/search` con
   `{"qrToken"}`, y reclama en `POST /api/guest/orders/claims` con `{"qrToken", "reference"}`. Va en el cuerpo, y no en la
   dirección, porque con él se retira el pedido.
-- **Antes de mostrar a dónde transferir**, la PWA compara la cantidad con `reservableUnits`, que trae cada producto del
-  catálogo: es cuántas puede apartar quien lo mira. Pedir más responde `AP013` cuando la persona ya transfirió.
+- La PWA limita la cantidad con `reservableUnits`, que trae cada producto del catálogo: es cuántas puede apartar quien lo mira.
+  Pedir más responde `AP013`.
 - Lo que limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
   - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 10 hasta que retira su primera
     compra (`new_account_max_units`).
   - Los invitados y quienes aún no han retirado ninguna compra apartan, entre todos, hasta el 60 % del stock de cada
-    producto de un carrito (`unproven_stock_pct`). Dentro de eso, los invitados, hasta el 30 % (`guest_stock_pct`).
+    producto de un carrito (`unproven_stock_pct`). Rige desde que 30 clientes ya retiraron una compra en ese carrito
+    (`unproven_cap_from_buyers`): los primeros días todas las cuentas son nuevas, y el 40 % restante quedaría sin vender.
+  - Los invitados, además, hasta el 30 % (`guest_stock_pct`), desde el primer día.
   - `guest_orders_enabled` apaga los pedidos sin cuenta.
+- El administrador valida en `GET /api/admin/payments`, en el orden en que llegaron. Cada una trae en `claimedReference` el número
+  que escribió el cliente, para buscarlo en los movimientos de DeUna, y en `referenceRepeated`, si otro pedido dice el mismo.
+  **La captura sola no prueba nada**: se valida lo que aparece en la cuenta.
+- El panel consulta `GET /api/admin/payments/waiting` cada minuto para avisar con un sonido. Si nadie lo tiene abierto y una
+  captura lleva 10 minutos esperando con su turno a menos de 2 horas (`receipt_alert_minutes`), llega un correo a los
+  administradores, como mucho uno por hora.
 - Si llegan muchas capturas inventadas, `POST /api/admin/payments/reject` con `{"orderIds": [...], "fake"}` rechaza hasta 50
   a la vez y dice cuáles no pudo.
-- Cada cuenta puede enviar 10 capturas por hora. Se cambia con `RATE_LIMIT_RECEIPTS`.
-- El servidor recibe hasta 20 archivos a la vez, la mitad reservada para quien ingresó. Si no hay lugar en 5 segundos, responde
-  503 con `BUSY` y la cabecera `Retry-After`: la PWA debe reintentar con la misma `requestKey`. Se cambia con
+- Cada cuenta puede enviar 10 capturas por hora, y se cuentan antes de leerlas. Se cambia con `RATE_LIMIT_RECEIPTS`.
+- El servidor recibe hasta 20 archivos a la vez, la mitad reservada para quien ingresó. Cada cuenta ocupa 2 como mucho y, entre
+  quienes no ingresaron, cada IP, 5: nadie puede llenar solo los lugares de los demás. Si no hay lugar en 5 segundos, responde
+  503 con `BUSY` y la cabecera `Retry-After`: la PWA debe reintentar el envío. Se cambia con
   `RATE_LIMIT_UPLOADS`; si lo subes, sube también el `tmpfs` y la memoria en `despliegue/compose.yml`.
 - Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
 
@@ -97,6 +118,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   estudiante lo acepta con `PUT /api/student/consents/REGLAMENTO_MONEDAS`. Sin eso, nadie usa las monedas.
 - Gastar más de 5 TC en 24 horas, en un pago o en varios, responde 428 con `AP018` si falta el PIN: la PWA lo crea con
   `PUT /api/account/pin`, o lo pide y lo confirma con `POST /api/account/pin/confirm`, y repite el pedido con la misma clave.
+- Confirmar el PIN vale 5 minutos y solo en esa sesión: en otro dispositivo hay que escribirlo otra vez. `GET /api/account/pin`
+  dice si tiene PIN, hasta cuándo está confirmado aquí y si esta sesión ingresó hace poco (`recentLogin`). Con eso la PWA sabe qué
+  pedir ante un `AP018`.
 - `POST /api/auth/reset-pin` con `{"token", "pin"}` define otro PIN desde el enlace del correo.
 
 ## Jugar
@@ -159,9 +183,17 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   correo debe ser de Gmail o de Google Workspace.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
-- Crear personal, cambiar un rol, volver a activar a alguien del personal y ajustar monedas exigen haber ingresado en los
-  últimos 5 minutos. Si no, responde 428 con `AP018` y el panel debe pedir otra vez el ingreso con Google. De cada
-  administrador nuevo se avisa por correo a los que ya había.
+- Los **cambios delicados** son: la cuenta DeUna que recibe los pagos, crear personal, cambiar un rol, volver a activar a
+  alguien del personal, ajustar monedas y quitarle el PIN a otro administrador. Exigen dos cosas, las dos en esa misma sesión y en los últimos 5 minutos: haber
+  ingresado con Google y haber confirmado el PIN. Así, un panel que quedó abierto no sirve, aunque Google también haya quedado
+  abierto en ese navegador. Si falta algo, responde 428 con `AP018`, y `detail` dice cuál. De cada administrador nuevo se avisa por
+  correo a los que ya había.
+- Cada administrador crea su PIN de 6 dígitos con `PUT /api/account/pin`. **Que lo haga el mismo día que recibe el acceso**:
+  mientras no exista, lo puede crear quien encuentre su panel recién abierto. Tres fallos lo bloquean 15 minutos
+  (`admin_pin_lockout_minutes`). **No se recupera por correo**, que suele estar abierto en el mismo navegador: se lo quita otro
+  administrador con `DELETE /api/admin/users/{id}/pin`, y al volver a ingresar crea uno nuevo. Conviene tener dos administradores.
+- Si hay uno solo y olvidó su PIN, se quita con la conexión del propietario de la base (en Supabase, SQL Editor):
+  `SELECT fn_admin_clear_pin((SELECT id FROM users WHERE email = '<su correo>'));`
 - `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
 - El alias lleva letras, espacios, guiones y hasta 4 números: con un enlace, un teléfono o una palabra como «admin» responde
   400 con `INVALID_ALIAS`, y un nombre así, con `INVALID_NAME`. El nombre de una cuenta de Google entra sin los signos que
@@ -204,9 +236,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   ```
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
   reiniciar el backend no ayuda. Las dos cuentan en el límite por IP de las rutas sin JWT.
-- Define `ALERT_EMAIL`: si falla una tarea programada, si quedan capturas vencidas sin borrar o si se llena el tope de registros
-  por correo, el backend te escribe, una vez cada 6 horas por asunto. Si se cae el servidor entero no puede avisar: eso lo
-  vigila un servicio de afuera.
+- Define `ALERT_EMAIL`: el backend te escribe si algo falla (sección Vigilar).
 - Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
   `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
@@ -218,6 +248,12 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 Para un servidor con Ubuntu y Docker, como el KVM 1 de Hostinger. Todo está en `despliegue/`.
 
+**Elige la misma región para el servidor y para Supabase, y hazlo antes de crear los dos.** Supabase no se puede mover después. Una
+petición va y viene unas cinco veces a la base: con el servidor en Brasil y Supabase en Virginia, cada viaje tarda más de 100 ms y la
+meta de 350 ms no se cumple ni con una sola persona. Para Ecuador sirve Virginia (`us-east-1` en Supabase) o São Paulo (`sa-east-1`),
+según dónde tenga centros de datos tu hosting. Al encender, el backend mide ese viaje, lo escribe en el registro («La base responde
+en … ms») y te avisa por correo si pasa de 30 ms.
+
 1. En el DNS, apunta `api.<dominio>` a la IP del servidor.
 2. En el servidor, abre solo lo necesario: `ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable`.
 3. Clona el repositorio en `/opt/amaicoin` y crea en `despliegue/` dos archivos, que no se suben a Git:
@@ -227,13 +263,47 @@ Para un servidor con Ubuntu y Docker, como el KVM 1 de Hostinger. Todo está en 
 
    Protégelos con `chmod 600 despliegue/*.env`.
 4. Aplica las migraciones desde tu computadora, como dice la sección anterior.
-5. Enciende: `docker compose -f despliegue/compose.yml up -d --build`. La primera vez tarda varios minutos, porque compila.
+5. Enciende: `despliegue/publicar.sh`. La primera vez tarda varios minutos, porque compila.
 6. Comprueba que `https://api.<dominio>/salud` responda 200 y que `https://api.<dominio>/actuator/health` responda 404.
 
 - El proxy (Caddy) pide y renueva solo el certificado. Publica `/api` y nada más.
-- Para publicar otra versión: respaldo, migraciones, `git pull` y otra vez el paso 5, fuera del horario escolar.
+- Para publicar otra versión: respaldo (`despliegue/respaldar.sh`), migraciones, `git pull` y otra vez el paso 5, fuera del horario
+  escolar. Si la versión nueva no arranca, `publicar.sh` vuelve sola a la anterior.
 - Los registros se ven con `docker compose -f despliegue/compose.yml logs -f backend`.
 - Registra `https://api.<dominio>/salud` en un servicio que la llame cada 5 minutos y te escriba si no responde.
+
+### Volver a la versión anterior
+
+Si la versión nueva arranca pero falla en algo importante:
+
+```bash
+despliegue/publicar.sh --volver          # a la que estaba puesta antes; tarda un minuto, porque no compila
+despliegue/publicar.sh --lista           # las que siguen guardadas en el servidor, las 4 últimas
+```
+
+- **La base no vuelve.** Una migración aplicada no se deshace: por eso cada una debe servir también para el código anterior (sección
+  Cambiar la base). Restaurar un respaldo borraría los pedidos que llegaron después: es solo para cuando los datos se dañaron.
+- La V9 cumple esa regla con una excepción: con el código anterior se sigue pidiendo, pagando y entregando, pero nadie puede
+  confirmar su PIN, porque ese código no dice desde qué sesión actúa. Mientras tanto no se gastan más de 5 TC al día ni se hacen
+  cambios delicados. No importa si la V9 ya está cuando se publique por primera vez.
+- Después, corrige, y publica una versión nueva. No borres la que falló: así queda en el historial.
+
+### Vigilar
+
+Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
+
+| Asunto | Qué mirar |
+|---|---|
+| La API responde lento | Más de 1 de cada 20 peticiones pasó de 350 ms en 5 minutos. `docker stats` y el panel de Supabase, a esa hora |
+| La API está fallando | Más del 0,5 % respondió un error 5xx. El registro dice cuál; si empezó al publicar, vuelve a la anterior |
+| La base está lejos del servidor | No están en la misma región |
+| Falló una tarea | El registro, a esa hora. Se repite sola |
+| Quedaron capturas vencidas sin borrar, o se llenó el tope de registros | Lo que dice el correo |
+
+- Cada 5 minutos el registro lleva una línea con cuántas peticiones hubo, cuántas pasaron de 350 ms, cuántas fallaron y la más
+  lenta: `docker compose -f despliegue/compose.yml logs backend | grep 'API: '`.
+- Si se cae el servidor entero no puede avisar. Eso lo ve el servicio de afuera que llama a `/salud`.
+- No se cuentan los envíos de capturas: lo que tardan depende de la señal del teléfono.
 
 ### Respaldos
 
@@ -250,8 +320,12 @@ Se guardan 30 días. Las copias tienen datos personales: no las saques del servi
 ## Medir la carga
 
 `carga/amaicoin.jmx` repite la hora pico del RNF-REN-01 con [JMeter](https://jmeter.apache.org/download_jmeter.cgi): 200
-personas y 45 peticiones por segundo durante 30 minutos. La mitad consulta, un cuarto pide en efectivo y un cuarto paga con
-TiendaCoin. **Usa siempre una base aparte**: los pedidos y los libros no se pueden borrar.
+personas y 45 peticiones por segundo durante 30 minutos. La mitad consulta; el resto pide en efectivo (22 %), con TiendaCoin (22 %)
+o con DeUna y su captura (5 %), renueva su sesión (1 %) o ingresa con su contraseña (1 %). **Usa siempre una base aparte**: los
+pedidos y los libros no se pueden borrar.
+
+El backend que se mide lleva además el perfil `carga`: guarda las capturas en la memoria en lugar de Cloudinary, no envía correos y
+no limita por IP, porque JMeter llama siempre desde la misma. Con una base que no preparó `preparar.py`, no arranca.
 
 Primero, en tu computadora, para comprobar que todo funciona:
 
@@ -259,21 +333,22 @@ Primero, en tu computadora, para comprobar que todo funciona:
 createdb -U postgres amaicoin_carga
 export DB_NAME=amaicoin_carga
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev        # crea las tablas; detenlo con Ctrl+C
-pip install "psycopg[binary]" cryptography
+pip install "psycopg[binary]" cryptography argon2-cffi
 python3 carga/preparar.py --url postgresql://postgres:postgres@localhost:5432/amaicoin_carga
 set -a; . carga/salida/claves.env; set +a                    # las claves con las que se firmaron las sesiones
-./mvnw spring-boot:run -Dspring-boot.run.profiles=dev        # déjalo encendido
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev,carga  # déjalo encendido
 ```
 
 Y en otra terminal:
 
 ```bash
 cd carga
-jmeter -n -t amaicoin.jmx -Jusuarios=20 -Jrampa=10 -Jduracion=60 -l prueba.jtl -e -o informe-prueba
+jmeter -n -t amaicoin.jmx -Jusuarios=20 -Jrampa=10 -Jduracion=60 -Jcookie=amaicoin_refresh -l prueba.jtl -e -o informe-prueba
 ```
 
-Después, de verdad: otro proyecto de Supabase con las migraciones, el backend en el VPS con esa base y con `claves.env`, y JMeter
-desde tu computadora, no desde el mismo VPS:
+Después, de verdad: otro proyecto de Supabase con las migraciones, en la misma región que el de producción; el backend en el VPS con
+esa base, con `claves.env` y con `SPRING_PROFILES_ACTIVE=prod,carga`, que se cambia en `despliegue/compose.yml`; y JMeter desde tu
+computadora, no desde el mismo VPS:
 
 ```bash
 python3 carga/preparar.py --url "<conexión directa de ese proyecto>"
@@ -283,13 +358,17 @@ python3 preparar.py --url "<la misma>" --revisar
 ```
 
 - Cumple si en `informe-pico/index.html` la columna «95th pct» está por debajo de 350 ms y «Error %», por debajo de 0,5 %. Los
-  rechazos por stock (`AP008`) no cuentan como error, y con estos datos no debería haber ninguno.
+  rechazos por stock (`AP008`) no cuentan como error, y con estos datos no debería haber ninguno. «Enviar la captura» se mira
+  aparte: son 200 KB que dependen de tu conexión, y Cloudinary, que aquí no participa, agrega uno o dos segundos.
+- `preparar.py` sube los límites por persona, para que basten 8.100 cuentas. La medición final hazla con `--topes-reales`, que los
+  deja como en producción y crea unas 40.500.
 - `--revisar` comprueba que no quedaron saldos descuadrados, stock negativo ni pedidos repetidos.
 - Mira el servidor mientras corre, con `docker stats`. Si el backend pasa del 100 % de CPU, le falta un núcleo. Si no, y la
   latencia sube, prueba con más conexiones (`DB_POOL_SIZE`), sin pasar el límite de tu plan de Supabase.
-- Las sesiones valen 4 horas: repetir `preparar.py` las renueva. Cada cuenta admite 20 pedidos abiertos, así que una base alcanza
-  para dos mediciones completas. Si vas a hacer más de 81.000 peticiones, dilo al preparar, con `--peticiones`.
-- Al terminar, vuelve a poner en el VPS la base y las claves de producción.
+- Repite `preparar.py` antes de cada medición: las sesiones valen 4 horas, y las que se renuevan se gastan. Cada cuenta admite 20
+  pedidos abiertos, así que una base alcanza para dos mediciones completas; con `--topes-reales`, para una. Si vas a hacer más de
+  81.000 peticiones, dilo al preparar, con `--peticiones`.
+- Al terminar, vuelve a poner en el VPS la base, las claves y el perfil de producción.
 
 Para medir solo la base, sin backend ni JMeter, usa un PostgreSQL de tu computadora que tenga `pgbench`:
 
@@ -311,7 +390,20 @@ y la ataca con los dos usuarios del backend, también con muchas personas a la v
 número, CP-NN, va en el nombre de cada sección). Tarda alrededor de un minuto. Necesita Docker y
 `pip install "psycopg[binary]"`; con `--url` usa un PostgreSQL que ya tengas, en una base aparte que borra al terminar.
 
-GitHub hace las dos cosas en cada push a `main`: el resultado sale en la pestaña Actions.
+GitHub hace las dos cosas en cada push a `main`: el resultado sale en la pestaña Actions. Ahí queda también, como archivo
+`esquema-vigente`, la base completa con todas las migraciones aplicadas; en tu computadora sale con
+`python3 database/esquema_vigente.py`.
+
+Los lunes, y cada vez que cambia `pom.xml`, GitHub busca fallas de seguridad conocidas en las bibliotecas (Actions,
+«Dependencias»). Si encuentra una, sube la versión en `pom.xml`. Si no afecta a este proyecto, anótala en `osv-scanner.toml` con su
+motivo y una fecha para volver a mirarla:
+
+```toml
+[[IgnoredVulns]]
+id = "GHSA-xxxx-xxxx-xxxx"
+ignoreUntil = 2027-06-30
+reason = "Solo afecta a…"
+```
 
 Con tu `.env` y Docker encendido, `python3 scripts/probar_api.py` prueba todas las rutas con Google, Brevo y Cloudinary de
 verdad, y `python3 scripts/simular_compra.py` abre una página para hacer una compra de principio a fin. Los dos arrancan su
@@ -321,23 +413,34 @@ propia copia del backend con una base aparte, que borran al terminar.
 
 | Carpeta | Qué contiene |
 |---|---|
-| `database` | `schema_v16.sql` (la fuente de la base), `crear_roles.sql`, `generar_migraciones.py` y `probar_base.py` |
+| `database` | `schema_v16.sql` (la fuente de V1 y de R), `crear_roles.sql`, `generar_migraciones.py`, `esquema_vigente.py` y `probar_base.py` |
 | `carga` | `medir_base.py` (la base, con pgbench), el plan de JMeter y `preparar.py` |
+| `despliegue` | Lo del servidor: `compose.yml`, `Caddyfile`, `publicar.sh` y los respaldos |
+| `docs` | Los cambios que piden el SRS y el SAD |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
 | `scripts` | Las dos pruebas con los servicios reales |
 | `src/test` | Las pruebas, con las mismas carpetas |
-| `.github/workflows` | La verificación automática de cada push |
+| `.github/workflows` | La verificación de cada push y la búsqueda de fallas conocidas en las bibliotecas |
 
 Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` (servicios con transacción) e
 `infrastructure` (consultas y clientes propios).
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V9__agregar_columna.sql`.
-   Nunca edites uno que ya se aplicó.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V10__agregar_columna.sql`.
+   Nunca edites uno que ya se aplicó. Lo que hay hoy en la base está en `esquema-vigente` (sección Probar): `schema_v16.sql` solo
+   trae lo de V1 y la seguridad.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.
 3. Agrega la regla nueva a `database/probar_base.py` y ejecútalo.
 4. Ejecuta `./mvnw verify`.
+
+Cada migración debe servir también para la versión del código que está publicada, porque se aplica antes que la nueva y porque quizá
+haya que volver (sección Volver a la versión anterior). Agregar es seguro. Para quitar o renombrar algo hacen falta dos versiones: la
+primera agrega lo nuevo y deja de usar lo viejo; la segunda, ya publicada la primera, lo borra.
+
+## Licencia
+
+Todos los derechos reservados: ver `LICENSE`. El material de otros autores está en `AVISOS.md`.

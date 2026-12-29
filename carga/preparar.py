@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """Prepara una base DE PRUEBAS para medir la carga con JMeter (RNF-REN-01) y la revisa al terminar.
 
-    pip install "psycopg[binary]" cryptography
+    pip install "psycopg[binary]" cryptography argon2-cffi
     python3 carga/preparar.py --url postgresql://postgres:clave@servidor:5432/postgres
+    python3 carga/preparar.py --url ... --topes-reales   con los límites por persona de producción: crea cinco veces más cuentas
     python3 carga/preparar.py --url ... --revisar        después de medir: ¿cuadra todo?
 
 --url es la conexión directa del propietario a una base aparte, que ya tenga las migraciones. Nunca la de producción: los
 pedidos y los libros no se pueden borrar. Si encuentra cuentas de verdad, se detiene sin escribir nada.
 
-Crea una escuela que atiende mañana todo el día, 10 productos y las cuentas que hagan falta, y sube los topes de esa base. En
-carga/salida deja:
+Crea una escuela que atiende mañana todo el día, 10 productos y las cuentas que hagan falta, y sube los topes de esa base: así
+bastan menos cuentas. En carga/salida deja:
     claves.env    JWT_PRIVATE_KEY y JWT_PUBLIC_KEY: el backend que se mide debe arrancar con ellas
     cuentas.csv   una sesión por cuenta, ya firmada, para JMeter. Vale unas horas
-Repetirlo renueva las sesiones y mueve la escuela a mañana.
+    sesiones.csv  las que cada persona de JMeter va renovando. Al medir se gastan: prepara otra vez antes de repetir
+Las cuentas tienen contraseña, para medir también el ingreso. Repetirlo renueva las sesiones y mueve la escuela a mañana.
 """
 import argparse
 import base64
 import csv
+import hashlib
 import json
 import math
+import secrets
 import sys
 import time
 import uuid
@@ -26,19 +30,23 @@ from pathlib import Path
 
 try:
     import psycopg
+    from argon2 import PasswordHasher
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
 except ImportError:
-    sys.exit('Faltan dependencias:  pip install "psycopg[binary]" cryptography')
+    sys.exit('Faltan dependencias:  pip install "psycopg[binary]" cryptography argon2-cffi')
 
 SALIDA = Path(__file__).resolve().parent / "salida"
 DOMINIO = "carga.invalid"                                    # un dominio que no existe: nunca saldrá un correo
-VUELTAS_POR_CUENTA = 10                                      # la base admite 20 pedidos abiertos por cuenta: así hace unos 5
+CLAVE = "un cuy azul en la mitad del mundo"                  # la escribe también amaicoin.jmx
+VUELTAS_POR_CUENTA = 10                                      # con los topes altos caben 20 pedidos abiertos por cuenta: así hace unos 5
+VUELTAS_CON_TOPES_REALES = 2                                 # con los de producción, 3 y uno solo en efectivo: así hace uno
+SESIONES = 1000                                              # personas a la vez que pueden renovar la suya
 LOTE = 200
 PRODUCTOS = 10
 STOCK = 1_000_000
-TOPES = {"max_open_orders_per_user": "20", "max_open_cash_orders": "20", "student_max_units": "1500", "new_account_max_units": "1500",
-         "unproven_stock_pct": "100", "wallet_pin_threshold_tc": "1000"}
+TOPES = ("max_open_orders_per_user", "20"), ("max_open_cash_orders", "20"), ("student_max_units", "1500"), ("new_account_max_units", "1500"), \
+        ("unproven_stock_pct", "100"), ("wallet_pin_threshold_tc", "1000")
 
 CREAR_CUENTAS = """
 DO $$
@@ -47,6 +55,7 @@ BEGIN
     INSERT INTO login_attempts (user_id, email_hash, method, success) VALUES (v_admin::uuid, repeat('0', 64), 'GOOGLE', TRUE);   -- regalar monedas pide un ingreso reciente
     FOR n IN %d..%d LOOP
         INSERT INTO users (email, full_name, email_verified_at) VALUES ('carga' || n || '@%s', 'Cuenta Carga', now()) RETURNING id INTO v_id;
+        INSERT INTO user_credentials (user_id, password_hash, password_updated_at) VALUES (v_id, '%s', now());
         PERFORM set_config('app.user_id', v_id::text, true);
         PERFORM fn_accept_legal_document(v_id, 'DECLARACION_EDAD');
         PERFORM fn_accept_legal_document(v_id, 'REGLAMENTO_MONEDAS');
@@ -72,18 +81,26 @@ def comprobar_que_es_de_pruebas(con):
         sys.exit(f"Me detengo: esa base tiene {reales} cuentas y {ajenos} pedidos de verdad. Usa una aparte, solo para pruebas")
 
 
-def cuantas_cuentas(peticiones):
-    """El plan repite su mezcla cada 20 vueltas. Con un número de cuentas múltiplo de 2 o de 5, a unas les tocaría siempre pedir y a
+def cuantas_cuentas(peticiones, topes_reales):
+    """El plan repite su mezcla cada 100 vueltas. Con un número de cuentas múltiplo de 2 o de 5, a unas les tocaría siempre pedir y a
     otras siempre consultar."""
-    cuantas = math.ceil(peticiones / VUELTAS_POR_CUENTA)
+    cuantas = math.ceil(peticiones / (VUELTAS_CON_TOPES_REALES if topes_reales else VUELTAS_POR_CUENTA))
     while math.gcd(cuantas, 20) != 1:
         cuantas += 1
     return cuantas
 
 
+def poner_topes(con, reales):
+    """Los guarda antes de subirlos, para poder volver a los de producción en la misma base."""
+    con.execute("CREATE TABLE IF NOT EXISTS carga_topes (key text PRIMARY KEY, value text NOT NULL)")
+    con.execute("ALTER TABLE carga_topes ENABLE ROW LEVEL SECURITY")
+    for clave, valor in TOPES:
+        con.execute("INSERT INTO carga_topes SELECT key, value FROM app_settings WHERE key = %s ON CONFLICT DO NOTHING", (clave,))
+        nuevo = uno(con, "SELECT value FROM carga_topes WHERE key = %s", clave) if reales else valor
+        con.execute("UPDATE app_settings SET value = %s WHERE key = %s AND value <> %s", (nuevo, clave, nuevo))
+
+
 def preparar_tienda(con):
-    for clave, valor in TOPES.items():
-        con.execute("UPDATE app_settings SET value = %s WHERE key = %s", (valor, clave))
     if not uno(con, "SELECT count(*) FROM legal_documents WHERE code = 'REGLAMENTO_MONEDAS'"):
         con.execute("SELECT fn_publish_legal_document('REGLAMENTO_MONEDAS', 'Reglamento', 'https://carga.invalid/r', repeat('a', 64))")
     dia = uno(con, "SELECT fn_local_today() + 1")
@@ -105,13 +122,37 @@ def preparar_tienda(con):
 
 
 def preparar_cuentas(con, cuantas):
+    # Los mismos parámetros que PasswordConfig. Todas comparten el hash: calcular miles tardaría más que la medición.
+    clave = "{argon2}" + PasswordHasher(time_cost=2, memory_cost=19_456, parallelism=1, hash_len=32, salt_len=16).hash(CLAVE)
     hechas = uno(con, "SELECT count(*) FROM users WHERE email LIKE %s", "%@" + DOMINIO)
     for desde in range(hechas + 1, cuantas + 1, LOTE):
         hasta = min(desde + LOTE - 1, cuantas)
-        con.execute(CREAR_CUENTAS % (desde, hasta, DOMINIO))
+        con.execute(CREAR_CUENTAS % (desde, hasta, DOMINIO, clave))
         print(f"\r  cuentas: {hasta} de {cuantas}", end="", flush=True)
     print()
-    return [f[0] for f in con.execute("SELECT id FROM users WHERE email LIKE %s ORDER BY created_at, id LIMIT %s", ("%@" + DOMINIO, cuantas)).fetchall()]
+    con.execute("UPDATE user_credentials c SET password_hash = %s, password_updated_at = now(), password_failed_count = 0, password_locked_until = NULL"
+                " FROM users u WHERE u.id = c.user_id AND u.email LIKE %s", (clave, "%@" + DOMINIO))
+    return con.execute("SELECT id, email FROM users WHERE email LIKE %s ORDER BY created_at, id LIMIT %s", ("%@" + DOMINIO, cuantas)).fetchall()
+
+
+def sesiones_que_se_renuevan(con, cuentas):
+    """Nacen de un ingreso, como las de verdad. La base guarda solo el hash de cada token."""
+    tokens = []
+    for cuenta in cuentas[:SESIONES]:
+        token = secrets.token_urlsafe(32)
+        con.execute("WITH ingreso AS (INSERT INTO login_attempts (user_id, email_hash, method, success)"
+                    " VALUES (%(u)s, repeat('0', 64), 'GOOGLE', TRUE) RETURNING id)"
+                    " INSERT INTO user_sessions (user_id, family_id, login_attempt_id, refresh_hash, expires_at)"
+                    " SELECT %(u)s, gen_random_uuid(), id, %(h)s, now() + interval '30 days' FROM ingreso",
+                    {"u": cuenta, "h": hashlib.sha256(token.encode()).hexdigest()})
+        tokens.append(token)
+    return tokens
+
+
+def guardar(archivo, filas):
+    archivo.touch(mode=0o600)
+    with archivo.open("w", newline="", encoding="utf-8") as salida:
+        csv.writer(salida, lineterminator="\n").writerows(filas)
 
 
 def claves():
@@ -163,6 +204,7 @@ def principal():
     opciones.add_argument("--url", required=True, help="la conexión del propietario a la base de pruebas")
     opciones.add_argument("--peticiones", type=int, default=81_000, help="cuántas hará JMeter: 45 por segundo en 30 minutos son 81.000")
     opciones.add_argument("--horas", type=float, default=4, help="cuánto valen las sesiones")
+    opciones.add_argument("--topes-reales", action="store_true", help="no sube los límites por persona: los deja como en producción")
     opciones.add_argument("--revisar", action="store_true", help="no prepara nada: comprueba cómo quedó la base")
     pedido = opciones.parse_args()
     with psycopg.connect(pedido.url, autocommit=True, prepare_threshold=None) as con:
@@ -171,17 +213,14 @@ def principal():
         if pedido.revisar:
             revisar(con)
         SALIDA.mkdir(exist_ok=True)
+        poner_topes(con, pedido.topes_reales)
         escuela, turno, dia, a_las, productos = preparar_tienda(con)
-        cuentas = preparar_cuentas(con, cuantas_cuentas(pedido.peticiones))
+        cuentas = preparar_cuentas(con, cuantas_cuentas(pedido.peticiones, pedido.topes_reales))
+        guardar(SALIDA / "sesiones.csv", [["renovacion"]] + [[token] for token in sesiones_que_se_renuevan(con, [c for c, _ in cuentas])])
     privada, vence = claves(), int(time.time() + pedido.horas * 3600)
-    archivo = SALIDA / "cuentas.csv"
-    archivo.touch(mode=0o600)
-    with archivo.open("w", newline="") as salida:
-        filas = csv.writer(salida)
-        filas.writerow(("token", "producto", "turno", "dia", "escuela", "alas"))
-        for n, cuenta in enumerate(cuentas):
-            filas.writerow((sesion(privada, cuenta, vence), productos[n % len(productos)], turno, dia, escuela, a_las))
-    print(f"Listo: {len(cuentas)} cuentas en {archivo}\nArranca el backend que vas a medir con {SALIDA / 'claves.env'}")
+    guardar(SALIDA / "cuentas.csv", [("token", "correo", "producto", "turno", "dia", "escuela", "alas")] + [
+        (sesion(privada, cuenta, vence), correo, productos[n % len(productos)], turno, dia, escuela, a_las) for n, (cuenta, correo) in enumerate(cuentas)])
+    print(f"Listo: {len(cuentas)} cuentas en {SALIDA}\nArranca el backend que vas a medir con {SALIDA / 'claves.env'} y el perfil carga")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ import ec.amaicoin.config.GoogleProperties;
 import ec.amaicoin.security.auth.infrastructure.GoogleIdTokenVerifier;
 import ec.amaicoin.support.FakeGoogle;
 import ec.amaicoin.web.error.ApiException;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -29,6 +31,16 @@ class GoogleIdTokenVerifierTest {
         // Mientras tanto, los demás siguen entrando con las claves ya guardadas.
         assertThat(google.verify(FakeGoogle.idToken(SUB, EMAIL)).email()).isEqualTo(EMAIL);
         assertThat(FakeGoogle.consultas() - antes).isEqualTo(2);
+    }
+
+    /** Google los da por una hora: uno guardado no prueba que alguien acaba de ingresar. */
+    @Test
+    void unTokenDeHaceRatoNoSirveAunqueNoHayaVencido() {
+        GoogleIdTokenVerifier google = verificador(FakeGoogle.jwkSetUri());
+        Instant hace = Instant.now().minus(Duration.ofMinutes(20));
+        rechazado(google, FakeGoogle.idToken(SUB, EMAIL, datos -> datos.issuedAt(hace)), HttpStatus.UNAUTHORIZED);
+        assertThat(google.verify(FakeGoogle.idToken(SUB, EMAIL, datos -> datos.issuedAt(Instant.now().minusSeconds(60)))).email())
+                .isEqualTo(EMAIL);
     }
 
     @Test

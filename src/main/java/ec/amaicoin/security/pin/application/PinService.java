@@ -17,8 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * El PIN de la billetera (RF-AUT-05). Los intentos, el bloqueo y cuánto dura la confirmación los lleva la base; aquí solo
- * se calcula y se compara el hash, fuera de las transacciones.
+ * El PIN de la billetera (RF-AUT-05), que para un administrador es el de los cambios delicados (RF-AUT-05.8). Los intentos, el
+ * bloqueo y cuánto dura la confirmación los lleva la base; aquí solo se calcula y se compara el hash, fuera de las transacciones.
  */
 @Service
 public class PinService {
@@ -42,23 +42,27 @@ public class PinService {
     @Transactional(readOnly = true)
     public PinStatus status(UUID userId) {
         DbApi.PinSecurity estado = db.walletSecurityStatus(userId);
-        return new PinStatus(estado.hasPin(), estado.pinLocked(), estado.stepUpUntil());
+        return new PinStatus(estado.hasPin(), estado.pinLocked(), estado.stepUpUntil(), db.recentLogin());
     }
 
     /** El primero exige haber ingresado hace poco; cambiarlo, haber confirmado el actual. */
-    public void set(UUID userId, String pin) {
-        PinPolicy.check(pin);
+    public void set(UUID userId, String pin, boolean admin) {
+        if (admin) {
+            PinPolicy.checkAdmin(pin);
+        } else {
+            PinPolicy.check(pin);
+        }
         String hash = hasher.hash(pin);
         transaccion.executeWithoutResult(estado -> db.authSetPin(userId, hash));
     }
 
     /** Comprueba el PIN y devuelve hasta cuándo vale la confirmación. */
-    public OffsetDateTime confirm(UUID userId, String pin, ClientInfo cliente) {
+    public OffsetDateTime confirm(UUID userId, String pin, boolean admin, ClientInfo cliente) {
         DbApi.PinMaterial guardado = transaccion.execute(estado -> db.authPinMaterial(userId));
         switch (guardado.status()) {
             case "NO_PIN" -> throw new ApiException(HttpStatus.PRECONDITION_REQUIRED, "AP018",
-                    "Primero crea el PIN de tu billetera");
-            case "LOCKED" -> throw bloqueado();
+                    admin ? "Primero crea tu PIN de administrador" : "Primero crea el PIN de tu billetera");
+            case "LOCKED" -> throw bloqueado(admin);
             default -> { }
         }
         if (hasher.matches(pin, guardado.hash())) {
@@ -67,13 +71,13 @@ public class PinService {
         // Se confirma antes de responder: el intento fallido queda contado.
         DbApi.PinFailure fallo = transaccion.execute(estado -> registrarFallo(userId, cliente));
         if (fallo.locked()) {
-            throw bloqueado();
+            throw bloqueado(admin);
         }
         throw new ApiException(HttpStatus.FORBIDDEN, "WRONG_PIN", fallo.attemptsLeft() == 1
                 ? "PIN incorrecto: te queda 1 intento" : "PIN incorrecto: te quedan " + fallo.attemptsLeft() + " intentos");
     }
 
-    /** Envía a su correo un enlace para definir otro PIN. Si todavía no tiene uno, no llega nada. */
+    /** Envía a su correo un enlace para definir otro PIN. Si todavía no tiene uno o es administrador, no llega nada. */
     @DbRetry
     @Transactional
     public void requestReset(UUID userId, ClientInfo cliente) {
@@ -97,8 +101,9 @@ public class PinService {
         return fallo;
     }
 
-    private static ApiException bloqueado() {
-        return new ApiException(HttpStatus.LOCKED, "AP019",
-                "Tu PIN está bloqueado: usa el enlace que enviamos a tu correo para definir otro");
+    private static ApiException bloqueado(boolean admin) {
+        return new ApiException(HttpStatus.LOCKED, "AP019", admin
+                ? "Tu PIN está bloqueado: espera unos minutos o pide a otro administrador que lo desbloquee"
+                : "Tu PIN está bloqueado: usa el enlace que enviamos a tu correo para definir otro");
     }
 }

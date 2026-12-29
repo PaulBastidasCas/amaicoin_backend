@@ -1,6 +1,5 @@
 package ec.amaicoin.commerce.order.application;
 
-import ec.amaicoin.commerce.payment.application.PreparedPayment;
 import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.web.error.ApiException;
@@ -20,16 +19,10 @@ public class GuestOrderService {
         this.db = db;
     }
 
-    /** Si el administrador tiene encendidos los pedidos sin cuenta. */
-    @Transactional(readOnly = true)
-    public boolean enabled() {
-        return db.boolSetting("guest_orders_enabled");
-    }
-
-    public Placed<GuestOrder> create(NewOrder nuevo, PreparedPayment pago) {
-        DbApi.CreatedOrder creado = db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()),
-                nuevo.requestKey(), nuevo.scheduleId(), nuevo.serviceDate(), pago.receiptUrl(), pago.receiptSha256());
-        return new Placed<>(get(creado.qrToken()), creado.receiptUrl());
+    /** Queda apartado hasta {@code receiptDueAt}. La base rechaza una clave corta y los pedidos sin cuenta si están apagados. */
+    public GuestOrder create(NewOrder nuevo) {
+        return get(db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()), nuevo.requestKey(),
+                nuevo.scheduleId(), nuevo.serviceDate()).qrToken());
     }
 
     @Transactional(readOnly = true)

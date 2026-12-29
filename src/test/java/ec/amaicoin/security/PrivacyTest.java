@@ -47,9 +47,7 @@ class PrivacyTest extends StoreTest {
         Dispositivo admin = administrador();
         Dispositivo ana = clienteNuevo();
         String email = consultaComoPropietario("SELECT email FROM users WHERE id = '" + ana.usuario() + "'");
-        api.perform(conCaptura("/api/student/orders",
-                        pedidoDeAgua(nuevaTienda(5), "DEUNA", 1, UUID.randomUUID().toString()), captura())
-                .header("Authorization", "Bearer " + ana.jwt())).andExpect(status().isCreated());
+        pagarConDeUna(ana, nuevaTienda(5), 1);
         api.perform(con(admin, get("/api/admin/privacy/{id}", ana.usuario()))).andExpect(jsonPath("$.deunaOrders").value(1));
         eliminar(admin, ana.usuario(), email, null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         eliminar(admin, admin.usuario(), email, null).andExpect(status().isConflict())

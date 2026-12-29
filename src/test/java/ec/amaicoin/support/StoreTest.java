@@ -17,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 
 /** Una escuela con un carrito y agua a 0,75 en su inventario, y lo que hace falta para pedir y atender. */
@@ -130,18 +131,49 @@ public abstract class StoreTest extends ApiTest {
         entregarEnElCarrito(tienda, pedirEnEfectivo(estudiante, tienda, 1));
     }
 
-    /** Un pedido de invitado pagado con DeUna, por validar. Devuelve su id. */
+    /** Un pedido de invitado con su captura de DeUna ya enviada, por validar. Devuelve su id. */
     protected String pedirComoInvitado(Tienda tienda) throws Exception {
-        String qr = valor(api.perform(conCaptura("/api/guest/orders",
-                        pedidoDeAgua(tienda, "DEUNA", 1, UUID.randomUUID().toString()), captura()))
+        String qr = valor(api.perform(conJson(post("/api/guest/orders"),
+                        pedidoDeAgua(tienda, "DEUNA", 1, UUID.randomUUID().toString())))
                 .andExpect(status().isCreated()).andReturn().getResponse(), "qrToken");
+        enviarCapturaDeInvitado(qr, captura(), transaccion()).andExpect(status().isOk());
         return consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
     }
 
-    protected static MockMultipartHttpServletRequestBuilder conCaptura(String ruta, String pedido, byte[] captura) {
+    /** Un pedido apartado para pagarlo con DeUna: todavía no se transfiere. Devuelve su id. */
+    protected String apartarConDeUna(Dispositivo estudiante, Tienda tienda, int cantidad) throws Exception {
+        return valor(api.perform(con(estudiante, conJson(post("/api/student/orders"),
+                        pedidoDeAgua(tienda, "DEUNA", cantidad, UUID.randomUUID().toString()))))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "id");
+    }
+
+    /** Un pedido con su captura de DeUna ya enviada, por validar. Devuelve su id. */
+    protected String pagarConDeUna(Dispositivo estudiante, Tienda tienda, int cantidad) throws Exception {
+        String pedido = apartarConDeUna(estudiante, tienda, cantidad);
+        enviarCaptura(estudiante, pedido, captura(), transaccion()).andExpect(status().isOk());
+        return pedido;
+    }
+
+    protected ResultActions enviarCaptura(Dispositivo estudiante, String pedido, byte[] captura, String numero)
+            throws Exception {
+        return api.perform(conArchivo("/api/student/orders/" + pedido + "/receipt",
+                "{\"reference\":\"" + numero + "\"}", captura).header("Authorization", "Bearer " + estudiante.jwt()));
+    }
+
+    protected ResultActions enviarCapturaDeInvitado(String qr, byte[] captura, String numero) throws Exception {
+        return api.perform(conArchivo("/api/guest/orders/receipt",
+                "{\"qrToken\":\"" + qr + "\",\"reference\":\"" + numero + "\"}", captura));
+    }
+
+    private static MockMultipartHttpServletRequestBuilder conArchivo(String ruta, String datos, byte[] captura) {
         return multipart(ruta)
-                .file(new MockMultipartFile("order", "", "application/json", pedido.getBytes(StandardCharsets.UTF_8)))
+                .file(new MockMultipartFile("data", "", "application/json", datos.getBytes(StandardCharsets.UTF_8)))
                 .file(new MockMultipartFile("receipt", "captura.png", "image/png", captura));
+    }
+
+    /** Un número de transacción de DeUna que nadie usó. */
+    protected static String transaccion() {
+        return "TX" + UUID.randomUUID().toString().substring(0, 13);
     }
 
     /** Distinta cada vez, porque la base no acepta dos iguales. */

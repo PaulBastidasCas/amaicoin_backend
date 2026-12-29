@@ -14,7 +14,7 @@ public enum CancelReason {
     NO_SERVICE,
     /** Pagado y nunca retirado: el administrador cerró el caso. */
     UNCLAIMED,
-    /** Solo digital en efectivo que nadie pagó en su turno (sin falta). */
+    /** Nadie lo pagó: un pedido por DeUna cuya captura no llegó, o uno solo digital en efectivo (sin falta). */
     NOT_PAID,
     /** Otra decisión administrativa. */
     ADMIN

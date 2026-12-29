@@ -21,10 +21,11 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
     /**
      * {@code studentUnits}: unidades que un estudiante tiene apartadas sin pago validado, entre todos sus pedidos;
      * {@code newAccountUnits}, lo mismo hasta que retire su primera compra. {@code guestUnits}, las de un pedido de
-     * invitado. Después, los pedidos abiertos a la vez y con cuántos días de anticipación se pide.
+     * invitado. Después, los pedidos abiertos a la vez, con cuántos días de anticipación se pide y cuántos minutos se aparta uno
+     * por DeUna mientras llega su captura.
      */
     public record Limits(int studentUnits, int newAccountUnits, int guestUnits, int openOrders, int openCashOrders,
-            int preorderDays) {
+            int preorderDays, int deunaHoldMinutes) {
     }
 
     /**
@@ -36,7 +37,7 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
 
     static final List<String> PARAMETROS = List.of("deuna_account_name", "deuna_phone", "deuna_qr_url",
             "student_max_units", "new_account_max_units", "guest_max_units", "max_open_orders_per_user",
-            "max_open_cash_orders", "max_preorder_days",
+            "max_open_cash_orders", "max_preorder_days", "deuna_hold_minutes",
             "abandon_cash_threshold", "cash_suspension_days", "abandon_block_threshold", "abandon_lookback_days",
             "store_coin_name", "store_coin_usd_value", "wallet_pin_required", "wallet_pin_threshold_tc",
             "guest_orders_enabled", "local_login_enabled", "password_min_length");
@@ -47,7 +48,7 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
                 new Limits(entero(p, "student_max_units"),
                         Math.min(entero(p, "student_max_units"), entero(p, "new_account_max_units")), entero(p, "guest_max_units"),
                         entero(p, "max_open_orders_per_user"), entero(p, "max_open_cash_orders"),
-                        entero(p, "max_preorder_days")),
+                        entero(p, "max_preorder_days"), entero(p, "deuna_hold_minutes")),
                 new CashPolicy(entero(p, "abandon_cash_threshold"), entero(p, "cash_suspension_days"),
                         entero(p, "abandon_block_threshold"), entero(p, "abandon_lookback_days")),
                 p.get("store_coin_name"), new BigDecimal(p.get("store_coin_usd_value")),

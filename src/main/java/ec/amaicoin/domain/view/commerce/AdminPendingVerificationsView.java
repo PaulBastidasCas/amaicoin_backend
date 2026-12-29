@@ -57,6 +57,15 @@ public class AdminPendingVerificationsView {
     @Column(name = "previous_fakes")
     private Integer previousFakes;
 
+    @Column(name = "receipt_sent_at")
+    private OffsetDateTime receiptSentAt;
+
+    @Column(name = "claimed_reference")
+    private String claimedReference;
+
+    @Column(name = "reference_repeated")
+    private Boolean referenceRepeated;
+
     /** Lo usa Hibernate. */
     protected AdminPendingVerificationsView() {
     }
@@ -111,5 +120,17 @@ public class AdminPendingVerificationsView {
 
     public Integer getPreviousFakes() {
         return previousFakes;
+    }
+
+    public OffsetDateTime getReceiptSentAt() {
+        return receiptSentAt;
+    }
+
+    public String getClaimedReference() {
+        return claimedReference;
+    }
+
+    public Boolean isReferenceRepeated() {
+        return referenceRepeated;
     }
 }

@@ -13,13 +13,15 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * Al abrir cada transacción declara en su conexión quién actúa ({@code app.user_id}). Es lo que leen la RLS y las
- * funciones de la base. El valor es local a la transacción: al terminar desaparece y no pasa a otro usuario del grupo
- * de conexiones ni del pooler. Si no se puede declarar, la transacción no se abre.
+ * Al abrir cada transacción declara en su conexión quién actúa y desde qué sesión ({@code app.user_id} y
+ * {@code app.session_id}). Es lo que leen la RLS y las funciones de la base. Los valores son locales a la transacción: al
+ * terminar desaparecen y no pasan a otro usuario del grupo de conexiones ni del pooler. Si no se pueden declarar, la
+ * transacción no se abre.
  */
 public class ActorAwareJpaTransactionManager extends JpaTransactionManager {
 
-    private static final String DECLARAR_ACTOR = "SELECT set_config('app.user_id', ?, true)";
+    private static final String DECLARAR_ACTOR = "SELECT set_config('app.user_id', ?, true),"
+            + " set_config('app.session_id', ?, true)";
 
     private final transient ActorProvider actores;
 
@@ -31,16 +33,17 @@ public class ActorAwareJpaTransactionManager extends JpaTransactionManager {
     @Override
     protected void doBegin(Object transaction, TransactionDefinition definition) {
         String actor = actores.current().map(UUID::toString).orElse("");   // antes de tomar una conexión
+        String sesion = actores.session().map(UUID::toString).orElse("");
         super.doBegin(transaction, definition);
         try {
-            declarar(actor);
+            declarar(actor, sesion);
         } catch (SQLException | RuntimeException ex) {
             deshacer(transaction, ex);
             throw new CannotCreateTransactionException("No se pudo declarar al actor de la transacción", ex);
         }
     }
 
-    private void declarar(String actor) throws SQLException {
+    private void declarar(String actor, String sesion) throws SQLException {
         Object recurso = TransactionSynchronizationManager.getResource(
                 Objects.requireNonNull(getDataSource(), "El gestor de transacciones no conoce el DataSource"));
         if (!(recurso instanceof ConnectionHolder conexion)) {
@@ -48,6 +51,7 @@ public class ActorAwareJpaTransactionManager extends JpaTransactionManager {
         }
         try (PreparedStatement sentencia = conexion.getConnection().prepareStatement(DECLARAR_ACTOR)) {
             sentencia.setString(1, actor);
+            sentencia.setString(2, sesion);
             sentencia.execute();
         }
     }

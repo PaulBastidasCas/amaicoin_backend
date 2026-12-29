@@ -30,5 +30,12 @@ jobs:
         run: |
           pip install --break-system-packages "psycopg[binary]==3.*"
           python3 database/probar_base.py
+      - name: Escribir el esquema vigente
+        run: python3 database/esquema_vigente.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: esquema-vigente
+          path: target/esquema_vigente.sql
+          retention-days: 90
       - name: Compilar y probar
         run: ./mvnw --batch-mode --no-transfer-progress verify

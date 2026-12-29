@@ -3,6 +3,7 @@ package ec.amaicoin.db;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ec.amaicoin.config.JwtConfig;
 import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.support.DatabaseTest;
 import java.sql.SQLException;
@@ -14,6 +15,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -69,6 +72,19 @@ class ChannelAndActorTest extends DatabaseTest {
         UUID usuario = UUID.randomUUID();
         ingresarComo(usuario.toString());
         assertThat(texto("SELECT fn_app_user_id()::text")).isEqualTo(usuario.toString());
+    }
+
+    /** RF-AUT-05.7: también desde cuál de sus sesiones, porque lo que se confirma en una no vale en otra. */
+    @Test
+    void laTransaccionDeclaraDeQueSesionEs() {
+        String familia = UUID.randomUUID().toString();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(Jwt.withTokenValue("x")
+                .header("alg", "none").subject(UUID.randomUUID().toString()).claim(JwtConfig.SESSION, familia).build()));
+        assertThat(texto("SELECT current_setting('app.session_id', true)")).isEqualTo(familia);
+        SecurityContextHolder.clearContext();
+        for (int i = 0; i < 20; i++) {
+            assertThat(texto("SELECT current_setting('app.session_id', true)")).isNullOrEmpty();
+        }
     }
 
     @Test

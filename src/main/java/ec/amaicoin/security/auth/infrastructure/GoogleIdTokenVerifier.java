@@ -10,6 +10,8 @@ import ec.amaicoin.web.error.ApiException;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -27,13 +29,17 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-/** Comprueba el ID token de Google: firma, emisor, audiencia (nuestro cliente OAuth) y vigencia. */
+/**
+ * Comprueba el ID token de Google: firma, emisor, audiencia (nuestro cliente OAuth), vigencia y que sea de ahora. Google los da
+ * por una hora: uno guardado no debe servir para decir que alguien acaba de ingresar (RF-AUT-02.13).
+ */
 @Component
 public class GoogleIdTokenVerifier {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleIdTokenVerifier.class);
     private static final Set<String> EMISORES = Set.of("https://accounts.google.com", "accounts.google.com");
     private static final int ESPERA = 3_000;                     // milisegundos
+    private static final Duration RECIENTE = Duration.ofMinutes(10);
 
     private final NimbusJwtDecoder decoder;
 
@@ -52,6 +58,7 @@ public class GoogleIdTokenVerifier {
         vigencia.setAllowEmptyExpiryClaim(false);
         this.decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(
                 vigencia,
+                new JwtClaimValidator<Instant>(JwtClaimNames.IAT, iat -> iat != null && iat.isAfter(Instant.now().minus(RECIENTE))),
                 new JwtClaimValidator<String>(JwtClaimNames.ISS, iss -> iss != null && EMISORES.contains(iss)),
                 new JwtClaimValidator<List<String>>(JwtClaimNames.AUD, aud -> aud != null
                         && StringUtils.hasText(google.clientId()) && aud.contains(google.clientId())))));

@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.files.LocalStorage;
+import ec.amaicoin.mail.MailMessage;
+import ec.amaicoin.support.CorreosDePrueba;
 import ec.amaicoin.support.StoreTest;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,12 @@ class JobsTest extends StoreTest {
 
     @Autowired
     private PurgeJobs limpieza;
+
+    @Autowired
+    private ReceiptJobs capturas;
+
+    @Autowired
+    private CorreosDePrueba correos;
 
     @Autowired
     private FileStorage archivos;
@@ -38,6 +46,42 @@ class JobsTest extends StoreTest {
         turnos.closeFinishedShifts();
         api.perform(con(ana, get("/api/student/orders/{id}", pedido))).andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.cancelReason").value("NO_SERVICE"));
+    }
+
+    /** RF-PAG-01.17: quien aparta y no paga suelta el producto. A quien ya envió su captura no se le toca. */
+    @Test
+    void sinCapturaElPedidoSeSuelta() throws Exception {
+        Tienda tienda = nuevaTienda(5);
+        Dispositivo ana = clienteNuevo();
+        String sinPagar = apartarConDeUna(ana, tienda, 1);
+        String pagado = pagarConDeUna(ana, tienda, 1);
+        capturas.expireHolds();
+        api.perform(con(ana, get("/api/student/orders/{id}", sinPagar)))
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+
+        envejecer(sinPagar, "receipt_due_at = now() - interval '1 minute'");
+        envejecer(pagado, "receipt_due_at = now() - interval '1 minute'");
+        capturas.expireHolds();
+        capturas.expireHolds();
+        api.perform(con(ana, get("/api/student/orders/{id}", sinPagar))).andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.receiptDueAt").isEmpty());
+        api.perform(con(ana, get("/api/student/orders/{id}", pagado)))
+                .andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+        assertThat(consultaComoPropietario("SELECT stock FROM cart_inventory WHERE cart_id = '" + tienda.carrito() + "'"))
+                .isEqualTo("4");
+    }
+
+    /** RF-PAG-01.20: con el turno encima y una captura esperando, llega un correo, y no otro hasta dentro de una hora. */
+    @Test
+    void siUnaCapturaEsperaMuchoSeAvisaAlAdministrador() throws Exception {
+        String pedido = pagarConDeUna(clienteNuevo(), tiendaAbierta(5), 1);
+        envejecer(pedido, "receipt_sent_at = now() - interval '30 minutes'");
+        capturas.alertWaiting();
+        MailMessage aviso = correos.siguiente("admin.prueba@gmail.com");
+        assertThat(aviso.tag()).isEqualTo("waiting-receipts");
+        assertThat(aviso.subject()).contains("por validar");
+        capturas.alertWaiting();
+        assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
     }
 
     @Test

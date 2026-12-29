@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ec.amaicoin.support.StoreTest;
-import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.ResultActions;
@@ -27,7 +26,7 @@ class RefundTest extends StoreTest {
 
     @Test
     void unPagoConfirmadoSeDevuelveUnaSolaVez() throws Exception {
-        enviar("/api/admin/payments/{id}/validate", "{\"reference\":\"" + referencia() + "\"}").andExpect(status().isNoContent());
+        enviar("/api/admin/payments/{id}/validate", "{\"reference\":\"" + transaccion() + "\"}").andExpect(status().isNoContent());
         devolver("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         anular();
         pendientes().andExpect(jsonPath(suFila() + ".confirmed").value(hasItem(true)))
@@ -57,10 +56,6 @@ class RefundTest extends StoreTest {
         return "$.items[?(@.orderId == '" + pedido + "')]";
     }
 
-    private static String referencia() {
-        return "TX" + UUID.randomUUID().toString().substring(0, 13);
-    }
-
     private ResultActions pendientes() throws Exception {
         return api.perform(con(admin, get("/api/admin/refunds").param("size", "100"))).andExpect(status().isOk());
     }
@@ -71,7 +66,7 @@ class RefundTest extends StoreTest {
 
     private ResultActions devolver(String metodo) throws Exception {
         return enviar("/api/admin/refunds/{id}",
-                "{\"method\":\"%s\",\"reference\":\"%s\"}".formatted(metodo, referencia()));
+                "{\"method\":\"%s\",\"reference\":\"%s\"}".formatted(metodo, transaccion()));
     }
 
     private ResultActions descartar() throws Exception {

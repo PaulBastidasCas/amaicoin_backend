@@ -2,6 +2,7 @@ package ec.amaicoin.support;
 
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.servlet.http.Cookie;
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -24,6 +26,7 @@ public abstract class ApiTest extends DatabaseTest {
 
     protected static final String COOKIE = "__Secure-amaicoin_refresh";
     protected static final String CABECERA = "X-AmaiCoin-Client";
+    protected static final String PIN_DEL_ADMIN = "482615";
 
     /** Lo que la PWA guarda después de ingresar o renovar. */
     protected record Dispositivo(String jwt, Cookie cookie, UUID usuario) {
@@ -60,8 +63,27 @@ public abstract class ApiTest extends DatabaseTest {
         return ingresar(unico, unico + "@gmail.com");
     }
 
+    /** Con su PIN confirmado en esta sesión: lo piden los cambios que mueven dinero o dan permisos. */
     protected Dispositivo administrador() throws Exception {
+        Dispositivo admin = administradorSinConfirmar();
+        if (confirmarPin(admin, PIN_DEL_ADMIN).andReturn().getResponse().getStatus() == 428) {      // todavía no lo crea
+            definirPin(admin, PIN_DEL_ADMIN).andExpect(status().isNoContent());
+            confirmarPin(admin, PIN_DEL_ADMIN).andExpect(status().isOk());
+        }
+        return admin;
+    }
+
+    /** Recién ingresado, pero sin escribir su PIN. */
+    protected Dispositivo administradorSinConfirmar() throws Exception {
         return ingresar("google-del-admin", "admin.prueba@gmail.com");
+    }
+
+    protected ResultActions definirPin(Dispositivo quien, String pin) throws Exception {
+        return api.perform(con(quien, conJson(put("/api/account/pin"), "{\"pin\":\"" + pin + "\"}")));
+    }
+
+    protected ResultActions confirmarPin(Dispositivo quien, String pin) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/account/pin/confirm"), "{\"pin\":\"" + pin + "\"}")));
     }
 
     protected static MockHttpServletRequestBuilder conJson(MockHttpServletRequestBuilder peticion, String json) {

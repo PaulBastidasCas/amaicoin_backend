@@ -107,6 +107,31 @@ class StaffTest extends StoreTest {
         assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
     }
 
+    /** RF-AUT-05.8: entrar con Google no basta si la sesión de Google quedó abierta en ese navegador. El PIN hay que saberlo. */
+    @Test
+    void darPermisosPideElPinYElDeOtroAdministradorSePuedeQuitar() throws Exception {
+        UUID ana = ingresar(unico, email).usuario();
+        admin = administradorSinConfirmar();
+        cambiar(ana, "role", "{\"role\":\"ADMIN\"}").andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018")).andExpect(jsonPath("$.detail").value(containsString("PIN")));
+        confirmarPin(admin, PIN_DEL_ADMIN).andExpect(status().isOk());
+        cambiar(ana, "role", "{\"role\":\"ADMIN\"}").andExpect(status().isOk());
+        assertThat(correos.siguiente("admin.prueba@gmail.com").tag()).isEqualTo("new-admin");
+        try {
+            Dispositivo otra = ingresar(unico, email);
+            definirPin(otra, "7391").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("WEAK_PIN"));
+            definirPin(otra, "739182").andExpect(status().isNoContent());
+            api.perform(con(admin, delete("/api/admin/users/{id}/pin", ana))).andExpect(status().isNoContent());
+            confirmarPin(otra, "739182").andExpect(status().isPreconditionRequired());
+            api.perform(con(admin, delete("/api/admin/users/{id}/pin", admin.usuario()))).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("AP010"));
+        } finally {
+            cambiar(ana, "role", "{\"role\":\"STUDENT\"}").andExpect(status().isOk());   // las demás pruebas cuentan con uno
+        }
+        api.perform(con(admin, delete("/api/admin/users/{id}/pin", ana))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP007"));
+    }
+
     /** También si nace siendo administrador. A él no le llega nada, porque entra solo con Google. */
     @Test
     void deUnAdministradorCreadoEnElPanelTambienSeAvisa() throws Exception {
@@ -188,9 +213,5 @@ class StaffTest extends StoreTest {
 
     private ResultActions buscar(String filtro) throws Exception {
         return api.perform(con(admin, conJson(post("/api/admin/users/search"), filtro))).andExpect(status().isOk());
-    }
-
-    private ResultActions confirmarPin(Dispositivo quien, String pin) throws Exception {
-        return api.perform(con(quien, conJson(post("/api/account/pin/confirm"), "{\"pin\":\"" + pin + "\"}")));
     }
 }

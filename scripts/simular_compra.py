@@ -289,10 +289,10 @@ function pintarPedido(o) {
 }
 
 function pintarPago(p) {
-  const numero = crear('input', { type: 'text', ariaLabel: 'Número de transacción', value: 'PRUEBA' + Math.floor(1e7 + Math.random() * 9e7) });
+  const numero = crear('input', { type: 'text', ariaLabel: 'Número de transacción', value: p.claimedReference });
   const foto = crear('div');
   return crear('div', { className: 'pedido' }, crear('div', {}, crear('b', {}, `${p.orderCode} · ${dolares(p.totalAmount)}`), ' · ' + p.customerName),
-    crear('p', { className: 'suave' }, 'Revisa la captura y escribe el número de transacción. Aquí ya hay uno inventado.'),
+    crear('p', { className: 'suave' }, 'Busca ese número en los movimientos de DeUna y compáralo con la captura. Aquí ya está el que envió el cliente.'),
     crear('div', { className: 'fila' }, numero,
       boton('Ver captura', async () => {
         const { url } = await api(admin, 'GET', `/api/admin/payments/${p.orderId}/receipt`);
@@ -323,13 +323,15 @@ $('pedir').onclick = () => hacer($('pedir'), async () => {
   const paymentMethod = document.querySelector('[name=pago]:checked').value;
   const pedido = { paymentMethod, requestKey: intento, scheduleId: turno.scheduleId, serviceDate: turno.serviceDate,
     items: elegidos().map(p => ({ productId: p.productId, quantity: carrito[p.productId], unitPrice: p.price })) };
-  let envio = pedido;
+  const hecho = await api(estudiante, 'POST', '/api/student/orders', pedido);
   if (paymentMethod === 'DEUNA') {
-    envio = new FormData();
-    envio.append('order', new Blob([JSON.stringify(pedido)], { type: 'application/json' }));
+    // Primero se aparta; aquí la app muestra a dónde transferir, y después se envía la captura.
+    const envio = new FormData();
+    const reference = 'PRUEBA' + Math.floor(1e7 + Math.random() * 9e7);
+    envio.append('data', new Blob([JSON.stringify({ reference })], { type: 'application/json' }));
     envio.append('receipt', $('captura').files[0] || await capturaInventada(), 'captura.png');
+    await api(estudiante, 'POST', `/api/student/orders/${hecho.id}/receipt`, envio);
   }
-  await api(estudiante, 'POST', '/api/student/orders', envio);
   carrito = {}; intento = crypto.randomUUID(); $('captura').value = '';
   await actualizar();
 }).then(pintarTotal);

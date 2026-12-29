@@ -5,6 +5,7 @@ import ec.amaicoin.commerce.payment.application.ReceiptBatchService;
 import ec.amaicoin.commerce.payment.application.ReceiptBatchService.RejectedReceipts;
 import ec.amaicoin.commerce.payment.application.ReceiptLink;
 import ec.amaicoin.commerce.payment.application.ReceiptService;
+import ec.amaicoin.db.api.DbApi.ReceiptsWaiting;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -53,6 +54,12 @@ public class PaymentAdminController {
     public PageResponse<PendingReceipt> pending(@RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return comprobantes.pending(PageResponse.request(page, size));
+    }
+
+    /** El panel lo consulta cada minuto para avisar en pantalla. Si nadie lo tiene abierto, llega un correo. */
+    @GetMapping("/waiting")
+    public ReceiptsWaiting waiting() {
+        return comprobantes.waiting();
     }
 
     @GetMapping("/{orderId}/receipt")

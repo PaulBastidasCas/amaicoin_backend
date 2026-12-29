@@ -101,8 +101,7 @@ class StudentOrderTest extends StoreTest {
         marcarCasilla(ana);
         pedir(ana, "CASH", 1, "0.50").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
         pedir(ana, "CASH", 6, "0.75").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP008"));
-        pedir(ana, "DEUNA", 1, "0.75").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("RECEIPT_REQUIRED"));
+        pedir(ana, "DEUNA", 6, "0.75").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP008"));
         pedir(ana, "CASH", 0, "0.75").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors[0].field").value("items[0].quantity"));
         api.perform(con(ana, get("/api/student/orders"))).andExpect(jsonPath("$.items.length()").value(0));

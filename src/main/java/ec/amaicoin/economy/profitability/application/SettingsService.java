@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class SettingsService {
 
-    /** A dónde transfieren todos: la base exige haber ingresado hace poco para cambiarlo, y aquí se avisa por correo. */
+    /** A dónde transfieren todos: la base exige haber ingresado hace poco y el PIN para cambiarlo, y aquí se avisa por correo. */
     private static final Map<String, String> CUENTA_DE_PAGOS = Map.of(
             "deuna_phone", "el celular", "deuna_qr_url", "la imagen del QR", "deuna_account_name", "el nombre");
 

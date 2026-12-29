@@ -1,5 +1,7 @@
 package ec.amaicoin.security.pin.api;
 
+import ec.amaicoin.config.JwtConfig;
+import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.security.pin.application.PinService;
 import ec.amaicoin.security.pin.application.PinStatus;
 import ec.amaicoin.web.support.ClientInfo;
@@ -33,20 +35,21 @@ public class PinController {
         return pin.status(CurrentSession.of(sesion).userId());
     }
 
-    /** Crear el primero o cambiarlo. */
+    /** Crear el primero o cambiarlo. El de un administrador lleva 6 dígitos y también se exige en los cambios delicados. */
     @PutMapping("/api/account/pin")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void set(@Valid @RequestBody PinRequest datos, JwtAuthenticationToken sesion) {
-        pin.set(CurrentSession.of(sesion).userId(), datos.pin());
+        pin.set(CurrentSession.of(sesion).userId(), datos.pin(), esAdministrador(sesion));
     }
 
     @PostMapping("/api/account/pin/confirm")
     public Confirmation confirm(@Valid @RequestBody PinRequest datos, JwtAuthenticationToken sesion,
             HttpServletRequest request) {
-        return new Confirmation(pin.confirm(CurrentSession.of(sesion).userId(), datos.pin(), ClientInfo.of(request)));
+        return new Confirmation(pin.confirm(CurrentSession.of(sesion).userId(), datos.pin(), esAdministrador(sesion),
+                ClientInfo.of(request)));
     }
 
-    /** «Olvidé mi PIN». */
+    /** «Olvidé mi PIN». El de un administrador lo quita otro, en /api/admin/users/{id}/pin. */
     @PostMapping("/api/account/pin/reset-link")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public void requestReset(JwtAuthenticationToken sesion, HttpServletRequest request) {
@@ -58,5 +61,9 @@ public class PinController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reset(@Valid @RequestBody NewPinRequest datos) {
         pin.reset(datos.token(), datos.pin());
+    }
+
+    private static boolean esAdministrador(JwtAuthenticationToken sesion) {
+        return UserRole.ADMIN.name().equals(sesion.getToken().getClaimAsString(JwtConfig.ROLE));
     }
 }

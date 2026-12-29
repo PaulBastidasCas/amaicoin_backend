@@ -92,14 +92,15 @@ def conectar(rol=None, base=BASE):
 
 
 class Quien:
-    """Alguien que usa la aplicación: por qué canal entra y con qué identidad."""
+    """Alguien que usa la aplicación: por qué canal entra, con qué identidad y desde qué sesión."""
 
-    def __init__(self, usuario=None, canal=COMUN):
-        self.id, self.canal = usuario, canal
+    def __init__(self, usuario=None, canal=COMUN, sesion=None):
+        self.id, self.canal, self.sesion = usuario, canal, sesion
 
     def filas(self, consulta, *valores, con=None):
         con = con or conexion(self.canal)
-        con.execute("SELECT set_config('app.user_id', %s, false)", (str(self.id or ""),))
+        con.execute("SELECT set_config('app.user_id', %s, false), set_config('app.session_id', %s, false)",
+                    (str(self.id or ""), str(self.sesion or "")))
         cursor = con.execute(consulta, valores)
         return cursor.fetchall() if cursor.description else []
 
@@ -575,6 +576,7 @@ def _():
 @seccion("Stock apartado sin pagar")
 def _():
     # El ataque que vaciaba un producto: tres pedidos con capturas inventadas desde una cuenta recién creada.
+    antes = parametro("unproven_cap_from_buyers", 0)                      # como en un carrito que ya tiene clientes
     tienda = Tienda(50)
     ana = estudiante()
     pedir(ana, tienda, "DEUNA", 6)
@@ -637,6 +639,7 @@ def _():
         pedir(Quien(), lleno, "DEUNA", 1)
     pedir(estudiante(), lleno, "CASH", 3)
     igual(estado(pedir(rica, lleno, "STORE_COIN", 2)), "VERIFIED", "con TiendaCoin, aunque el cupo esté lleno")
+    parametro("unproven_cap_from_buyers", antes)
 
 
 @seccion("Pago con DeUna (CP-12, CP-13, CP-15, CP-16, CP-20)")
@@ -753,7 +756,8 @@ def _():
     eva.uno("SELECT fn_cancel_order(%s)", segundo)
     segundo = pedir(eva, tienda, "STORE_COIN", 2)
     ver(True, "lo devuelto no cuenta como gastado")
-    cuenta = Quien(eva.id, PANEL)
+    cuenta = con_sesion(eva)
+    eva.sesion = cuenta.sesion
     cuenta.uno("SELECT fn_auth_set_pin(%s, %s)", eva.id, HASH)
     rechaza("AP018", lambda: pedir(eva, tienda, "STORE_COIN", 1), "con el PIN creado y sin confirmarlo")
     cuenta.uno("SELECT fn_auth_register_pin_success(%s)", eva.id)
@@ -911,7 +915,7 @@ def _():
           antes, "la bitácora guarda el valor anterior y quién lo cambió")
     parametro("cashback_pct", antes)
 
-    PUERTA.uno("SELECT user_id FROM fn_auth_google_login('google-del-admin', %s, TRUE, 'Admin Prueba')", CORREO_ADMIN)
+    ingresar_admin()
     parametro("deuna_phone", " 0991234567 ")
     igual(dueno("SELECT value FROM app_settings WHERE key = 'deuna_phone'"), "0991234567", "quien acaba de ingresar cambia la cuenta DeUna")
     sin_reglas("UPDATE login_attempts SET created_at = created_at - interval '1 hour' WHERE user_id = %s", ADMIN.id)
@@ -924,7 +928,7 @@ def _():
     ver(True, "los demás parámetros no piden otro ingreso")
     igual(ADMIN.uno("SELECT email FROM fn_admin_alert_recipients()"), CORREO_ADMIN, "a quién se le avisa")
     rechaza("AP010", lambda: Quien(estudiante().id, PANEL).filas("SELECT * FROM fn_admin_alert_recipients()"), "un estudiante pide esos correos")
-    PUERTA.uno("SELECT user_id FROM fn_auth_google_login('google-del-admin', %s, TRUE, 'Admin Prueba')", CORREO_ADMIN)
+    ingresar_admin()
     parametro("deuna_phone", "")
 
 
@@ -939,6 +943,7 @@ def _():
         activos = [r[0] for r in conexion(DUENO).execute("SELECT id FROM users WHERE role = 'ADMIN' AND is_active").fetchall()]
         igual(len(activos), 1, "dos administradores que se desactivan entre sí")
         dueno("UPDATE users SET is_active = TRUE WHERE id = %s RETURNING id", ADMIN.id)
+        ingresar_admin()                                                 # desactivarlo cerró sus sesiones
         if otro.id in activos:
             ADMIN.uno("SELECT id FROM fn_admin_set_user_active(%s, FALSE)", otro.id)
     ana = estudiante(monedas=1)
@@ -1024,6 +1029,34 @@ def ingreso(quien):
     """Un ingreso recién hecho con Google. Devuelve su número."""
     sub, correo = conexion(DUENO).execute("SELECT google_sub, email FROM users WHERE id = %s", (quien.id,)).fetchone()
     return PUERTA.uno("SELECT login_attempt_id FROM fn_auth_google_login(%s, %s, TRUE, 'Ana Prueba')", sub, correo)
+
+
+def con_sesion(quien):
+    """La misma persona en el canal del panel, con una sesión recién abierta. Como en Java, declara de qué familia es."""
+    familia = uuid.uuid4()
+    Quien(quien.id, PANEL).filas("INSERT INTO user_sessions (id, user_id, family_id, login_attempt_id, refresh_hash, expires_at)"
+                                 " VALUES (%s, %s, %s, %s, %s, now() + interval '30 days')",
+                                 uuid.uuid4(), quien.id, familia, ingreso(quien), secrets.token_hex(32))
+    return Quien(quien.id, PANEL, familia)
+
+
+def ingresar_admin():
+    """El administrador entra otra vez y confirma su PIN: lo que piden las operaciones delicadas."""
+    ADMIN.sesion = con_sesion(ADMIN).sesion
+    if not ADMIN.uno("SELECT has_pin FROM fn_wallet_security_status(%s)", ADMIN.id):
+        ADMIN.uno("SELECT fn_auth_set_pin(%s, %s)", ADMIN.id, HASH)
+    ADMIN.uno("SELECT fn_auth_register_pin_success(%s)", ADMIN.id)
+
+
+def habilitar(quien):
+    """Otro administrador con todo confirmado, sin pasar por Google."""
+    quien.sesion = uuid.uuid4()
+    sin_reglas("INSERT INTO login_attempts (user_id, email_hash, method, success, session_family_id) VALUES (%s, repeat('a', 64), 'GOOGLE', TRUE, %s)",
+               quien.id, quien.sesion)
+    sin_reglas("INSERT INTO user_sessions (user_id, family_id, refresh_hash, expires_at) VALUES (%s, %s, %s, now() + interval '1 day')",
+               quien.id, quien.sesion, secrets.token_hex(32))
+    sin_reglas("INSERT INTO user_credentials (user_id, pin_hash, pin_updated_at, step_up_until, step_up_session)"
+               " VALUES (%s, %s, now(), now() + interval '5 minutes', %s)", quien.id, HASH, quien.sesion)
 
 
 def cedula():
@@ -1198,24 +1231,33 @@ def _():
 
     # El primer PIN pide un ingreso reciente; un intento fallido no lo es.
     leo = estudiante()
-    cuenta = Quien(leo.id, PANEL)
+    cuenta = con_sesion(leo)
     sin_reglas("UPDATE login_attempts SET created_at = created_at - interval '1 hour' WHERE user_id = %s", leo.id)
     rechaza("AP018", lambda: cuenta.uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH), "el primer PIN con una sesión vieja")
     PUERTA.fila("SELECT * FROM fn_auth_register_login_failure(%s)", dueno("SELECT email FROM users WHERE id = %s", leo.id))
     rechaza("AP018", lambda: cuenta.uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH), "el primer PIN tras un ingreso fallido")
-    ingreso(leo)
+    otra = con_sesion(leo)
+    rechaza("AP018", lambda: cuenta.uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH), "ingresar en otro teléfono no habilita la sesión vieja")
+    cuenta = otra
     cuenta.uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH)
     igual(cuenta.uno("SELECT has_pin FROM fn_wallet_security_status(%s)", leo.id), True, "tras ingresar de nuevo")
 
     # Google no une solo un correo de otro proveedor: hay que escribir antes la contraseña.
     correo, sub = unico("ejemplo.com"), uuid.uuid4().hex
     eva = Quien(confirmar(registrar(correo)[1]), PANEL)
+    intento = PUERTA.uno("SELECT login_attempt_id FROM fn_auth_register_login_success(%s)", eva.id)
+    eva.sesion = uuid.uuid4()
+    eva.filas("INSERT INTO user_sessions (id, user_id, family_id, login_attempt_id, refresh_hash, expires_at)"
+              " VALUES (%s, %s, %s, %s, %s, now() + interval '30 days')", uuid.uuid4(), eva.id, eva.sesion, intento, secrets.token_hex(32))
+    sin_reglas("UPDATE login_attempts SET created_at = created_at - interval '1 hour' WHERE user_id = %s", eva.id)
     igual(
         PUERTA.uno("SELECT status FROM fn_auth_google_login(%s, %s, TRUE, 'Eva')", sub, correo), "LINK_REQUIRED", "ingresar con Google y un correo de otro proveedor"
     )
     unir = lambda: eva.uno("SELECT fn_auth_link_google(%s, %s, %s, TRUE)", eva.id, sub, correo)
     rechaza("AP018", unir, "unir Google sin escribir la contraseña")
     PUERTA.fila("SELECT * FROM fn_auth_register_login_success(%s)", eva.id)
+    rechaza("AP018", unir, "unirla desde esta sesión porque escribió su contraseña en otro equipo")
+    eva.fila("SELECT * FROM fn_auth_register_login_success(%s)", eva.id)
     unir()
     igual(PUERTA.fila(entrar, sub, correo), ("OK", eva.id), "ya unida, entra con Google")
     PUERTA.uno("SELECT token FROM fn_auth_request_link(%s, 'PASSWORD_RESET')", correo)
@@ -1259,7 +1301,7 @@ def _():
         ver(True, "desactivar a cualquiera y reactivar a un estudiante no espera")
         rechaza("AP010", lambda: Quien(ana.id, PANEL).uno("SELECT id FROM fn_admin_create_user(%s, 'X', 'ADMIN')", correo), "un estudiante recién ingresado")
     finally:
-        ingreso(ADMIN)
+        ingresar_admin()
     ADMIN.uno("SELECT fn_coin_admin_adjust(%s, 1, 'Prueba', 'ADMIN_GRANT')", ana.id)
     igual(saldo(ana), 1.0, "tras ingresar otra vez sí se puede")
     ADMIN.uno("SELECT id FROM fn_admin_set_user_role(%s, 'STUDENT')", antiguo.id)
@@ -3330,7 +3372,7 @@ def _():
     rechaza("AP010", lambda: ADMIN.uno("SELECT id FROM fn_admin_set_user_role(%s, 'STUDENT')", ADMIN.id), "quitarle el rol al último administrador")
     for vuelta in range(15):
         otro = Quien(ADMIN.uno("SELECT id FROM fn_admin_create_user(%s, 'Otro Admin', 'ADMIN')", unico()), PANEL)
-        sin_reglas("INSERT INTO login_attempts (user_id, email_hash, method, success) VALUES (%s, repeat('a', 64), 'GOOGLE', TRUE)", otro.id)
+        habilitar(otro)
         pareja, funcion = (ADMIN, otro), ("fn_admin_set_user_active(%s, FALSE)", "fn_admin_set_user_role(%s, 'STUDENT')")[vuelta % 2]
         a_la_vez(2, lambda i, c: pareja[i].uno(f"SELECT id FROM {funcion}", pareja[1 - i].id, con=c[PANEL]))
         activos = [r[0] for r in conexion(DUENO).execute("SELECT id FROM users WHERE role = 'ADMIN' AND is_active").fetchall()]
@@ -3338,6 +3380,7 @@ def _():
             ver(False, f"dos administradores que se quitan el rol a la vez: quedan {len(activos)}")
         sin_reglas("UPDATE users SET is_active = TRUE, role = 'ADMIN' WHERE id = %s", ADMIN.id)
         sin_reglas("UPDATE users SET role = 'STUDENT', is_active = FALSE WHERE id = %s", otro.id)
+        ingresar_admin()                                                 # el cambio de rol cerró sus sesiones
     ver(True, "15 veces, dos administradores que se quitan el rol o se desactivan entre sí")
 
     # Eliminar una cuenta: su captura, sus premios, sus sesiones y el JWT que tenía abierto.
@@ -4253,6 +4296,274 @@ def _():
         igual(revisar("--revisar"), 0, "y queda al día al regenerarla")
 
 
+# ------------------------------------------------------------------------------------------------ V9
+
+def apartar(quien, tienda, cantidad=1, con=None, columna="id", clave=None):
+    """El primer paso de un pago con DeUna: el pedido, todavía sin captura."""
+    return quien.uno(f"SELECT {columna} FROM fn_create_order('DEUNA', %s::jsonb, %s, %s, %s)", json.dumps([linea(tienda.producto, cantidad)]),
+                     clave or uuid.uuid4().hex, tienda.turno, tienda.dia, con=con)
+
+
+def una_huella():
+    return secrets.token_hex(32)
+
+
+def enviar_captura(quien, pedido=None, qr=None, captura=None, numero=None, con=None):
+    """El segundo paso. Devuelve (pedido, dirección guardada, si llegó tarde)."""
+    return quien.fila("SELECT * FROM fn_submit_deuna_receipt(%s, %s, %s, %s, %s)", f"https://img.invalid/{uuid.uuid4()}", captura or una_huella(),
+                      numero or "TX" + uuid.uuid4().hex[:12], pedido, qr, con=con)
+
+
+def vencer_apartado(pedido):
+    sin_reglas("UPDATE orders SET receipt_due_at = now() - interval '1 second' WHERE id = %s", pedido)
+
+
+SOLTAR = "CALL sp_expire_receipt_holds()"
+POR_DEVOLVER = "SELECT receipt_was_late FROM vw_admin_pending_refunds WHERE order_id = %s"
+
+
+@seccion("Apartar antes de transferir (CP-191)")
+def _():
+    # El caso que dejaba a alguien sin su dinero: dos personas ven la última unidad. Ahora la segunda se entera antes de transferir.
+    tienda = Tienda(1)
+    ana, eva = con_compra(Tienda(2)), con_compra(Tienda(2))
+    igual([q.uno("SELECT reservable_units FROM fn_get_active_catalog(%s)", tienda.escuela) for q in (ana, eva)], [1, 1], "las dos ven la última")
+    pedido = apartar(ana, tienda)
+    rechaza("AP008", lambda: apartar(eva, tienda), "apartar lo que ya no queda, sin haber transferido")
+    igual(conexion(DUENO).execute("SELECT status::text, receipt_sha256, receipt_due_at > now() + interval '9 minutes', receipt_sent_at FROM orders WHERE id = %s",
+                                  (pedido,)).fetchone(), ("PENDING_VERIFICATION", None, True, None), "queda apartado 10 minutos")
+    clave = uuid.uuid4().hex
+    tienda = Tienda(100)
+    igual(apartar(ana, tienda, clave=clave), apartar(ana, tienda, clave=clave), "repetir la solicitud no aparta dos veces")
+
+    # Mientras no llegue la captura, no hay nada que revisar, entregar ni devolver.
+    cola = "SELECT claimed_reference, minutes_waiting, reference_repeated FROM vw_admin_pending_verifications WHERE order_id = %s"
+    igual(ADMIN.fila(cola, pedido), None, "la cola del administrador")
+    rechaza("AP001", lambda: ADMIN.uno("SELECT fn_validate_deuna_payment(%s, 'TX-1')", pedido), "validar sin captura")
+    rechaza("AP001", lambda: ADMIN.uno("SELECT fn_reject_deuna_receipt(%s, FALSE)", pedido), "rechazar sin captura")
+    captura, numero = una_huella(), "TX " + uuid.uuid4().hex[:10]
+    esperada = "SELECT fn_receipt_expected(%s, %s, %s)"
+    igual(ana.uno(esperada, captura, pedido, None), True, "se espera su captura")
+    rechaza("AP010", lambda: eva.uno(esperada, captura, pedido, None), "enviar la captura de un pedido ajeno")
+    rechaza("AP010", lambda: Quien().uno(esperada, captura, pedido, None), "enviarla sin sesión")
+    rechaza("AP007", lambda: ana.fila("SELECT * FROM fn_submit_deuna_receipt('https://img.invalid/x', %s, '  ', %s)", captura, pedido), "sin número de transacción")
+    rechaza("AP007", lambda: ana.fila("SELECT * FROM fn_submit_deuna_receipt('https://img.invalid/x', NULL, 'TX', %s)", pedido), "sin captura")
+    primera = enviar_captura(ana, pedido, captura=captura, numero=numero)
+    igual(primera[2], False, "llegó a tiempo")
+    igual(ana.uno(esperada, captura.upper(), pedido, None), False, "reintentar con la misma captura no la sube otra vez")
+    igual(enviar_captura(ana, pedido, captura=captura)[1], primera[1], "y conserva la primera")
+    rechaza("AP001", lambda: enviar_captura(ana, pedido), "cambiar la captura")
+    igual(ADMIN.fila(cola, pedido), (numero, 0, False), "el administrador ve el número que escribió el cliente")
+
+    # El mismo número en dos pedidos se señala; si ya se validó uno, el otro no lo puede usar.
+    repetido = apartar(eva, tienda)
+    enviar_captura(eva, repetido, numero=numero.lower().replace(" ", "-"))
+    igual((ADMIN.fila(cola, pedido)[2], ADMIN.fila(cola, repetido)[2]), (True, True), "un número repetido")
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, numero)
+    igual(estado(pedido), "VERIFIED", "validado")
+    tercero = apartar(eva, tienda)
+    rechaza("AP013", lambda: enviar_captura(eva, tercero, numero=numero), "un número que ya se validó en otro pedido")
+    rechaza("23505", lambda: enviar_captura(eva, tercero, captura=captura), "una captura de otro pedido")
+    enviar_captura(eva, tercero)
+    ver(True, "después de los dos errores todavía puede enviar la correcta")
+    rechaza(("AP002", "42501"), lambda: dueno("UPDATE orders SET claimed_reference = 'OTRO' WHERE id = %s RETURNING id", tercero), "cambiar el número ya enviado")
+    rechaza("AP007", lambda: enviar_captura(ana, pedir(ana, tienda)), "una captura para un pedido en efectivo")
+
+    # El invitado hace lo mismo con su QR.
+    qr = apartar(Quien(), tienda, columna="qr_token")
+    ficha = "SELECT receipt_due_at > now(), receipt_sent FROM fn_guest_order(%s)"
+    igual(Quien().fila(ficha, qr), (True, False), "el invitado ve hasta cuándo tiene")
+    rechaza("AP010", lambda: enviar_captura(Quien(), qr="no-existe"), "un QR inventado")
+    rechaza("AP010", lambda: enviar_captura(ana, qr=qr), "un estudiante con el QR de un invitado")
+    igual(enviar_captura(Quien(), qr=qr)[2], False, "envía su captura con el QR")
+    igual(Quien().fila(ficha, qr), (None, True), "y ve que ya llegó")
+
+
+@seccion("Un pago nunca se queda sin rastro (CP-192)")
+def _():
+    tienda = Tienda(10)
+    ana = con_compra(Tienda(2))
+    pedido = apartar(ana, tienda, 2)
+    TAREAS.filas(SOLTAR)
+    igual(estado(pedido), "PENDING_VERIFICATION", "la tarea no toca lo que sigue vigente")
+    vencer_apartado(pedido)
+    TAREAS.filas(SOLTAR)
+    TAREAS.filas(SOLTAR)
+    igual(conexion(DUENO).execute("SELECT status::text, cancel_reason::text FROM orders WHERE id = %s", (pedido,)).fetchone(), ("CANCELLED", "NOT_PAID"), "venció")
+    igual((tienda.stock(), faltas(ana)), (10, 0), "vuelve el stock y no cuenta una falta")
+    igual(ADMIN.fila(POR_DEVOLVER, pedido), None, "sin captura no hay nada que devolver")
+
+    # Transfirió, pero la captura llegó tarde: el pedido no revive y el dinero queda por revisar.
+    igual(enviar_captura(ana, pedido)[2], True, "la captura tardía se recibe")
+    igual((estado(pedido), tienda.stock()), ("CANCELLED", 10), "el pedido no revive")
+    igual(ADMIN.fila(POR_DEVOLVER, pedido), (True,), "entra en devoluciones, señalada como tardía")
+    igual(ADMIN.uno("SELECT count(*) FROM fn_receipts_to_purge(1000) x WHERE x.order_id = %s", pedido), 0, "su captura no se borra mientras tanto")
+    ADMIN.uno("SELECT fn_register_refund(%s, 'DEV-1')", pedido)
+    igual(ADMIN.fila(POR_DEVOLVER, pedido), None, "al devolver, sale")
+    # Si el administrador dice que no llegó, todavía puede reclamar.
+    otro = apartar(ana, tienda)
+    vencer_apartado(otro)
+    TAREAS.filas(SOLTAR)
+    enviar_captura(ana, otro)
+    ADMIN.uno("SELECT fn_mark_payment_missing(%s, 'No está en la cuenta', FALSE)", otro)
+    igual(ana.uno("SELECT status::text FROM fn_open_receipt_claim(%s, 'TX-9', 'Sí pagué')", otro), "OPEN", "reclamar por una captura tardía")
+    # Un invitado, igual; y pasados los días, hay que hablar con el administrador.
+    qr = apartar(Quien(), tienda, columna="qr_token")
+    de_invitado = dueno("SELECT id FROM orders WHERE qr_token = %s", qr)
+    vencer_apartado(de_invitado)
+    TAREAS.filas(SOLTAR)
+    sin_reglas("UPDATE orders SET cancelled_at = now() - interval '8 days' WHERE id = %s", de_invitado)
+    rechaza("AP012", lambda: enviar_captura(Quien(), qr=qr), "una captura 8 días después")
+    sin_reglas("UPDATE orders SET cancelled_at = now() - interval '6 days' WHERE id = %s", de_invitado)
+    igual(enviar_captura(Quien(), qr=qr)[2], True, "a los 6 días todavía se recibe")
+    igual(ADMIN.fila(POR_DEVOLVER, de_invitado), (True,), "y queda por devolver")
+
+    # Quien aparta puede arrepentirse mientras no envíe la captura.
+    libre = apartar(ana, tienda)
+    ana.uno("SELECT fn_cancel_order(%s)", libre)
+    igual(ADMIN.fila(POR_DEVOLVER, libre), None, "anular lo apartado no deja una devolución")
+    igual(enviar_captura(ana, libre)[2], True, "si en realidad ya había transferido, su captura también se recibe")
+    enviado = apartar(ana, tienda)
+    enviar_captura(ana, enviado)
+    rechaza("AP010", lambda: ana.uno("SELECT fn_cancel_order(%s)", enviado), "anular después de enviarla")
+
+    # Apartar y soltar sin parar: a la quinta vez espera, y puede pagar en efectivo.
+    leo, grande = con_compra(Tienda(2)), Tienda(100)
+    for _ in range(5):
+        suelto = apartar(leo, grande)
+        vencer_apartado(suelto)
+        TAREAS.filas(SOLTAR)
+    rechaza("AP003", lambda: apartar(leo, grande), "un sexto apartado sin pagar en una hora")
+    igual(estado(pedir(leo, grande)), "PENDING_CASH", "en efectivo sí")
+    sin_reglas("UPDATE orders SET created_at = created_at - interval '1 hour' WHERE user_id = %s", leo.id)
+    igual(estado(apartar(leo, grande)), "PENDING_VERIFICATION", "pasada la hora, otra vez")
+
+    # La captura y el vencimiento a la vez: gane quien gane, el pago queda con su captura en algún lado.
+    carrera = Tienda(100)
+    for vuelta in range(12):
+        quien = con_compra(Tienda(2))
+        pedido = apartar(quien, carrera)
+        vencer_apartado(pedido)
+        salidas = a_la_vez(4, lambda i, c: enviar_captura(quien, pedido, captura="a" * 63 + format(vuelta, "x"), con=c[COMUN]) if i % 2 else TAREAS.filas(SOLTAR, con=c[PANEL]))
+        a_tiempo = ADMIN.uno("SELECT count(*) FROM vw_admin_pending_verifications WHERE order_id = %s", pedido)
+        tarde = ADMIN.uno("SELECT count(*) FROM vw_admin_pending_refunds WHERE order_id = %s", pedido)
+        if a_tiempo + tarde != 1 or [s for s in salidas if isinstance(s, str)]:
+            ver(False, f"una captura que llega justo al vencer: {a_tiempo} por validar, {tarde} por devolver, {salidas}")
+    ver(True, "12 capturas que llegan justo al vencer")
+
+
+@seccion("Capturas que esperan al administrador (CP-193)")
+def _():
+    contar = lambda quien=TAREAS: quien.fila("SELECT * FROM fn_receipts_waiting()")
+    base = contar()
+    tienda, lejos = Tienda(20), Tienda(20, dias=3)
+    ana = con_compra(Tienda(2))
+    apartar(ana, tienda)
+    igual(contar(), base, "un apartado sin captura no cuenta")
+    cerca, despues = apartar(ana, tienda), apartar(ana, lejos)
+    enviar_captura(ana, cerca), enviar_captura(ana, despues)
+    igual((contar()[0] - base[0], contar()[2] - base[2]), (2, 0), "dos esperan, y todavía no urgen")
+    sin_reglas("UPDATE orders SET receipt_sent_at = now() - interval '11 minutes' WHERE id = ANY (%s)", [cerca, despues])
+    igual((contar(ADMIN)[0] - base[0], contar(ADMIN)[2] - base[2]), (2, 1), "a los 11 minutos urge la del turno de hoy, no la de otro día")
+    antes = parametro("receipt_alert_minutes", 0)
+    igual(contar()[2], 0, "con 0 no se avisa")
+    parametro("receipt_alert_minutes", antes)
+    rechaza("AP010", lambda: contar(Quien(ana.id, PANEL)), "un estudiante")
+    rechaza("42501", lambda: contar(ana), "el canal común")
+    igual(TAREAS.uno("SELECT count(*) FROM fn_admin_alert_recipients()"), 1, "la tarea sabe a quién escribir")
+
+
+@seccion("El tope de las cuentas nuevas, el primer día (CP-194)")
+def _():
+    antes = parametro("unproven_cap_from_buyers", 3)
+    try:
+        tienda = Tienda(20)
+        for _ in range(14):
+            pedir(estudiante(), tienda)
+        igual(tienda.stock(), 6, "sin clientes todavía, las cuentas nuevas apartan más del 60 %")
+        for _ in range(6):
+            pedir(Quien(), tienda, "DEUNA") if tienda.stock() > 0 else None
+        igual(tienda.stock(), 0, "y los invitados, dentro de su 30 %")
+        tienda = Tienda(23)
+        clientes = [con_compra(tienda) for _ in range(2)]
+        for _ in range(13):
+            pedir(estudiante(), tienda)
+        igual(tienda.stock(), 8, "con 2 clientes, todavía no rige")
+        entregar(tienda, pedir(clientes[0], tienda))
+        pedir(estudiante(), tienda)
+        ver(True, "dos compras de la misma persona cuentan una vez")
+        con_compra(tienda)
+        rechaza("AP013", lambda: pedir(estudiante(), tienda), "con el tercer cliente, el resto se guarda para ellos")
+        igual(estado(pedir(clientes[1], tienda)), "PENDING_CASH", "que sí pueden pedir")
+        rechaza("AP013", lambda: pedir(estudiante(), Tienda(50), cantidad=11), "el tope de cada cuenta rige siempre")
+    finally:
+        parametro("unproven_cap_from_buyers", antes)
+
+
+@seccion("Confirmar en una sesión no habilita otra (CP-195)")
+def _():
+    ana = estudiante()
+    regalar = lambda quien: quien.uno("SELECT fn_coin_admin_adjust(%s, 1, 'Prueba', 'ADMIN_GRANT')", ana.id)
+    viejo = Quien(ADMIN.id, PANEL, con_sesion(ADMIN).sesion)               # el panel que quedó abierto en la escuela
+    sin_reglas("UPDATE login_attempts SET created_at = created_at - interval '1 hour' WHERE user_id = %s", ADMIN.id)
+    ingresar_admin()                                                     # el dueño entra en su casa y confirma su PIN
+    regalar(ADMIN)
+    ver("Google" in rechaza("AP018", lambda: regalar(viejo), "el panel viejo, con el dueño recién ingresado en otro equipo"), "le pide ingresar")
+    rechaza("AP018", lambda: regalar(Quien(ADMIN.id, PANEL)), "sin decir desde qué sesión")
+    rechaza("AP018", lambda: regalar(Quien(ADMIN.id, PANEL, uuid.uuid4())), "desde una sesión inventada")
+    rechaza("AP018", lambda: regalar(Quien(ADMIN.id, PANEL, con_sesion(ana).sesion)), "desde la sesión de otra persona")
+    # Quien está frente al panel puede tocar «Entrar con Google», pero no sabe el PIN.
+    intruso = con_sesion(ADMIN)
+    ver("PIN" in rechaza("AP018", lambda: regalar(intruso), "recién ingresado y sin el PIN"), "le pide el PIN")
+    igual(intruso.fila("SELECT has_pin, step_up_until FROM fn_wallet_security_status(%s)", ADMIN.id), (True, None), "el PIN confirmado en otro equipo no sale como suyo")
+    igual((intruso.uno("SELECT fn_auth_my_recent_login()"), viejo.uno("SELECT fn_auth_my_recent_login()")), (True, False), "quién ingresó hace poco")
+    rechaza("AP018", lambda: intruso.uno("SELECT fn_auth_set_pin(%s, %s)", ADMIN.id, HASH), "cambiar el PIN sin confirmar el actual")
+    correo = dueno("SELECT email FROM users WHERE id = %s", ADMIN.id)
+    igual(PUERTA.uno("SELECT token FROM fn_auth_request_link(%s, 'PIN_RESET')", correo), None, "el PIN de un administrador no se recupera por correo")
+    rechaza("AP010", lambda: intruso.uno("SELECT fn_admin_clear_pin(%s)", ADMIN.id), "quitarse el PIN")
+    fallar = "SELECT attempts_left, locked, unlock_token FROM fn_auth_register_pin_failure(%s)"
+    igual([intruso.fila(fallar, ADMIN.id) for _ in range(4)], [(2, False, None), (1, False, None), (0, True, None), (0, True, None)], "tres PIN equivocados")
+    rechaza("AP010", lambda: intruso.uno("SELECT fn_admin_unlock_credentials(%s)", ADMIN.id), "desbloquearse a sí mismo")
+    ver("minutos" in rechaza("AP019", lambda: ADMIN.uno("SELECT fn_auth_register_pin_success(%s)", ADMIN.id), "el PIN correcto durante el bloqueo"), "dice cuánto esperar")
+    rechaza("AP019", lambda: regalar(ADMIN), "y las operaciones delicadas")
+    sin_reglas("UPDATE user_credentials SET pin_locked_at = now() - interval '16 minutes' WHERE user_id = %s", ADMIN.id)
+    igual(ADMIN.fila("SELECT status, attempts_left FROM fn_auth_pin_material(%s)", ADMIN.id), ("OK", 3), "a los 15 minutos se levanta solo")
+    igual(intruso.fila(fallar, ADMIN.id), (2, False, None), "y se cuenta desde cero")
+    ingresar_admin()
+    regalar(ADMIN)
+    sin_reglas("UPDATE user_sessions SET revoked_at = now(), revoke_reason = 'LOGOUT_ALL' WHERE family_id = %s", ADMIN.sesion)
+    rechaza("AP018", lambda: regalar(ADMIN), "con la sesión cerrada, aunque su JWT siga vigente")
+    ingresar_admin()
+
+    # Otro administrador le quita el PIN a quien lo olvidó; el propietario de la base, al único que haya.
+    leo = estudiante()
+    con_sesion(leo).uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH)
+    ADMIN.uno("SELECT id FROM fn_admin_set_user_role(%s, 'ADMIN')", leo.id)
+    igual(dueno("SELECT pin_hash FROM user_credentials WHERE user_id = %s", leo.id), None, "al ascender pierde el PIN de estudiante")
+    jefe = con_sesion(leo)
+    ver("Crea" in rechaza("AP018", lambda: regalar(jefe), "un administrador que no ha creado su PIN"), "le pide crearlo")
+    jefe.uno("SELECT fn_auth_set_pin(%s, %s)", leo.id, HASH)
+    rechaza("AP018", lambda: regalar(jefe), "crearlo no es confirmarlo")
+    jefe.uno("SELECT fn_auth_register_pin_success(%s)", leo.id)
+    regalar(jefe)
+    ADMIN.uno("SELECT fn_admin_clear_pin(%s)", leo.id)
+    rechaza("AP018", lambda: regalar(jefe), "con el PIN quitado")
+    rechaza("AP007", lambda: ADMIN.uno("SELECT fn_admin_clear_pin(%s)", ana.id), "quitarle el PIN a un estudiante")
+    rechaza("AP010", lambda: Quien(ana.id, PANEL).uno("SELECT fn_admin_clear_pin(%s)", leo.id), "un estudiante")
+    dueno("SELECT fn_admin_clear_pin(%s)", ADMIN.id)
+    igual(dueno("SELECT count(*) FROM audit_log WHERE action = 'PIN_CLEARED' AND subject_user_id = %s", ADMIN.id), 1, "el propietario, y queda en la bitácora")
+    ingresar_admin()                                                     # crea otra vez el suyo
+    ADMIN.uno("SELECT id FROM fn_admin_set_user_role(%s, 'STUDENT')", leo.id)
+
+    # El PIN de la billetera tampoco pasa de un teléfono a otro.
+    tienda, eva = Tienda(50), estudiante(monedas=20)
+    uno, dos = con_sesion(eva), con_sesion(eva)
+    uno.uno("SELECT fn_auth_set_pin(%s, %s)", eva.id, HASH)
+    uno.uno("SELECT fn_auth_register_pin_success(%s)", eva.id)
+    rechaza("AP018", lambda: pedir(Quien(eva.id, COMUN, dos.sesion), tienda, "STORE_COIN", 6), "un pago alto desde el otro teléfono")
+    igual(estado(pedir(Quien(eva.id, COMUN, uno.sesion), tienda, "STORE_COIN", 6)), "VERIFIED", "desde el que confirmó, sí")
+
+
 @seccion("Al final, todo cuadra (CP-31, CP-62)")
 def _():
     igual(dueno("SELECT count(*) FROM vw_ledger_mismatches"), 0, "diferencias entre saldos y libros")
@@ -4357,6 +4668,7 @@ def principal():
             aplicar(archivo)
         ADMIN.id = dueno("SELECT id FROM users WHERE role = 'ADMIN'")
         PUERTA.uno("SELECT user_id FROM fn_auth_google_login('google-del-admin', %s, TRUE, 'Admin Prueba')", CORREO_ADMIN)
+        ingresar_admin()
         ADMIN.uno("SELECT id FROM fn_publish_legal_document('REGLAMENTO_MONEDAS', 'Reglamento', 'https://ejemplo.invalid/r', repeat('a', 64))")
         HOY = dueno("SELECT fn_local_today()")
         print(f"PostgreSQL {version // 10000}, migraciones aplicadas. Probando:")
@@ -4364,6 +4676,7 @@ def principal():
             if pedido.solo.lower() not in nombre.lower():
                 continue
             actual, antes, inicio, previas = nombre, len(FALLAS), time.monotonic(), aprobadas
+            ingresar_admin()                                             # la confirmación dura 5 minutos; la prueba, a veces más
             try:
                 prueba()
             except Exception as error:

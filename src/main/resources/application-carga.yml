@@ -1,0 +1,15 @@
+# Solo para la prueba de carga (README, Medir la carga), junto a otro perfil: SPRING_PROFILES_ACTIVE=prod,carga o dev,carga.
+# Nunca con la base de producción: no envía correos y las capturas se pierden al apagar.
+amaicoin:
+  mail:
+    enabled: false                 # las cuentas de la prueba no existen: Brevo rechazaría cada correo
+    api-key: ""
+    from: ""
+  cloudinary:                      # miles de capturas inventadas gastarían el plan
+    url: ""
+    simulate: true
+  rate-limit:                      # todas las personas de JMeter llaman desde la misma IP
+    logins-per-minute: 1000000
+    links-per-hour: 1000000
+    guest-orders-per-hour: 1000000
+    public-requests-per-minute: 1000000

@@ -8,5 +8,5 @@ import org.springframework.data.domain.Slice;
 
 public interface AdminPendingVerificationsRepository extends ReadOnlyRepository<AdminPendingVerificationsView, UUID> {
 
-    Slice<AdminPendingVerificationsView> findAllByOrderByCreatedAt(Pageable page);
+    Slice<AdminPendingVerificationsView> findAllByOrderByReceiptSentAt(Pageable page);
 }

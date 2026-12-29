@@ -59,6 +59,12 @@ public class AdminPendingRefundsView {
     @Column(name = "closed_at")
     private OffsetDateTime closedAt;
 
+    @Column(name = "claimed_reference")
+    private String claimedReference;
+
+    @Column(name = "receipt_was_late")
+    private Boolean receiptWasLate;
+
     /** Lo usa Hibernate. */
     protected AdminPendingRefundsView() {
     }
@@ -105,5 +111,13 @@ public class AdminPendingRefundsView {
 
     public OffsetDateTime getClosedAt() {
         return closedAt;
+    }
+
+    public String getClaimedReference() {
+        return claimedReference;
+    }
+
+    public Boolean isReceiptWasLate() {
+        return receiptWasLate;
     }
 }

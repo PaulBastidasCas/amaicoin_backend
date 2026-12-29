@@ -1,6 +1,8 @@
 package ec.amaicoin.config;
 
 import ec.amaicoin.domain.enums.UserRole;
+import ec.amaicoin.monitor.RequestMeter;
+import ec.amaicoin.monitor.RequestMeterFilter;
 import ec.amaicoin.web.error.SecurityProblemHandler;
 import ec.amaicoin.web.filter.ChannelFilter;
 import ec.amaicoin.web.filter.CookieCsrfFilter;
@@ -42,7 +44,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain api(HttpSecurity http, WebProperties web, RateLimitProperties limites,
-            UserRateLimiter porCuenta,
+            UserRateLimiter porCuenta, RequestMeter medidor,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errores) throws Exception {
         SecurityProblemHandler rechazo = new SecurityProblemHandler(errores);
         return http
@@ -72,10 +74,11 @@ public class SecurityConfig {
                 .exceptionHandling(excepciones -> excepciones
                         .authenticationEntryPoint(rechazo)
                         .accessDeniedHandler(rechazo))
+                .addFilterBefore(new RequestMeterFilter(medidor), CorsFilter.class)
                 .addFilterAfter(new RateLimitFilter(limites, errores), CorsFilter.class)
                 .addFilterAfter(new CookieCsrfFilter(errores), CorsFilter.class)
                 .addFilterAfter(new UserRateLimitFilter(porCuenta, errores), AuthorizationFilter.class)
-                .addFilterAfter(new UploadLimitFilter(limites, errores), AuthorizationFilter.class)
+                .addFilterAfter(new UploadLimitFilter(limites, porCuenta, errores), AuthorizationFilter.class)
                 .addFilterAfter(new ChannelFilter(), AuthorizationFilter.class)
                 .build();
     }

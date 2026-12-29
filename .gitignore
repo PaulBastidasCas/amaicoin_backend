@@ -20,5 +20,6 @@ carga/salida/
 carga/informe*/
 *.jtl
 despliegue/*.env
+despliegue/versiones.log
 despliegue/respaldos/
 *.dump

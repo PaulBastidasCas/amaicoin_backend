@@ -3,14 +3,25 @@ package ec.amaicoin.files;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-/** Hace de Cloudinary en desarrollo y en las pruebas: guarda en la memoria. El enlace lleva la imagen adentro. */
+/**
+ * Hace de Cloudinary en desarrollo y en las pruebas, también las de carga: guarda en la memoria las últimas {@value #MAXIMO}. El
+ * enlace lleva la imagen adentro.
+ */
 public class LocalStorage implements FileStorage {
 
-    private final Map<String, ImageFile> imagenes = new ConcurrentHashMap<>();
+    private static final int MAXIMO = 500;
+
+    private final Map<String, ImageFile> imagenes = Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ImageFile> masAntigua) {
+            return size() > MAXIMO;
+        }
+    });
 
     @Override
     public String saveReceipt(ImageFile imagen) {

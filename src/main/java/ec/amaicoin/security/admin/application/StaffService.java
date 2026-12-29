@@ -30,7 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * El personal y las cuentas (RF-AUT-02). La base audita cada cambio, cierra las sesiones afectadas y no deja que falte un
  * administrador activo. Crear personal, cambiar un rol o volver a activar a alguien del personal exige haber ingresado hace
- * poco, y de cada administrador nuevo se avisa por correo a los que ya había.
+ * poco y confirmar el PIN, y de cada administrador nuevo se avisa por correo a los que ya había.
  */
 @Service
 public class StaffService {
@@ -149,6 +149,14 @@ public class StaffService {
     public void unlockCredentials(UUID id) {
         buscar(id);
         db.unlockCredentials(id);
+    }
+
+    /** Para otro administrador que olvidó el suyo: crea uno nuevo cuando vuelva a ingresar. */
+    @DbRetry
+    @Transactional
+    public void clearPin(UUID id) {
+        buscar(id);
+        db.clearPin(id);
     }
 
     /** Hace el cambio y, si con él alguien pasó a ser administrador, les avisa a los que ya había, también a quien lo hizo. */

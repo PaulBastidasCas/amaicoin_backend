@@ -55,6 +55,8 @@ CREATE FUNCTION carga.pedir(p_pago text, p_lineas bigint, p_desde bigint) RETURN
                                              CASE WHEN p_pago = 'STORE_COIN' THEN 1 ELSE 1.10 END) ORDER BY (x.n * (p_desde + 7)) % 11)
            FROM generate_series(0, p_lineas - 1) g JOIN carga.productos x ON x.n = (p_desde + g) % (SELECT count(*) FROM carga.productos)),
         gen_random_uuid()::text, (SELECT turno FROM carga.tienda), fn_local_today())$$;
+CREATE FUNCTION carga.enviar_captura(p_pedido uuid) RETURNS uuid LANGUAGE sql AS $$
+    SELECT order_id FROM fn_submit_deuna_receipt('https://img.invalid/' || p_pedido, encode(sha256(p_pedido::text::bytea), 'hex'), 'TX' || p_pedido, p_pedido)$$;
 CREATE FUNCTION carga.entregar(p_pedido uuid) RETURNS text LANGUAGE sql AS $$
     SELECT set_config('app.user_id', (SELECT vende::text FROM carga.tienda), true);
     SELECT status::text FROM fn_dispatch_order(p_pedido)$$;
@@ -67,6 +69,9 @@ EMPIEZA = f"\\set n random(1, {PERSONAS})\n\\set k random(1, 4)\n\\set d random(
 GUIONES = {
     "efectivo": EMPIEZA + "SELECT carga.pedir('CASH', :k, :d);\nCOMMIT;\n",
     "monedas": EMPIEZA + "SELECT carga.pedir('STORE_COIN', :k, :d);\nCOMMIT;\n",
+    # Los dos pasos de DeUna, cada uno en su transacción: su tiempo es el de los dos juntos.
+    "deuna": EMPIEZA + "SELECT carga.pedir('DEUNA', :k, :d) AS pedido \\gset\nCOMMIT;\nBEGIN;\nSELECT carga.entrar(:n);\n"
+    "SELECT carga.enviar_captura(':pedido');\nCOMMIT;\n",
     "lecturas": EMPIEZA + "SELECT count(*) FROM fn_get_active_catalog((SELECT escuela FROM carga.tienda));\n"
     "SELECT id, status, total_amount FROM orders WHERE user_id = fn_app_user_id() ORDER BY created_at DESC LIMIT 20;\n"
     "SELECT * FROM vw_user_wallet WHERE user_id = fn_app_user_id();\nCOMMIT;\n",
@@ -76,7 +81,7 @@ GUIONES = {
     "pase": EMPIEZA + "SELECT * FROM fn_get_pass();\nSELECT * FROM fn_get_pass_missions();\nSELECT * FROM fn_get_pass_rewards();\nCOMMIT;\n",
     "historia": EMPIEZA + "SELECT carga.entregar(carga.pedir('CASH', :k, :d));\nCOMMIT;\n",
 }
-PEDIDOS = {"efectivo": 1, "monedas": 1, "lecturas": 2}
+PEDIDOS = {"efectivo": 9, "monedas": 9, "deuna": 2, "lecturas": 20}
 MEZCLAS = (("Pedidos y lecturas (CP-32)", PEDIDOS), ("Juegos (CP-106)", {"juegos": 1, "partida": 1, "ranking": 1}), ("La pantalla del Pase (CP-106)", {"pase": 1}))
 
 
@@ -91,6 +96,7 @@ def instalar():
     p.ADMIN.id = p.dueno("SELECT id FROM users WHERE role = 'ADMIN'")
     p.HOY = p.dueno("SELECT fn_local_today()")
     p.PUERTA.uno("SELECT user_id FROM fn_auth_google_login('google-del-admin', %s, TRUE, 'Admin Prueba')", p.CORREO_ADMIN)
+    p.ingresar_admin()
     p.ADMIN.uno("SELECT id FROM fn_publish_legal_document('REGLAMENTO_MONEDAS', 'Reglamento', 'https://ejemplo.invalid/r', repeat('a', 64))")
     p.temporada()
     p.encender("parejas")
@@ -199,6 +205,9 @@ def medir(historia, segundos):
 
 INVARIANTES = {
     "saldos, puntos, corazones y stock iguales a sus libros": "SELECT count(*) FROM vw_ledger_mismatches",
+    "pagos por DeUna sin pedido vigente ni devolución": "SELECT count(*) FROM orders o WHERE o.status = 'CANCELLED' AND o.receipt_sent_at > o.cancelled_at"
+    " AND o.refunded_at IS NULL AND o.payment_missing_at IS NULL AND NOT fn_refund_pending(o)",
+    "pedidos validados sin captura": "SELECT count(*) FROM orders WHERE payment_method = 'DEUNA' AND receipt_sha256 IS NULL AND status NOT IN ('PENDING_VERIFICATION', 'CANCELLED')",
     "saldos negativos": "SELECT count(*) FROM coin_balances WHERE balance < 0",
     "stock negativo": "SELECT count(*) FROM cart_inventory WHERE stock < 0",
     "pedidos cuyo total no es el de sus líneas": "SELECT count(*) FROM orders o WHERE total_amount <> (SELECT COALESCE(sum(line_total) FILTER (WHERE NOT is_free_reward), 0) FROM order_items i WHERE i.order_id = o.id)",
@@ -284,14 +293,47 @@ def estresar(segundos, conexiones, cuentas=14):
                 libre.execute("SET session_replication_role = origin")
                 p.TAREAS.filas("CALL sp_close_finished_shifts()", con=panel)
 
+            referencia = lambda: "TX" + secrets.token_hex(6)
+
+            def enviar_captura():
+                """La de un pedido apartado o ya vencido; a veces dos personas envían la misma, o alguien la envía dos veces."""
+                pedido, cliente, qr = next(
+                    iter(
+                        libre.execute(
+                            "SELECT id, user_id, qr_token FROM orders WHERE payment_method = 'DEUNA' AND (receipt_sha256 IS NULL OR random() < 0.1) ORDER BY random() LIMIT 1"
+                        ).fetchall()
+                    ),
+                    (uuid.uuid4(), None, "no-existe"),
+                )
+                captura = secrets.token_hex(32) if azar.random() < 0.9 else "a" * 64
+                return uno(
+                    p.Quien(cliente),
+                    "SELECT order_id FROM fn_submit_deuna_receipt('https://img.invalid/x', %s, %s, %s, %s)",
+                    captura,
+                    referencia(),
+                    pedido if cliente else None,
+                    None if cliente else qr,
+                )
+
+            def soltar():
+                libre.execute("SET session_replication_role = replica")
+                libre.execute(
+                    "UPDATE orders SET receipt_due_at = now() - interval '1 second' WHERE id = (SELECT id FROM orders WHERE status = 'PENDING_VERIFICATION'"
+                    " AND receipt_sha256 IS NULL ORDER BY random() LIMIT 1)"
+                )
+                libre.execute("SET session_replication_role = origin")
+                p.TAREAS.filas("CALL sp_expire_receipt_holds()", con=panel)
+
             def con_quien(consulta, *v, admin=False):
                 quien = alguien()
                 return uno(ADMIN if admin else quien, consulta, quien.id, *v)
 
-            referencia = lambda: "TX" + secrets.token_hex(6)
             operaciones = {
                 "pedir en efectivo": (6, lambda: pedir("CASH")),
                 "pedir por transferencia": (6, lambda: pedir("DEUNA")),
+                "apartar para transferir": (6, lambda: p.apartar(alguien() if azar.random() < 0.7 else p.Quien(), tienda, con=comun, clave=secrets.token_hex(16))),
+                "enviar la captura": (8, enviar_captura),
+                "soltar lo que no se pagó": (3, soltar),
                 "pedir con monedas": (6, lambda: pedir("STORE_COIN")),
                 "pedir como invitado": (3, lambda: pedir("DEUNA", True)),
                 "comprar algo digital": (4, lambda: pedir(azar.choice(["STORE_COIN", "DEUNA", "CASH"]), de_donde=digitales)),
@@ -377,8 +419,8 @@ def estresar(segundos, conexiones, cuentas=14):
                     (cuenta if salida in ("aceptadas", "rechazadas") else raros)[salida] += 1
 
     def renovar_ingreso():
-        while time.monotonic() < fin:  # el panel pide un ingreso cada 5 minutos para regalar monedas
-            p.PUERTA.uno("SELECT user_id FROM fn_auth_google_login('google-del-admin', %s, TRUE, 'Admin Prueba')", p.CORREO_ADMIN)
+        while time.monotonic() < fin:  # el panel pide un ingreso y el PIN cada 5 minutos para regalar monedas
+            p.ingresar_admin()
             time.sleep(min(60, max(0, fin - time.monotonic())))
 
     hilos = [threading.Thread(target=hilo, args=(i,)) for i in range(conexiones)] + [threading.Thread(target=renovar_ingreso)]

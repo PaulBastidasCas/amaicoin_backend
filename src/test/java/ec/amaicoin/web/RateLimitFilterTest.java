@@ -55,6 +55,16 @@ class RateLimitFilterTest {
         assertThat(llamar("/api/guest/orders/search", "10.0.0.5").getStatus()).isEqualTo(200);
     }
 
+    /** Tres por cada pedido que admite: la señal falla y hay que repetirla. */
+    @Test
+    void lasCapturasDeInvitadoTienenSuPropioLimite() throws Exception {
+        assertThat(llamar("/api/guest/orders", "10.0.0.9").getStatus()).isEqualTo(200);
+        for (int i = 0; i < 3; i++) {
+            assertThat(llamar("/api/guest/orders/receipt", "10.0.0.9").getStatus()).isEqualTo(200);
+        }
+        assertThat(llamar("/api/guest/orders/receipt", "10.0.0.9").getStatus()).isEqualTo(429);
+    }
+
     /** RNF-SEG-08: es por IP y no por cuenta, porque toda la escuela puede salir por la misma. */
     @Test
     void renovarLaSesionYVerElCatalogoCompartenElLimiteGeneral() throws Exception {

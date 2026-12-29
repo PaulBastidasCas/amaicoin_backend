@@ -26,7 +26,7 @@ public class UserRateLimiter {
         REDEEM_CODE(Duration.ofHours(1), RateLimitProperties::codesPerHour,
                 "Probaste muchos códigos seguidos: espera unos minutos"),
 
-        /** Enviar una captura (RNF-SEG-08): se guarda antes de crear el pedido, aunque la base lo rechace. */
+        /** Enviar una captura (RNF-SEG-08). Se cuenta antes de leerla, aunque después se rechace. */
         SEND_RECEIPT(Duration.ofHours(1), RateLimitProperties::receiptsPerHour,
                 "Enviaste muchas capturas seguidas: espera unos minutos");
 

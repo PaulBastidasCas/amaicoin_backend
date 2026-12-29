@@ -52,6 +52,9 @@ public class LoginAttempt {
     @Column(name = "created_at")
     private OffsetDateTime createdAt;
 
+    @Column(name = "session_family_id")
+    private UUID sessionFamilyId;
+
     /** Lo usa Hibernate. */
     protected LoginAttempt() {
     }
@@ -90,5 +93,9 @@ public class LoginAttempt {
 
     public OffsetDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public UUID getSessionFamilyId() {
+        return sessionFamilyId;
     }
 }

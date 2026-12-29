@@ -8390,6 +8390,7 @@ DECLARE
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
                                'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_assert_recent_login',
+                               'fn_receipt_order', 'fn_receipt_accepted', 'fn_step_up_active', 'fn_pin_locked', 'fn_assert_pin_unlocked', 'fn_is_owner_connection',
                                -- comprobaciones que solo llaman las funciones de la API
                                'fn_assert_can_play', 'fn_assert_step_up', 'fn_game_open_session',
                                -- azar y hashes: los usan las funciones; Java tiene los suyos

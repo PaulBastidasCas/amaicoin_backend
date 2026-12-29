@@ -104,4 +104,11 @@ public class UserAdminController {
     public void unlockCredentials(@PathVariable UUID id) {
         cuentas.unlockCredentials(id);
     }
+
+    /** Le quita el PIN a otro administrador que lo olvidó: a él no se le envía un enlace por correo. */
+    @DeleteMapping("/{id}/pin")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearPin(@PathVariable UUID id) {
+        cuentas.clearPin(id);
+    }
 }

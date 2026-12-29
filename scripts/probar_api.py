@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 199 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 202 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -112,6 +112,7 @@ PUT /api/admin/pass-seasons/{id}/levels/{level}
 GET /api/admin/pass-seasons/{id}/progress
 PUT /api/admin/pass-seasons/{id}/schedule
 GET /api/admin/payments
+GET /api/admin/payments/waiting
 POST /api/admin/payments/reject
 GET /api/admin/payments/{orderId}/receipt
 POST /api/admin/payments/{orderId}/reject
@@ -170,6 +171,7 @@ DELETE /api/admin/users/{id}/display-name
 PUT /api/admin/users/{id}/role
 POST /api/admin/users/{id}/unblock
 POST /api/admin/users/{id}/unlock-credentials
+DELETE /api/admin/users/{id}/pin
 DELETE /api/admin/users/{userId}/pause
 POST /api/admin/wallet-adjustments
 POST /api/auth/google
@@ -183,6 +185,7 @@ POST /api/auth/reset-pin
 POST /api/auth/unlock
 POST /api/auth/verify-email
 POST /api/guest/orders
+POST /api/guest/orders/receipt
 POST /api/guest/orders/search
 POST /api/guest/orders/claims
 GET /api/public/catalog
@@ -213,8 +216,8 @@ POST /api/student/games/sessions/{id}/finish
 POST /api/student/games/{code}/sessions
 GET /api/student/orders
 POST /api/student/orders
-POST /api/student/orders (captura)
 GET /api/student/orders/{id}
+POST /api/student/orders/{id}/receipt
 POST /api/student/orders/{id}/cancel
 POST /api/student/orders/{id}/items
 DELETE /api/student/orders/{id}/items/{itemId}
@@ -309,8 +312,6 @@ def llamar(ruta, quien=None, datos=None, espera=200, codigo=None, consulta=None,
     global comprobaciones
     comprobaciones += 1
     metodo, patron = ruta.split(" ", 1)
-    captura = patron.endswith(" (captura)")
-    patron = patron.removesuffix(" (captura)")
     assert ruta in RUTAS, ruta
     destino = re.sub(r"\{(\w+)\}", lambda m: urllib.parse.quote(str(ids[m[1]]), safe=""), patron)
     if consulta:
@@ -554,7 +555,14 @@ def _():
 @seccion("Lo que la PWA sabe antes de pedir")
 def _():
     ver(llamar("GET /api/public/config")["deuna"] is None, "ofrece DeUna sin decir a dónde transferir")
-    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})        # la cuenta DeUna, el personal y las monedas piden un ingreso reciente
+    # La cuenta DeUna, el personal y las monedas piden un ingreso reciente y, además, el PIN del administrador.
+    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})
+    cambio = {"value": "0991234567", "previousValue": ""}
+    llamar("PUT /api/admin/settings/{key}", d.admin, cambio, key="deuna_phone", espera=428, codigo="AP018")
+    llamar("PUT /api/account/pin", d.admin, {"pin": "4826"}, espera=400, codigo="WEAK_PIN")
+    llamar("PUT /api/account/pin", d.admin, {"pin": "482615"}, espera=204)
+    llamar("POST /api/account/pin/confirm", d.admin, {"pin": "482615"})
+    ver(llamar("GET /api/account/pin", d.admin)["recentLogin"], "no reconoce el ingreso de esta sesión")
     for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
         llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
         d.correos += 1                                                           # se avisa a los administradores
@@ -600,6 +608,14 @@ def _():
          sin_reglas=True)
     ver(llamar("POST /api/admin/users/{id}/unblock", d.admin, id=caro)["blocked"] is False, "siguió bloqueada")
     llamar("POST /api/admin/users/{id}/unlock-credentials", d.admin, id=caro, espera=204)
+    # Otro administrador que olvidó su PIN: aquí se le pone uno cualquiera, porque entra solo con Google.
+    llamar("PUT /api/admin/users/{id}/role", d.admin, {"role": "ADMIN"}, id=caro)
+    d.correos += 1                                                               # se avisa a los administradores
+    psql(f"INSERT INTO user_credentials (user_id, pin_hash, pin_updated_at) VALUES ('{caro}', '{{argon2}}{'x' * 24}', now())"
+         " ON CONFLICT (user_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, pin_updated_at = now()", sin_reglas=True)
+    llamar("DELETE /api/admin/users/{id}/pin", d.admin, id=caro, espera=204)
+    ver(psql(f"SELECT pin_hash IS NULL FROM user_credentials WHERE user_id = '{caro}'") == "t", "siguió con su PIN")
+    llamar("PUT /api/admin/users/{id}/role", d.admin, {"role": "STUDENT"}, id=caro)
 
 
 @seccion("Documentos y aceptaciones")
@@ -678,11 +694,21 @@ def pedido_de_agua(pago, cantidad=1, **extra):
             "items": [linea]} | extra
 
 
-def con_captura(ruta, pedido, quien=None):
-    d.captura = imagen()
-    hecho = llamar(ruta, quien, espera=201, partes=[
-        ("order", "blob", "application/json", json.dumps(pedido).encode()),
-        ("receipt", "captura.png", "image/png", d.captura)])
+def enviar_captura(hecho, quien=None, imagen_enviada=None, numero=None, **esperado):
+    """El segundo paso de pagar con DeUna. El invitado dice de qué pedido es con su QR."""
+    d.captura = imagen_enviada or imagen()
+    datos = {"reference": numero or referencia()}
+    ruta = "POST /api/student/orders/{id}/receipt" if quien else "POST /api/guest/orders/receipt"
+    return llamar(ruta, quien, id=hecho.get("id"), partes=[
+        ("data", "blob", "application/json", json.dumps(datos if quien else datos | {"qrToken": hecho["qrToken"]}).encode()),
+        ("receipt", "captura.png", "image/png", d.captura)], **esperado)
+
+
+def pagar_con_deuna(pedido, quien=None):
+    """Aparta el pedido y después envía la captura, como la PWA."""
+    hecho = llamar("POST /api/student/orders" if quien else "POST /api/guest/orders", quien, pedido, espera=201)
+    ver((hecho if quien else hecho["order"])["receiptDueAt"], "no dice hasta cuándo se aparta")
+    ver(enviar_captura(hecho, quien)["late"] is False, "la captura llegó a tiempo y dice que no")
     return hecho
 
 
@@ -739,13 +765,14 @@ def _():
 
 @seccion("Pago con DeUna de un invitado (captura privada)")
 def _():
-    invitado = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))
+    invitado = pagar_con_deuna(pedido_de_agua("DEUNA"))
     captura = d.captura
     qr, codigo = invitado["qrToken"], invitado["order"]["pickupCode"]
     ver(llamar("POST /api/guest/orders/search", datos={"qrToken": qr})["order"]["status"] == "PENDING_VERIFICATION", "otro estado")
     pedido, direccion = psql(f"SELECT id || ' ' || receipt_image_url FROM orders WHERE qr_token = '{qr}'").split(" ")
     ver("/image/authenticated/" in direccion, "la captura no quedó como privada")
     ver(fila(llamar("GET /api/admin/payments", d.admin)["items"], "orderId", pedido), "falta en la cola de comprobantes")
+    ver(llamar("GET /api/admin/payments/waiting", d.admin)["waiting"] == 1, "no cuenta la captura que espera")
     firmado = llamar("GET /api/admin/payments/{orderId}/receipt", d.admin, orderId=pedido)["url"]
     estado, contenido = descargar(firmado)
     ver(estado == 200, f"el enlace del administrador no abre la captura ({estado})")
@@ -757,7 +784,7 @@ def _():
     hallado = llamar("POST /api/vendor/orders/search", d.vera, {"code": codigo})
     ver(hallado and hallado[0]["status"] == "VERIFIED", "el código no encontró el pedido pagado")
     llamar("POST /api/vendor/orders/{id}/dispatch", d.vera, {"code": codigo}, id=pedido)
-    otro = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))
+    otro = pagar_con_deuna(pedido_de_agua("DEUNA"))
     otro = psql(f"SELECT id FROM orders WHERE qr_token = '{otro['qrToken']}'")
     llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": numero}, orderId=otro, espera=409)
     # Se anula desde el panel: queda por devolver, y el dinero nunca llegó.
@@ -768,7 +795,7 @@ def _():
 
 @seccion("Comprobante rechazado, reclamo y devolución")
 def _():
-    pedido = con_captura("POST /api/student/orders (captura)", pedido_de_agua("DEUNA"), d.ana)["id"]
+    pedido = pagar_con_deuna(pedido_de_agua("DEUNA"), d.ana)["id"]
     llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": True}, orderId=pedido, espera=204)
     ver(fila(llamar("GET /api/student/receipts", d.ana)["items"], "orderId", pedido), "no ve su comprobante rechazado")
     llamar("POST /api/student/receipts/{orderId}/claim", d.ana, {"reference": "123", "message": "Sí pagué"},
@@ -779,19 +806,39 @@ def _():
            {"outcome": "PAYMENT_FOUND", "answer": "Ya apareció", "reference": referencia()},
            claimId=reclamo["claimId"], espera=204)
     llamar("POST /api/admin/refunds/{orderId}", d.admin, {"method": "DEUNA", "reference": referencia()}, orderId=pedido)
-    qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
+    qr = pagar_con_deuna(pedido_de_agua("DEUNA"))["qrToken"]
     pedido = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": False}, orderId=pedido, espera=204)
     llamar("POST /api/guest/orders/claims", datos={"qrToken": qr, "reference": "TX-1"}, espera=204)
-    qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
+    qr = pagar_con_deuna(pedido_de_agua("DEUNA"))["qrToken"]
     otro = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     lote = llamar("POST /api/admin/payments/reject", d.admin, {"orderIds": [otro, pedido], "fake": False})
     ver(lote["rejected"] == [otro] and lote["skipped"] == [{"orderId": pedido, "code": "AP001"}], f"el lote respondió {lote}")
 
 
+@seccion("Una captura repetida, otra ajena y otra tardía")
+def _():
+    hecho = llamar("POST /api/student/orders", d.ana, pedido_de_agua("DEUNA"), espera=201)
+    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=hecho["id"],
+           espera=409, codigo="AP001")                                           # todavía no hay nada que mirar
+    enviar_captura(hecho, d.eva, espera=403, codigo="AP010")
+    numero = referencia()
+    enviar_captura(hecho, d.ana, numero=numero)
+    ver(enviar_captura(hecho, d.ana, d.captura, numero)["order"]["id"] == hecho["id"], "repetirla no devolvió el mismo pedido")
+    llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": False}, orderId=hecho["id"], espera=204)
+    # Pagó, pero el apartado ya había vencido: su dinero queda en devoluciones por revisar.
+    hecho = llamar("POST /api/student/orders", d.ana, pedido_de_agua("DEUNA"), espera=201)
+    psql(f"UPDATE orders SET receipt_due_at = now() - interval '1 minute' WHERE id = '{hecho['id']}'", sin_reglas=True)
+    psql("CALL sp_expire_receipt_holds()")
+    tarde = enviar_captura(hecho, d.ana)
+    ver(tarde["late"] and tarde["order"]["status"] == "CANCELLED", "una captura tardía revivió el pedido")
+    ver(fila(llamar("GET /api/admin/refunds", d.admin)["items"], "orderId", hecho["id"])["receiptWasLate"], "falta en devoluciones")
+    llamar("POST /api/admin/refunds/{orderId}/missing", d.admin, {"note": "No está en la cuenta", "fake": False}, orderId=hecho["id"])
+
+
 @seccion("Pagado y no retirado")
 def _():
-    qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
+    qr = pagar_con_deuna(pedido_de_agua("DEUNA"))["qrToken"]
     pedido = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=pedido, espera=204)
     psql(f"UPDATE orders SET pickup_until = now() - interval '2 days' WHERE id = '{pedido}'", sin_reglas=True)
@@ -876,8 +923,8 @@ def _():
     # La primera compra de Eva son corazones pagados por transferencia: se entregan al validar el comprobante.
     corazones = llamar("POST /api/admin/products", d.admin, {"name": "Corazones de prueba", "type": "DIGITAL_HEART", "price": 1,
                        "unitCost": 0, "pointsReward": 0, "digitalAmount": 3, "gameCode": d.juego}, espera=201)["id"]
-    compra = con_captura("POST /api/student/orders (captura)", {"paymentMethod": "DEUNA", "requestKey": clave_unica(),
-                         "items": [{"productId": corazones, "quantity": 1, "unitPrice": 1}]}, d.eva)["id"]
+    compra = pagar_con_deuna({"paymentMethod": "DEUNA", "requestKey": clave_unica(),
+                              "items": [{"productId": corazones, "quantity": 1, "unitPrice": 1}]}, d.eva)["id"]
     llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=compra, espera=204)
     ver(fila(llamar("GET /api/student/games", d.eva), "code", d.juego)["needsPurchase"] is False, "Eva ya debería poder jugar")
     regalo = {"userId": d.eva.id, "currency": "HEARTS", "delta": 2, "gameCode": d.juego, "note": "Regalo",
@@ -1048,7 +1095,7 @@ def _():
     def probar(ruta, quien, esperado, jwt):
         global comprobaciones
         comprobaciones += 1
-        metodo, patron = ruta.removesuffix(" (captura)").split(" ", 1)
+        metodo, patron = ruta.split(" ", 1)
         destino = re.sub(r"\{(\w+)\}", lambda m: "1" if m[1] == "level" else str(uuid.uuid4()), patron)
         estado, _, _ = pedir_http(metodo, destino, {"Authorization": "Bearer " + jwt} if jwt else {})
         if estado != esperado:

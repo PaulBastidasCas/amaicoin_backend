@@ -34,6 +34,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final int MAX_ORIGENES = 100_000;
     private static final Pattern IPV6 = Pattern.compile("[0-9a-fA-F:.]*:[0-9a-fA-F:.]*");
     private static final int RED_IPV6 = 8;                       // 64 bits: lo que recibe una casa o un teléfono
+    private static final int CAPTURAS_POR_PEDIDO = 3;            // la primera, y un par por si la señal falla
 
     private record Regla(String nombre, int veces, Duration plazo, RequestMatcher rutas) {
 
@@ -60,6 +61,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                                 "/api/auth/reset-pin")),
                 new Regla("pedidos de invitado", limites.guestOrdersPerHour(), Duration.ofHours(1),
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/guest/orders")),
+                new Regla("capturas de invitado", limites.guestOrdersPerHour() * CAPTURAS_POR_PEDIDO, Duration.ofHours(1),
+                        rutas("/api/guest/orders/receipt")),
                 // También entrar con Google: no hay contraseña que adivinar, y un curso entero ingresa a la vez por la misma IP.
                 // Y la comprobación de salud, que cualquiera puede llamar y consulta la base.
                 new Regla("resto", limites.publicRequestsPerMinute(), Duration.ofMinutes(1),
@@ -89,7 +92,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     /** En IPv6 cada equipo tiene millones de direcciones, así que se cuenta su red. */
-    private static String origen(String ip) {
+    static String origen(String ip) {
         String direccion = ip.indexOf('%') < 0 ? ip : ip.substring(0, ip.indexOf('%'));
         if (!IPV6.matcher(direccion).matches()) {
             return direccion;
@@ -102,7 +105,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
     }
 
-    private static RequestMatcher rutas(String... patrones) {
+    static RequestMatcher rutas(String... patrones) {
         PathPatternRequestMatcher.Builder ruta = PathPatternRequestMatcher.withDefaults();
         return new OrRequestMatcher(Arrays.stream(patrones).<RequestMatcher>map(ruta::matcher).toList());
     }

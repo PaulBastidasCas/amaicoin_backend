@@ -1,6 +1,5 @@
 package ec.amaicoin.commerce.order.application;
 
-import ec.amaicoin.commerce.payment.application.PreparedPayment;
 import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
@@ -38,11 +37,10 @@ public class OrderService {
         this.lineas = lineas;
     }
 
-    /** Lo llama {@link CheckoutService}, que antes prepara el pago. */
-    public Placed<OrderDetail> create(UUID userId, NewOrder nuevo, PreparedPayment pago) {
-        DbApi.CreatedOrder creado = db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()),
-                nuevo.requestKey(), nuevo.scheduleId(), nuevo.serviceDate(), pago.receiptUrl(), pago.receiptSha256());
-        return new Placed<>(leer(userId, creado.id()), creado.receiptUrl());
+    /** Uno por DeUna queda apartado hasta {@code receiptDueAt}: después de crearlo, el estudiante transfiere y envía su captura. */
+    public OrderDetail create(UUID userId, NewOrder nuevo) {
+        return leer(userId, db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()), nuevo.requestKey(),
+                nuevo.scheduleId(), nuevo.serviceDate()).id());
     }
 
     @Transactional(readOnly = true)

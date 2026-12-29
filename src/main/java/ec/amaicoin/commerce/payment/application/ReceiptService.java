@@ -48,10 +48,27 @@ public class ReceiptService {
         this.rechazados = rechazados;
     }
 
+    /** ¿Hay que guardar esa captura? Es falso si ya está guardada. Si ese pedido no la espera, lanza el error. */
+    public boolean expected(String receiptSha256, UUID orderId, String qrToken) {
+        return db.receiptExpected(receiptSha256, orderId, qrToken);
+    }
+
+    /** Lo llama {@link ReceiptUploadService}, que antes guarda la imagen. */
+    public DbApi.SubmittedReceipt submit(String receiptUrl, String receiptSha256, String reference, UUID orderId,
+            String qrToken) {
+        return db.submitReceipt(receiptUrl, receiptSha256, reference, orderId, qrToken);
+    }
+
     /** Los que esperan validación, del más antiguo al más nuevo. */
     @Transactional(readOnly = true)
     public PageResponse<PendingReceipt> pending(Pageable pagina) {
-        return PageResponse.of(pendientes.findAllByOrderByCreatedAt(pagina), PendingReceipt::of);
+        return PageResponse.of(pendientes.findAllByOrderByReceiptSentAt(pagina), PendingReceipt::of);
+    }
+
+    /** Cuántos esperan y cuántos urgen, para que el panel lo muestre sin pedir la lista. */
+    @Transactional(readOnly = true)
+    public DbApi.ReceiptsWaiting waiting() {
+        return db.receiptsWaiting();
     }
 
     @Transactional(readOnly = true)

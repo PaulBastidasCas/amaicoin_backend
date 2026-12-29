@@ -13,6 +13,7 @@ import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.support.ApiTest;
 import ec.amaicoin.web.filter.ChannelFilter;
 import ec.amaicoin.web.ratelimit.UploadLimitFilter;
+import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -83,7 +84,8 @@ class ApiSecurityTest extends ApiTest {
     /** Con un solo lugar para quien no ingresó, la segunda captura no entra y la respuesta dice en cuántos segundos volver. */
     @Test
     void siNoHayLugarParaOtraCapturaDiceCuandoVolver() throws Exception {
-        UploadLimitFilter filtro = new UploadLimitFilter(new RateLimitProperties(1, 1, 1, 1, 1, 1, 1, 2), errores, Duration.ZERO);
+        UploadLimitFilter filtro = new UploadLimitFilter(new RateLimitProperties(1, 1, 1, 1, 1, 1, 1, 2),
+                new UserRateLimiter(new RateLimitProperties(1, 1, 1, 1, 1, 1, 1, 2)), errores, Duration.ZERO);
         MockHttpServletResponse rechazo = new MockHttpServletResponse();
         filtro.doFilter(envioDeCaptura(), new MockHttpServletResponse(),
                 (peticion, respuesta) -> filtro.doFilter(envioDeCaptura(), rechazo, (otra, suya) -> { }));
@@ -151,7 +153,7 @@ class ApiSecurityTest extends ApiTest {
     }
 
     private static MockHttpServletRequest envioDeCaptura() {
-        MockHttpServletRequest peticion = new MockHttpServletRequest("POST", "/api/guest/orders");
+        MockHttpServletRequest peticion = new MockHttpServletRequest("POST", "/api/guest/orders/receipt");
         peticion.setContentType("multipart/form-data; boundary=x");
         return peticion;
     }

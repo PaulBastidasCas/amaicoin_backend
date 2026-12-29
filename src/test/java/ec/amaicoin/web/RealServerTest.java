@@ -44,7 +44,7 @@ class RealServerTest extends DatabaseTest {
 
     @Test
     void unFormularioCortadoEsCulpaDeQuienLoEnvia() throws Exception {
-        HttpResponse<String> respuesta = cliente.send(peticion("/api/guest/orders")
+        HttpResponse<String> respuesta = cliente.send(peticion("/api/guest/orders/receipt")
                 .header("Content-Type", "multipart/form-data; boundary=abc")
                 .POST(HttpRequest.BodyPublishers.ofString("--abc\r\nContent-Disposition: form-da")).build(),
                 HttpResponse.BodyHandlers.ofString());

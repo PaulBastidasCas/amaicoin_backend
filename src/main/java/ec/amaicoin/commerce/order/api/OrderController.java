@@ -1,15 +1,16 @@
 package ec.amaicoin.commerce.order.api;
 
-import ec.amaicoin.commerce.order.application.CheckoutService;
 import ec.amaicoin.commerce.order.application.NewOrder;
 import ec.amaicoin.commerce.order.application.OrderDetail;
 import ec.amaicoin.commerce.order.application.OrderLine;
 import ec.amaicoin.commerce.order.application.OrderService;
+import ec.amaicoin.commerce.payment.application.ReceiptUploadService;
 import ec.amaicoin.files.ImageFile;
-import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import ec.amaicoin.web.support.CurrentSession;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -30,30 +31,35 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/student/orders")
 public class OrderController {
 
-    private final CheckoutService caja;
-    private final OrderService pedidos;
-    private final UserRateLimiter limite;
-
-    public OrderController(CheckoutService caja, OrderService pedidos, UserRateLimiter limite) {
-        this.caja = caja;
-        this.pedidos = pedidos;
-        this.limite = limite;
+    /** El número de transacción que muestra DeUna después de transferir. */
+    public record ReceiptData(@NotBlank @Size(max = 40) String reference) {
     }
 
-    /** En efectivo o con TiendaCoin. */
-    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    /** {@code late}: el apartado ya había vencido. El pedido no revive, y un administrador revisa el pago para devolverlo. */
+    public record SentReceipt(boolean late, OrderDetail order) {
+    }
+
+    private final OrderService pedidos;
+    private final ReceiptUploadService capturas;
+
+    public OrderController(OrderService pedidos, ReceiptUploadService capturas) {
+        this.pedidos = pedidos;
+        this.capturas = capturas;
+    }
+
+    /** Con DeUna queda apartado: la PWA muestra a dónde transferir solo después de esta respuesta. */
+    @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public OrderDetail create(@Valid @RequestBody NewOrder datos, JwtAuthenticationToken sesion) {
-        return caja.student(usuario(sesion), datos, null);
+        return pedidos.create(usuario(sesion), datos);
     }
 
-    /** Con DeUna: la parte «order» lleva el pedido en JSON, y «receipt», la captura. */
-    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @ResponseStatus(HttpStatus.CREATED)
-    public OrderDetail createWithReceipt(@Valid @RequestPart("order") NewOrder datos,
+    /** La captura de un pedido por DeUna: la parte «data» lleva el número en JSON, y «receipt», la imagen. Se puede repetir. */
+    @PostMapping(path = "/{id}/receipt", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public SentReceipt sendReceipt(@PathVariable UUID id, @Valid @RequestPart("data") ReceiptData datos,
             @RequestPart("receipt") MultipartFile captura, JwtAuthenticationToken sesion) {
-        limite.check(usuario(sesion), UserRateLimiter.Use.SEND_RECEIPT);
-        return caja.student(usuario(sesion), datos, ImageFile.of(captura));
+        boolean tarde = capturas.send(id, datos.reference(), ImageFile.of(captura)).late();
+        return new SentReceipt(tarde, pedidos.get(usuario(sesion), id));
     }
 
     @GetMapping
