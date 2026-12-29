@@ -70,8 +70,8 @@ class ApiContractTest extends ApiTest {
     }
 
     /**
-     * Guardar 1e-999999999 obliga al driver de PostgreSQL a calcular 10 elevado a 999.999.999: un núcleo ocupado durante
-     * minutos por una sola petición. Con un tope de decimales, se rechaza antes.
+     * Hasta la versión 42.7.14, el driver de PostgreSQL tardaba minutos en guardar 1e-999999999 (CVE-2026-134847). La que usa
+     * el proyecto ya lo corrige; con el tope, el dato se rechaza antes de llegar al driver y con el nombre del campo.
      */
     @Test
     void ningunNumeroDecimalLlegaSinTope() throws Exception {
