@@ -40,18 +40,18 @@ public class AuthController {
         return respuesta.deliver(ingreso.loginWithPassword(datos.email(), datos.password(), ClientInfo.of(request)));
     }
 
-    /** Responde 202 exista o no la cuenta: si corresponde, llega un correo. */
+    /** Responde 202 exista o no la cuenta, y en el mismo tiempo: si corresponde, llega un correo. */
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public void register(@Valid @RequestBody RegisterRequest datos, HttpServletRequest request) {
-        registro.register(datos.email(), datos.fullName().strip(), ClientInfo.of(request));
+        SameTime.run(() -> registro.register(datos.email(), datos.fullName().strip(), ClientInfo.of(request)));
     }
 
-    /** Responde 202 exista o no la cuenta: si corresponde, llega un correo. */
+    /** Responde 202 exista o no la cuenta, y en el mismo tiempo: si corresponde, llega un correo. */
     @PostMapping("/links")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public void requestLink(@Valid @RequestBody LinkRequest datos, HttpServletRequest request) {
-        registro.requestLink(datos.email(), datos.purpose(), ClientInfo.of(request));
+        SameTime.run(() -> registro.requestLink(datos.email(), datos.purpose(), ClientInfo.of(request)));
     }
 
     @PostMapping("/verify-email")

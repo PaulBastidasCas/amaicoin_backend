@@ -15,7 +15,7 @@ services:
       SPRING_FLYWAY_ENABLED: "false"   # las migraciones se aplican aparte: aquí no va la clave del propietario
     ports:
       - "127.0.0.1:8080:8080"          # solo para el proxy: desde Internet no se llega
-    mem_limit: 1600m
+    mem_limit: 2g                      # 1 GB para los datos de Java (Dockerfile), 256 MB para /tmp y el resto, de margen
     stop_grace_period: 30s             # termina las peticiones y los correos en camino
     read_only: true
     tmpfs: /tmp:size=256m              # los archivos que se están recibiendo: cuentan en mem_limit (RATE_LIMIT_UPLOADS)

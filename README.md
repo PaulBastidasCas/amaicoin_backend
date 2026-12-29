@@ -64,8 +64,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   los dos, y `deuna_account_name`. La imagen del QR se sube con `POST /api/admin/products/images`, que devuelve su
   dirección. Mientras falten el celular y el QR, `GET /api/public/config` trae `deuna` en `null` y la
   PWA no debe ofrecer ese pago.
-- Cambiar cualquiera de los tres es un cambio delicado: exige un ingreso reciente y el PIN del administrador (sección
-  Administrar las cuentas). Cada cambio llega por correo a todos los administradores.
+- Cambiar cualquiera de los tres es un cambio delicado, como el de los demás parámetros de dinero: exige un ingreso reciente y el PIN
+  del administrador (sección Administrar las cuentas). Cada cambio de estos tres llega, además, por correo a todos los administradores.
 - Cada franja de `GET /api/public/locations/{id}/turns` dice hasta cuándo se retira: `cashPickupUntil` si se paga en
   efectivo y `paidPickupUntil` si ya se pagó.
 - Se paga en dos pasos, **en este orden**, para que nadie transfiera por algo que ya se vendió:
@@ -98,8 +98,11 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   - Los invitados, además, hasta el 30 % (`guest_stock_pct`), desde el primer día.
   - `guest_orders_enabled` apaga los pedidos sin cuenta.
 - El administrador valida en `GET /api/admin/payments`, en el orden en que llegaron. Cada una trae en `claimedReference` el número
-  que escribió el cliente, para buscarlo en los movimientos de DeUna, y en `referenceRepeated`, si otro pedido dice el mismo.
-  **La captura sola no prueba nada**: se valida lo que aparece en la cuenta.
+  que escribió el cliente, para buscarlo en los movimientos de DeUna, y en `referenceRepeated`, si otro pedido dice el mismo o ya
+  se validó con él. **La captura sola no prueba nada**: se valida lo que aparece en la cuenta.
+- Una captura con un número ya validado en otro pedido se recibe igual, porque puede que el equivocado sea el otro. Validarla con ese
+  mismo número responde 409 con `DUPLICATE`: si la transferencia era del otro pedido, se rechaza, y el cliente puede reclamar.
+  `GET /api/admin/refunds` trae el mismo aviso: con `referenceRepeated`, mira de quién es el dinero antes de devolverlo.
 - El panel consulta `GET /api/admin/payments/waiting` cada minuto para avisar con un sonido. Si nadie lo tiene abierto y una
   captura lleva 10 minutos esperando con su turno a menos de 2 horas (`receipt_alert_minutes`), llega un correo a los
   administradores, como mucho uno por hora.
@@ -183,11 +186,12 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   correo debe ser de Gmail o de Google Workspace.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
-- Los **cambios delicados** son: la cuenta DeUna que recibe los pagos, crear personal, cambiar un rol, volver a activar a
-  alguien del personal, ajustar monedas y quitarle el PIN a otro administrador. Exigen dos cosas, las dos en esa misma sesión y en los últimos 5 minutos: haber
-  ingresado con Google y haber confirmado el PIN. Así, un panel que quedó abierto no sirve, aunque Google también haya quedado
-  abierto en ese navegador. Si falta algo, responde 428 con `AP018`, y `detail` dice cuál. De cada administrador nuevo se avisa por
-  correo a los que ya había.
+- Los **cambios delicados** son: los parámetros de dinero o de seguridad, que `GET /api/admin/settings` marca con `sensitive` y entre
+  los que está la cuenta DeUna; crear personal, cambiar un rol, volver a activar a alguien del personal, ajustar monedas, crear
+  códigos con TiendaCoin, quitarle el PIN a otro administrador y eliminar los datos de una cuenta. Exigen dos cosas, las dos en esa
+  misma sesión y en los últimos 5 minutos: haber ingresado con Google y haber confirmado el PIN. Así, un panel que quedó abierto no
+  sirve, aunque Google también haya quedado abierto en ese navegador. Si falta algo, responde 428 con `AP018`, y `detail` dice cuál.
+  De cada administrador nuevo se avisa por correo a los que ya había.
 - Cada administrador crea su PIN de 6 dígitos con `PUT /api/account/pin`. **Que lo haga el mismo día que recibe el acceso**:
   mientras no exista, lo puede crear quien encuentre su panel recién abierto. Tres fallos lo bloquean 15 minutos
   (`admin_pin_lockout_minutes`). **No se recupera por correo**, que suele estar abierto en el mismo navegador: se lo quita otro
@@ -204,6 +208,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si alguien pide que borren sus datos, mira lo pendiente en `GET /api/admin/privacy/{userId}` y elimínalos con
   `POST /api/admin/privacy/{userId}/anonymize`. **No se puede deshacer.** Sus pedidos quedan en la contabilidad, sin su
   nombre.
+- `POST /api/auth/register` y `POST /api/auth/links` tardan 250 ms a propósito, exista o no la cuenta: así ni la respuesta ni la
+  espera dicen quién tiene una.
 
 ## Cuidar la economía
 
@@ -213,6 +219,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   `GET /api/admin/profitability/guardrails`: siete reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`.
 - El premio por referido se paga dos veces, a quien invita y al invitado: los dos juntos no pasan de la mitad de la compra
   mínima. Con 2,00 USD de compra mínima, el tope es 0,45 TC para cada uno.
+- El concurso de avatares no exige haber comprado, ni para ganar ni para votar: con varias cuentas alguien se puede votar a sí mismo.
+  Lo acota su premio, 0,25 TC para cada uno de los tres primeros: 0,75 TC al mes en total. Tenlo en cuenta antes de subir
+  `monthly_avatar_reward_tc` o `monthly_avatar_top_n`, o de poner una prenda en `monthly_avatar_reward_item_id`.
 - `GET /api/admin/profitability/monthly` da el margen de cada mes. Solo es fiable si cada producto tiene su costo: mira
   `linesWithoutCost`.
 
@@ -310,9 +319,11 @@ Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
 1. Crea, una sola vez, un usuario que solo lee:
    `psql "<conexión directa>" -v clave_respaldo='<clave larga>' -f database/crear_rol_respaldo.sql`
 2. Crea `despliegue/respaldo.env`; las variables están explicadas al inicio de `despliegue/respaldar.sh`.
-3. Pruébalo con `despliegue/respaldar.sh`, y programa las 02:30 con `crontab -e`:
+3. Pon el servidor en la hora de Ecuador: `timedatectl set-timezone America/Guayaquil && systemctl restart cron`. Suele venir en
+   UTC, y ahí las 02:30 son las 21:30 de Ecuador. Al backend no le afecta: sus tareas ya usan la hora de Ecuador.
+4. Pruébalo con `despliegue/respaldar.sh`, y programa las 02:30 con `crontab -e`:
    `30 2 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1`
-4. Comprueba que se pueda restaurar con `despliegue/probar_respaldo.sh`: levanta la copia en un PostgreSQL desechable y revisa
+5. Comprueba que se pueda restaurar con `despliegue/probar_respaldo.sh`: levanta la copia en un PostgreSQL desechable y revisa
    que los saldos y el stock cuadren. Hazlo cada mes y antes de un cambio grande.
 
 Se guardan 30 días. Las copias tienen datos personales: no las saques del servidor sin cifrarlas.
@@ -429,7 +440,7 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V10__agregar_columna.sql`.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V11__agregar_columna.sql`.
    Nunca edites uno que ya se aplicó. Lo que hay hoy en la base está en `esquema-vigente` (sección Probar): `schema_v16.sql` solo
    trae lo de V1 y la seguridad.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la

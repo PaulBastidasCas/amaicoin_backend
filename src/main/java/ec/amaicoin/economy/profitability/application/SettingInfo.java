@@ -6,7 +6,8 @@ import java.time.OffsetDateTime;
 
 /**
  * Un parámetro del negocio. {@code type} es INT, NUMERIC, BOOL, TEXT o UUID; los números van de {@code min} a {@code max}.
- * {@code sensitive}: mueve dinero o seguridad. {@code locked}: no se cambia desde la aplicación.
+ * {@code sensitive}: mueve dinero o seguridad, y cambiarlo exige un ingreso reciente y el PIN. {@code locked}: no se cambia desde
+ * la aplicación.
  */
 public record SettingInfo(String key, String value, String type, BigDecimal min, BigDecimal max, boolean sensitive,
         boolean locked, String description, OffsetDateTime updatedAt) {

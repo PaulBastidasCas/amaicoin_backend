@@ -65,6 +65,9 @@ public class AdminPendingRefundsView {
     @Column(name = "receipt_was_late")
     private Boolean receiptWasLate;
 
+    @Column(name = "reference_repeated")
+    private Boolean referenceRepeated;
+
     /** Lo usa Hibernate. */
     protected AdminPendingRefundsView() {
     }
@@ -119,5 +122,9 @@ public class AdminPendingRefundsView {
 
     public Boolean isReceiptWasLate() {
         return receiptWasLate;
+    }
+
+    public Boolean isReferenceRepeated() {
+        return referenceRepeated;
     }
 }

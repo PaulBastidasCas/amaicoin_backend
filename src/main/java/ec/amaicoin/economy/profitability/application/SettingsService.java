@@ -16,14 +16,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Los parámetros del negocio (RF-OPE-02.8). La base comprueba su tipo, su rango y los que dependen entre sí, rechaza los
- * bloqueados y anota cada cambio en la bitácora.
+ * bloqueados, exige un ingreso reciente y el PIN para los que mueven dinero o seguridad, y anota cada cambio en la bitácora.
  */
 @Service
 @DbRetry
 @Transactional
 public class SettingsService {
 
-    /** A dónde transfieren todos: la base exige haber ingresado hace poco y el PIN para cambiarlo, y aquí se avisa por correo. */
+    /** A dónde transfieren todos: además de lo que la base exige para cambiarlo, aquí se avisa por correo. */
     private static final Map<String, String> CUENTA_DE_PAGOS = Map.of(
             "deuna_phone", "el celular", "deuna_qr_url", "la imagen del QR", "deuna_account_name", "el nombre");
 

@@ -38,7 +38,7 @@ public class PrivacyService {
     }
 
     /**
-     * No se puede deshacer.
+     * No se puede deshacer: la base exige un ingreso reciente y el PIN.
      *
      * @param email el de la cuenta, escrito otra vez, para no eliminar la de otra persona
      */

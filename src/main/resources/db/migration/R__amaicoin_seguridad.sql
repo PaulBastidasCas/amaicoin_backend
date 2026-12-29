@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN V16 · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema_v16.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: 60798c9fb6b1f2da8ad54e97cd1e366648fd4fdf9999528d928ae33428292f6b
+--  Huella de las migraciones V: 51d04450eb6923140626e9dd27345d3a3865e474ff80d44261a057a11fe95fcc
 -- ============================================================================
 
 -- ============================================================================

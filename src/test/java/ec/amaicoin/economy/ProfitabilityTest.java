@@ -47,6 +47,17 @@ class ProfitabilityTest extends StoreTest {
         api.perform(con(nuevoEstudiante(), get("/api/admin/settings"))).andExpect(status().isForbidden());
     }
 
+    /** Con un panel que quedó abierto se apagaba el PIN de los pagos o se subía un premio. */
+    @Test
+    void unParametroSensiblePideElPinYLosDemasNo() throws Exception {
+        admin = administradorSinConfirmar();
+        cambiar("wallet_pin_required", "false", "true").andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018"));
+        cambiar(PUESTOS, "0", "3").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP016"));
+        cambiar("max_preorder_days", "8", "7").andExpect(status().isOk());
+        cambiar("max_preorder_days", "7", "8").andExpect(status().isOk());
+    }
+
     /** 1.000 USD al 2 % son 18,18 TC, más 2,5 de los 5 referidos, que son dos premios cada uno, y 10 de los juegos: 30,68. */
     @Test
     void elSimuladorCalculaElCostoDeLaFidelizacion() throws Exception {

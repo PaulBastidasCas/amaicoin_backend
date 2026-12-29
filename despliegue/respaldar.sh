@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Saca una copia de la base, comprueba que se pueda leer y borra las de hace más de DIAS días. Cada madrugada, con cron:
 #   30 2 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1
+# Son las 02:30 del servidor, que suele venir en UTC: antes, `timedatectl set-timezone America/Guayaquil` y reinicia cron.
 #
 # Lee despliegue/respaldo.env:
 #   RESPALDO_URL=postgresql://amaicoin_respaldo.<ref>:<clave>@<pooler>:5432/postgres?sslmode=require

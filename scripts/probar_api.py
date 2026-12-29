@@ -46,6 +46,7 @@ PUERTO_API = 8090
 PUERTO_PAGINA = 5173
 CLAVE = "un caballo azul en Otavalo"
 OTRA_CLAVE = "tres llamas verdes en Ibarra"
+PIN_DEL_ADMIN = "482615"
 INFORME = Path("target/prueba-api.txt")
 REGISTRO = Path("target/prueba-api-backend.log")
 
@@ -447,11 +448,19 @@ def entrar(correo, clave):
     return sesion
 
 
+def confirmar_admin():
+    """Lo que piden los cambios delicados: ingresar otra vez y el PIN. Vale 5 minutos, así que se repite antes de cada uno."""
+    d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})
+    llamar("POST /api/account/pin/confirm", d.admin, {"pin": PIN_DEL_ADMIN})
+
+
 @seccion("Ingreso con Google")
 def _():
     d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})
     ver(d.admin.rol == "ADMIN", "esa cuenta de Google no es la de ADMIN_EMAIL")
     llamar("POST /api/auth/google", datos={"idToken": "falso"}, espera=401, codigo="INVALID_GOOGLE_TOKEN")
+    llamar("PUT /api/account/pin", d.admin, {"pin": "4826"}, espera=400, codigo="WEAK_PIN")
+    llamar("PUT /api/account/pin", d.admin, {"pin": PIN_DEL_ADMIN}, espera=204)
 
 
 @seccion("Una cuenta por buzón")
@@ -460,7 +469,10 @@ def _():
     llamar("POST /api/auth/register", datos={"email": alias("nadie"), "fullName": "Nadie Prueba"}, espera=202)
     ver(psql("SELECT count(*) FROM users") == "1", "un alias del mismo buzón creó otra cuenta")
     # Las demás personas de esta prueba reciben sus correos en ese mismo buzón, así que aquí la regla se apaga.
-    llamar("PUT /api/admin/settings/{key}", d.admin, {"value": "false", "previousValue": "true"}, key="one_account_per_mailbox")
+    apagar = {"value": "false", "previousValue": "true"}
+    llamar("PUT /api/admin/settings/{key}", d.admin, apagar, key="one_account_per_mailbox", espera=428, codigo="AP018")
+    confirmar_admin()
+    llamar("PUT /api/admin/settings/{key}", d.admin, apagar, key="one_account_per_mailbox")
 
 
 @seccion("Registro y contraseña")
@@ -555,13 +567,11 @@ def _():
 @seccion("Lo que la PWA sabe antes de pedir")
 def _():
     ver(llamar("GET /api/public/config")["deuna"] is None, "ofrece DeUna sin decir a dónde transferir")
-    # La cuenta DeUna, el personal y las monedas piden un ingreso reciente y, además, el PIN del administrador.
+    # La cuenta DeUna, el personal y las monedas piden un ingreso reciente y, además, el PIN, los dos en esa misma sesión.
     d.admin = llamar("POST /api/auth/google", datos={"idToken": d.google})
     cambio = {"value": "0991234567", "previousValue": ""}
     llamar("PUT /api/admin/settings/{key}", d.admin, cambio, key="deuna_phone", espera=428, codigo="AP018")
-    llamar("PUT /api/account/pin", d.admin, {"pin": "4826"}, espera=400, codigo="WEAK_PIN")
-    llamar("PUT /api/account/pin", d.admin, {"pin": "482615"}, espera=204)
-    llamar("POST /api/account/pin/confirm", d.admin, {"pin": "482615"})
+    confirmar_admin()
     ver(llamar("GET /api/account/pin", d.admin)["recentLogin"], "no reconoce el ingreso de esta sesión")
     for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
         llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
@@ -953,6 +963,7 @@ def _():
 
 @seccion("Códigos físicos")
 def _():
+    confirmar_admin()
     lote = {"storeCoin": 0.5, "count": 2, "quantity": 1, "maxRedemptions": 1, "prefix": "AMAI"}
     codigos = llamar("POST /api/admin/codes", d.admin, lote, espera=201)["codes"]
     ver(llamar("POST /api/student/codes/redeem", d.ana, {"code": codigos[0].lower()})["storeCoin"] == 0.5, "no dio 0,50 TC")
@@ -1032,6 +1043,7 @@ def _():
 
 @seccion("Parámetros y rentabilidad")
 def _():
+    confirmar_admin()
     clave = "monthly_avatar_top_n"
     actual = fila(llamar("GET /api/admin/settings", d.admin), "key", clave)["value"]
     llamar("PUT /api/admin/settings/{key}", d.admin, {"value": "4", "previousValue": actual}, key=clave)
@@ -1065,6 +1077,7 @@ def _():
 
 @seccion("Eliminar los datos de una cuenta")
 def _():
+    confirmar_admin()
     llamar("GET /api/admin/privacy/{userId}", d.admin, userId=d.caro.id)
     llamar("POST /api/admin/privacy/{userId}/anonymize", d.admin, {"email": "otra@example.com"}, userId=d.caro.id,
            espera=409, codigo="EMAIL_MISMATCH")

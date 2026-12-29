@@ -40,6 +40,14 @@ class CodeTest extends StoreTest {
                 .andExpect(jsonPath("$.items[?(@.id == '" + id + "')].code").isNotEmpty());
     }
 
+    /** Un código con monedas es dinero: con un panel que quedó abierto se imprimía el que se quisiera. */
+    @Test
+    void crearCodigosConMonedasPideElPin() throws Exception {
+        lote(administradorSinConfirmar(), "null", "5000").andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018"));
+        lote(administrador(), "null", "0.5").andExpect(status().isCreated());
+    }
+
     @Test
     void unCodigoNoDaProductosFisicos() throws Exception {
         String agua = nuevaTienda(1).producto().toString();

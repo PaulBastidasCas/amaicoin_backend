@@ -8,7 +8,8 @@ import java.util.UUID;
 
 /**
  * Un comprobante por validar. {@code verifyBefore} es cuando el pedido vence si nadie lo revisa. {@code claimedReference} es el
- * número que escribió el cliente: hay que encontrarlo en DeUna. {@code referenceRepeated}: otro pedido dice el mismo.
+ * número que escribió el cliente: hay que encontrarlo en DeUna. {@code referenceRepeated}: otro pedido dice el
+ * mismo o ya se validó con él, y uno de los dos no es suyo.
  */
 public record PendingReceipt(UUID orderId, String orderCode, OffsetDateTime createdAt, Integer minutesWaiting,
         LocalDate serviceDate, String slotName, String customerName, BigDecimal totalAmount,

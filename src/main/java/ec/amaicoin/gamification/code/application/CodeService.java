@@ -34,7 +34,7 @@ public class CodeService {
         return db.redeemCode(userId, codigo);
     }
 
-    /** Crea el lote y devuelve los códigos, listos para imprimir. */
+    /** Crea el lote y devuelve los códigos, listos para imprimir. Los de TiendaCoin exigen un ingreso reciente y el PIN. */
     public List<String> generate(CodeBatch lote) {
         return db.generateCodes(lote.productId(), lote.count(), lote.quantity(), lote.expiresAt(),
                 lote.maxRedemptions(), lote.prefix(), lote.storeCoin());

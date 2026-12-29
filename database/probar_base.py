@@ -1289,12 +1289,21 @@ def _():
         "ascender a alguien": lambda: ADMIN.uno("SELECT id FROM fn_admin_set_user_role(%s, 'ADMIN')", ana.id),
         "reactivar a un administrador anterior": lambda: ADMIN.uno("SELECT id FROM fn_admin_set_user_active(%s, TRUE)", antiguo.id),
         "regalar monedas": lambda: ADMIN.uno("SELECT fn_coin_admin_adjust(%s, 5000, 'Prueba', 'ADMIN_GRANT')", ana.id),
+        "imprimir monedas": lambda: ADMIN.uno("SELECT fn_generate_physical_codes(NULL, 1, 1, NULL, 1, 'PANEL', 5000)"),
+        "apagar el PIN de los pagos": lambda: parametro("wallet_pin_required", "false"),
+        "cambiar un premio": lambda: parametro("cashback_pct", 10),
+        "eliminar una cuenta": lambda: ADMIN.uno("SELECT fn_anonymize_user(%s, 'Prueba')", ana.id),
     }
     sin_reglas("UPDATE login_attempts SET created_at = created_at - interval '1 hour' WHERE user_id = %s", ADMIN.id)
     try:
         for que, hacer in delicadas.items():
             rechaza("AP018", hacer, f"{que} con un panel que quedó abierto")
         igual((dueno("SELECT count(*) FROM users WHERE email = %s", correo), saldo(ana)), (0, 0.0), "no quedó nada hecho")
+        igual(dueno("SELECT count(*) FROM physical_codes WHERE code LIKE 'PANEL-%%'"), 0, "ni un código con monedas")
+        rechaza("AP010", lambda: parametro("spin_sales_enabled", "true"), "un parámetro bloqueado dice que está bloqueado, no que falta el PIN")
+        rechaza("AP016", lambda: parametro("cashback_pct", 1000), "y un valor fuera de rango, que no se admite")
+        parametro("pickup_grace_minutes", parametro("pickup_grace_minutes", 20))
+        ver(True, "lo que no mueve dinero ni seguridad no espera")
         ADMIN.uno("SELECT id FROM fn_admin_set_user_active(%s, FALSE)", vende.id)
         ADMIN.uno("SELECT id FROM fn_admin_set_user_active(%s, FALSE)", ana.id)
         ADMIN.uno("SELECT id FROM fn_admin_set_user_active(%s, TRUE)", ana.id)
@@ -4355,17 +4364,23 @@ def _():
     rechaza("AP001", lambda: enviar_captura(ana, pedido), "cambiar la captura")
     igual(ADMIN.fila(cola, pedido), (numero, 0, False), "el administrador ve el número que escribió el cliente")
 
-    # El mismo número en dos pedidos se señala; si ya se validó uno, el otro no lo puede usar.
+    # El mismo número en dos pedidos se señala, también si ya se validó uno. No se rechaza: puede que el equivocado sea el otro.
     repetido = apartar(eva, tienda)
     enviar_captura(eva, repetido, numero=numero.lower().replace(" ", "-"))
     igual((ADMIN.fila(cola, pedido)[2], ADMIN.fila(cola, repetido)[2]), (True, True), "un número repetido")
     ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, numero)
     igual(estado(pedido), "VERIFIED", "validado")
     tercero = apartar(eva, tienda)
-    rechaza("AP013", lambda: enviar_captura(eva, tercero, numero=numero), "un número que ya se validó en otro pedido")
     rechaza("23505", lambda: enviar_captura(eva, tercero, captura=captura), "una captura de otro pedido")
-    enviar_captura(eva, tercero)
-    ver(True, "después de los dos errores todavía puede enviar la correcta")
+    igual(enviar_captura(eva, tercero, numero=numero)[2], False, "después del error envía la correcta, y se recibe aunque su número ya se validó en otro")
+    igual(ADMIN.fila(cola, tercero), (numero, 0, True), "y se señala")
+    rechaza("23505", lambda: ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", tercero, numero), "validar dos pedidos con el mismo número")
+    ajeno, leo = "TX" + uuid.uuid4().hex[:12], con_compra(Tienda(2))
+    mal_validado = pedir(con_compra(Tienda(2)), tienda, "DEUNA")
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", mal_validado, ajeno)      # el administrador copió el número de otra transferencia
+    el_dueno = apartar(leo, tienda)
+    enviar_captura(leo, el_dueno, numero=ajeno.lower())
+    igual(ADMIN.fila(cola, el_dueno), (ajeno.lower(), 0, True), "quien sí lo transfirió no se queda sin rastro")
     rechaza(("AP002", "42501"), lambda: dueno("UPDATE orders SET claimed_reference = 'OTRO' WHERE id = %s RETURNING id", tercero), "cambiar el número ya enviado")
     rechaza("AP007", lambda: enviar_captura(ana, pedir(ana, tienda)), "una captura para un pedido en efectivo")
 
@@ -4400,11 +4415,20 @@ def _():
     igual(ADMIN.uno("SELECT count(*) FROM fn_receipts_to_purge(1000) x WHERE x.order_id = %s", pedido), 0, "su captura no se borra mientras tanto")
     ADMIN.uno("SELECT fn_register_refund(%s, 'DEV-1')", pedido)
     igual(ADMIN.fila(POR_DEVOLVER, pedido), None, "al devolver, sale")
+    # Tardía y con un número que ya se validó en otro pedido: también queda, señalada para no devolver dos veces la misma transferencia.
+    numero, validado, repetido = "TX" + uuid.uuid4().hex[:12], pedir(ana, tienda, "DEUNA"), apartar(ana, tienda)
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", validado, numero)
+    vencer_apartado(repetido)
+    TAREAS.filas(SOLTAR)
+    igual(enviar_captura(ana, repetido, numero=numero)[2], True, "una captura tardía con un número ya validado se recibe")
+    senal = "SELECT reference_repeated FROM vw_admin_pending_refunds WHERE order_id = %s"
+    igual(ADMIN.uno(senal, repetido), True, "y el administrador ve que el número es de otro pedido")
     # Si el administrador dice que no llegó, todavía puede reclamar.
     otro = apartar(ana, tienda)
     vencer_apartado(otro)
     TAREAS.filas(SOLTAR)
     enviar_captura(ana, otro)
+    igual(ADMIN.uno(senal, otro), False, "un número que nadie más usó no se señala")
     ADMIN.uno("SELECT fn_mark_payment_missing(%s, 'No está en la cuenta', FALSE)", otro)
     igual(ana.uno("SELECT status::text FROM fn_open_receipt_claim(%s, 'TX-9', 'Sí pagué')", otro), "OPEN", "reclamar por una captura tardía")
     # Un invitado, igual; y pasados los días, hay que hablar con el administrador.
@@ -4561,7 +4585,18 @@ def _():
     uno.uno("SELECT fn_auth_set_pin(%s, %s)", eva.id, HASH)
     uno.uno("SELECT fn_auth_register_pin_success(%s)", eva.id)
     rechaza("AP018", lambda: pedir(Quien(eva.id, COMUN, dos.sesion), tienda, "STORE_COIN", 6), "un pago alto desde el otro teléfono")
+    # Tampoco pagando de a poco: mientras dura esa confirmación, el otro teléfono sigue sumando lo gastado en el día.
+    otro = Quien(eva.id, COMUN, dos.sesion)
+    pedido = pedir(otro, tienda, "STORE_COIN", 5)
+    igual(estado(pedido), "VERIFIED", "hasta 5 TC no hace falta")
+    rechaza("AP018", lambda: pedir(otro, tienda, "STORE_COIN", 1), "un pago chico más, con el PIN confirmado en el primero")
     igual(estado(pedir(Quien(eva.id, COMUN, uno.sesion), tienda, "STORE_COIN", 6)), "VERIFIED", "desde el que confirmó, sí")
+    tienda.caja()
+    entregar(tienda, pedido)                                             # solo caben 3 pedidos abiertos
+    sin_reglas("UPDATE coin_ledger SET created_at = created_at - interval '2 minutes' WHERE user_id = %s", eva.id)
+    sin_reglas("UPDATE user_credentials SET step_up_until = now() - interval '1 minute' WHERE user_id = %s", eva.id)
+    igual(estado(pedir(otro, tienda, "STORE_COIN", 5)), "VERIFIED", "cuando esa confirmación termina, la suma vuelve a empezar para todos")
+    rechaza("AP018", lambda: pedir(otro, tienda, "STORE_COIN", 1), "y otra vez hasta 5 TC")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

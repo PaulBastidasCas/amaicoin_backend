@@ -28,6 +28,8 @@ class PrivacyTest extends StoreTest {
 
         eliminar(admin, ana.usuario(), "otra@gmail.com", "Se le devolvió").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("EMAIL_MISMATCH"));
+        eliminar(administradorSinConfirmar(), ana.usuario(), email, "Se le devolvió").andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018"));
         eliminar(admin, ana.usuario(), email, "").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
         eliminar(admin, ana.usuario(), email, "Se le devolvió").andExpect(status().isNoContent());
         eliminar(admin, ana.usuario(), email, "Se le devolvió").andExpect(status().isNotFound());

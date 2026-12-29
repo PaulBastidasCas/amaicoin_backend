@@ -12,8 +12,9 @@ RUN addgroup -S amaicoin && adduser -S -G amaicoin amaicoin
 WORKDIR /app
 COPY --from=compilar /proyecto/target/amaicoin-backend-*.jar amaicoin.jar
 USER amaicoin
+# Los datos de Java usan hasta la mitad de mem_limit: la otra mitad es para lo que Java ocupa aparte y para /tmp, que también cuenta.
 # Si se queda sin memoria se apaga, y Docker lo vuelve a encender: a medias dejaría peticiones colgadas.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError"
 EXPOSE 8080
 # Sin mirar la base: si ella falla un momento, reiniciar el backend no ayuda.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

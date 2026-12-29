@@ -11,6 +11,7 @@ import ec.amaicoin.mail.event.AuthMail;
 import ec.amaicoin.support.ApiTest;
 import ec.amaicoin.support.CorreosDePrueba;
 import ec.amaicoin.support.FakeGoogle;
+import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,6 +67,21 @@ class PasswordLoginTest extends ApiTest {
         crearCuenta();
         registrar(email).andExpect(status().isAccepted());
         assertThat(correos.sinMas(email)).isTrue();
+    }
+
+    /** Crear una cuenta tarda más que no hacer nada: si se notara en la espera, se sabría quién tiene una. */
+    @Test
+    void elTiempoDeRespuestaNoDiceSiLaCuentaExiste() throws Exception {
+        crearCuenta();
+        for (String correo : new String[] {email, "nadie." + UUID.randomUUID() + "@example.com"}) {
+            for (String[] peticion : new String[][] {
+                    {"/links", "{\"email\":\"%s\",\"purpose\":\"PASSWORD_RESET\"}"},
+                    {"/register", "{\"email\":\"%s\",\"fullName\":\"Ana Prueba\"}"}}) {
+                long inicio = System.nanoTime();
+                enviar(peticion[0], peticion[1], correo).andExpect(status().isAccepted());
+                assertThat(Duration.ofNanos(System.nanoTime() - inicio)).isGreaterThanOrEqualTo(Duration.ofMillis(250));
+            }
+        }
     }
 
     /** ana+1@gmail.com y a.na@gmail.com llegan al buzón de ana@gmail.com. */

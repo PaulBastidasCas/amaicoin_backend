@@ -107,6 +107,26 @@ class DeUnaPaymentTest extends StoreTest {
                 .andExpect(jsonPath(fila + ".hasReceipt").value(hasItem(true)));
     }
 
+    /** Quizá el equivocado sea el otro pedido: rechazarla dejaba al cliente sin nada que reclamar. */
+    @Test
+    void unNumeroYaValidadoSeRecibeYSeSenala() throws Exception {
+        String numero = transaccion();
+        validar(pagarConDeUna(clienteNuevo(), tienda, 1), numero).andExpect(status().isNoContent());
+
+        Dispositivo ana = clienteNuevo();
+        String aTiempo = apartarConDeUna(ana, tienda, 1);
+        String tardio = apartarConDeUna(ana, tienda, 1);
+        enviarCaptura(ana, aTiempo, captura(), numero).andExpect(status().isOk()).andExpect(jsonPath("$.late").value(false));
+        porValidar().andExpect(jsonPath("$.items[?(@.orderId == '" + aTiempo + "')].referenceRepeated").value(hasItem(true)));
+        validar(aTiempo, numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"));
+
+        envejecer(tardio, "receipt_due_at = now() - interval '1 minute'");
+        tareas.expireHolds();
+        enviarCaptura(ana, tardio, captura(), numero).andExpect(status().isOk()).andExpect(jsonPath("$.late").value(true));
+        api.perform(con(admin, get("/api/admin/refunds").param("size", "100"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.orderId == '" + tardio + "')].referenceRepeated").value(hasItem(true)));
+    }
+
     /** Se cuentan antes de leerlas, aunque después no sirvan. */
     @Test
     void enviarMuchasCapturasSeguidasSeFrena() throws Exception {
