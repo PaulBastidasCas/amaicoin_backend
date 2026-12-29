@@ -1,12 +1,18 @@
 package ec.amaicoin.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /** SAD 8.4: las reglas que mantienen separados los módulos y las capas. */
@@ -47,6 +53,17 @@ class ArchitectureTest {
     void losServiciosNoEscribenSql() {
         noClasses().that().resideInAnyPackage(capas("application", "api"))
                 .should().dependOnClassesThat().resideInAnyPackage("org.springframework.jdbc..", "java.sql..").check(CLASES);
+    }
+
+    /** En la descripción de la API cada dato se conoce por su nombre: si dos se llaman igual, uno tapa al otro. */
+    @Test
+    void dosDatosNoSeLlamanIgual() {
+        Map<String, List<String>> porNombre = CLASES.stream()
+                .filter(clase -> (clase.isRecord() || clase.isEnum()) && clase.getModifiers().contains(JavaModifier.PUBLIC))
+                .collect(Collectors.groupingBy(JavaClass::getSimpleName, TreeMap::new,
+                        Collectors.mapping(JavaClass::getName, Collectors.toList())));
+        porNombre.values().removeIf(clases -> clases.size() == 1);
+        assertThat(porNombre).isEmpty();
     }
 
     /** El paquete de esa capa en cada módulo. */

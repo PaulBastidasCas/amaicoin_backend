@@ -1,9 +1,9 @@
 # Producción: Supabase por el pooler en modo transacción y con TLS.
 spring:
   datasource:
-    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:6543}/${DB_NAME:postgres}?sslmode=require&prepareThreshold=0
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:6543}/${DB_NAME:postgres}?sslmode=require&prepareThreshold=0${DB_PARAMS:}
   flyway:
-    url: jdbc:postgresql://${DB_DIRECT_HOST}:${DB_DIRECT_PORT:5432}/${DB_NAME:postgres}?sslmode=require
+    url: jdbc:postgresql://${DB_DIRECT_HOST}:${DB_DIRECT_PORT:5432}/${DB_NAME:postgres}?sslmode=require${DB_DIRECT_PARAMS:}
 
 server:
   request:

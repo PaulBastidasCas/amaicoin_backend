@@ -45,7 +45,7 @@ public class PassSeasonAdminController {
     }
 
     /** {@code granted} es falso si ya lo tenía. */
-    public record Granted(boolean granted) {
+    public record PassGranted(boolean granted) {
     }
 
     private final PassSeasonService temporadas;
@@ -102,7 +102,7 @@ public class PassSeasonAdminController {
 
     /** Regala el Pase de la temporada en curso o, entre dos temporadas, el de la siguiente. */
     @PostMapping("/gifts")
-    public Granted grant(@Valid @RequestBody Gift datos) {
-        return new Granted(temporadas.grant(datos.userId(), datos.note()));
+    public PassGranted grant(@Valid @RequestBody Gift datos) {
+        return new PassGranted(temporadas.grant(datos.userId(), datos.note()));
     }
 }

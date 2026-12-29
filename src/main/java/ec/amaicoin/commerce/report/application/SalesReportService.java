@@ -8,12 +8,16 @@ import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.domain.repository.commerce.AdminOrdersAuditRepository;
 import ec.amaicoin.domain.repository.commerce.AdminRealRevenueRepository;
 import ec.amaicoin.domain.view.commerce.RealRevenueRow;
+import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.DateRange;
 import ec.amaicoin.web.support.PageResponse;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,11 +41,24 @@ public class SalesReportService {
         this.productos = productos;
     }
 
-    /** Los pedidos hechos en esas fechas, del último al primero. */
-    public PageResponse<OrderAudit> orders(LocalDate desde, LocalDate hasta, Pageable pagina) {
+    /**
+     * Los pedidos hechos en esas fechas, del último al primero.
+     *
+     * @param cliente solo los de ese estudiante; sin él, los de todos
+     */
+    public PageResponse<OrderAudit> orders(UUID cliente, LocalDate desde, LocalDate hasta, Pageable pagina) {
         DateRange dias = DateRange.of(desde, hasta, db.today());
-        return PageResponse.of(auditoria.findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDescOrderIdDesc(
-                db.midnight(dias.from()), db.midnight(dias.to().plusDays(1)), pagina), OrderAudit::of);
+        OffsetDateTime inicio = db.midnight(dias.from());
+        OffsetDateTime fin = db.midnight(dias.to().plusDays(1));
+        return PageResponse.of(cliente != null ? auditoria.findByCustomer(cliente, inicio, fin, pagina)
+                : auditoria.findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDescOrderIdDesc(inicio, fin,
+                        pagina), OrderAudit::of);
+    }
+
+    /** @param codigo el que dicta el cliente, como ORD-57, de cualquier fecha */
+    public OrderAudit order(String codigo) {
+        return auditoria.findByOrderCode(codigo.strip().toUpperCase(Locale.ROOT)).map(OrderAudit::of).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Ningún pedido tiene ese código"));
     }
 
     public List<StatusChange> history(UUID orderId) {

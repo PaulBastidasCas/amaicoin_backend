@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ec.amaicoin.support.StoreTest;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,9 @@ class StudentOrderTest extends StoreTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].scheduleId").value(tienda.turno().toString()))
                 .andExpect(jsonPath("$[0].serviceDate").value(tienda.dia().toString()))
-                .andExpect(jsonPath("$[0].startTime").value(startsWith("08:00")));
+                .andExpect(jsonPath("$[0].startTime").value(startsWith("08:00")))
+                .andExpect(jsonPath("$[0].cashPickupUntil").isNotEmpty())
+                .andExpect(jsonPath("$[0].paidPickupUntil").isNotEmpty());
         catalogo().andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].productName").value("Agua"))
                 .andExpect(jsonPath("$[0].price").value(0.75))
@@ -79,6 +82,17 @@ class StudentOrderTest extends StoreTest {
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].items.length()").value(1))
                 .andExpect(jsonPath("$.hasNext").value(false));
+    }
+
+    /** RF-PAG-02.6: lo que se le dijo antes de confirmar es lo que rige después. */
+    @Test
+    void elPlazoQueSeMuestraAlPedirEsElDelPedido() throws Exception {
+        marcarCasilla(ana);
+        String mostrado = valor(api.perform(get("/api/public/locations/{id}/turns", tienda.escuela())).andReturn()
+                .getResponse(), "cashPickupUntil");
+        String delPedido = valor(pedir(ana, "CASH", 1, "0.75").andExpect(status().isCreated()).andReturn().getResponse(),
+                "pickupUntil");
+        assertThat(OffsetDateTime.parse(delPedido).toInstant()).isEqualTo(OffsetDateTime.parse(mostrado).toInstant());
     }
 
     @Test

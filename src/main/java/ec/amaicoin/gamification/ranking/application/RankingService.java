@@ -6,7 +6,7 @@ import ec.amaicoin.domain.repository.gamification.GameLeaderboardRepository;
 import ec.amaicoin.domain.repository.gamification.WeeklyLeaderboardRepository;
 import ec.amaicoin.domain.view.gamification.WeeklyLeaderboardView;
 import ec.amaicoin.gamification.ranking.application.Leaderboard.Entry;
-import ec.amaicoin.gamification.ranking.application.Leaderboard.Position;
+import ec.amaicoin.gamification.ranking.application.Leaderboard.ScorePosition;
 import ec.amaicoin.gamification.ranking.infrastructure.PodiumReader;
 import ec.amaicoin.gamification.ranking.infrastructure.PodiumRow;
 import java.util.List;
@@ -36,10 +36,10 @@ public class RankingService {
 
     /** Los puntos por compras de esta semana, de lunes a domingo. */
     public Leaderboard weekly(UUID userId) {
-        List<WeeklyLeaderboardView> todos = compras.findAllByOrderByRankPosition();
-        Position mio = todos.stream().filter(fila -> fila.getUserId().equals(userId)).findFirst()
-                .map(fila -> new Position(fila.getRankPosition(), fila.getWeeklyPoints())).orElse(null);
-        return new Leaderboard(todos.stream().limit(PUESTOS).map(fila -> new Entry(fila.getRankPosition(),
+        List<WeeklyLeaderboardView> puestos = compras.findTopAndOwn(PUESTOS, userId);
+        ScorePosition mio = puestos.stream().filter(fila -> fila.getUserId().equals(userId)).findFirst()
+                .map(fila -> new ScorePosition(fila.getRankPosition(), fila.getWeeklyPoints())).orElse(null);
+        return new Leaderboard(puestos.stream().limit(PUESTOS).map(fila -> new Entry(fila.getRankPosition(),
                 fila.getPublicName(), fila.getWeeklyPoints(), null, fila.getUserId().equals(userId))).toList(), mio);
     }
 
@@ -48,7 +48,7 @@ public class RankingService {
         List<Entry> primeros = juegos.findByGame(juego).stream().map(fila -> new Entry(fila.rankPosition(),
                 fila.publicName(), fila.bestScore(), fila.bestLevel(), fila.userId().equals(userId))).toList();
         return new Leaderboard(primeros, db.myGameWeek(juego)
-                .map(fila -> new Position(fila.rankPosition(), fila.bestScore())).orElse(null));
+                .map(fila -> new ScorePosition(fila.rankPosition(), fila.bestScore())).orElse(null));
     }
 
     /** Los ganadores de las últimas semanas. Sin juego, los del ranking de compras. */

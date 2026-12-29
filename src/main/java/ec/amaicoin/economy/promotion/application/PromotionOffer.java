@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.UUID;
 
 /** Una promoción vigente, como la ve el estudiante. Se paga solo con TiendaCoin. */
-public record PromotionOffer(UUID id, String code, String name, String description, OffsetDateTime endsAt,
-        List<OfferedProduct> products) {
+public record PromotionOffer(UUID id, String code, String name, String description, String imageUrl,
+        OffsetDateTime endsAt, List<OfferedProduct> products) {
 
     /** Sin {@code unitsLeft...}, ese cupo no tiene límite. */
     public record OfferedProduct(UUID productId, String name, ProductType type, String imageUrl, BigDecimal listPrice,
@@ -26,6 +26,7 @@ public record PromotionOffer(UUID id, String code, String name, String descripti
     static PromotionOffer of(List<PromotionRow> filas) {
         PromotionRow primera = filas.getFirst();
         return new PromotionOffer(primera.promotionId(), primera.promotionCode(), primera.promotionName(),
-                primera.description(), primera.endsAt(), filas.stream().map(OfferedProduct::of).toList());
+                primera.description(), primera.promotionImageUrl(), primera.endsAt(),
+                filas.stream().map(OfferedProduct::of).toList());
     }
 }

@@ -3,6 +3,7 @@ package ec.amaicoin.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -92,6 +93,19 @@ class StaffTest extends StoreTest {
         api.perform(con(admin, get("/api/admin/users/{id}", id))).andExpect(jsonPath("$.blockedReason").value("Prueba"));
         api.perform(con(admin, post("/api/admin/users/{id}/unblock", id))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.blocked").value(false));
+    }
+
+    /** RF-AUT-01.10: el alias lo ven los demás estudiantes, así que alguien debe poder quitarlo. */
+    @Test
+    void elAdministradorQuitaUnAliasOfensivo() throws Exception {
+        Dispositivo ana = ingresar(unico, email);
+        api.perform(con(ana, conJson(put("/api/account/profile"), "{\"fullName\":\"Ana Prueba\",\"displayName\":\"Feo\"}")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Feo"));
+        api.perform(con(ana, delete("/api/admin/users/{id}/display-name", ana.usuario()))).andExpect(status().isForbidden());
+        api.perform(con(admin, delete("/api/admin/users/{id}/display-name", ana.usuario()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").isEmpty()).andExpect(jsonPath("$.fullName").value("Ana Prueba"));
+        api.perform(con(admin, get("/api/admin/audit").param("subject", ana.usuario().toString()).param("table", "users")))
+                .andExpect(jsonPath("$.items[0].actorId").value(admin.usuario().toString()));
     }
 
     @Test

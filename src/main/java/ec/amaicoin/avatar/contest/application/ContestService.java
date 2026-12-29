@@ -1,7 +1,7 @@
 package ec.amaicoin.avatar.contest.application;
 
 import ec.amaicoin.avatar.contest.application.ContestStatus.Place;
-import ec.amaicoin.avatar.contest.application.ContestStatus.Position;
+import ec.amaicoin.avatar.contest.application.ContestStatus.VotePosition;
 import ec.amaicoin.avatar.contest.infrastructure.CandidateReader;
 import ec.amaicoin.avatar.contest.infrastructure.CandidateReader.Candidate;
 import ec.amaicoin.avatar.wardrobe.infrastructure.AvatarLayer;
@@ -49,15 +49,15 @@ public class ContestService {
     @Transactional(readOnly = true)
     public ContestStatus current(UUID userId) {
         List<UUID> votados = candidatos.findVotedBy(userId);
-        List<MonthlyAvatarLeaderboardView> todos = ranking.findAllByOrderByRankPosition();
-        List<MonthlyAvatarLeaderboardView> primeros = todos.stream().limit(PUESTOS).toList();
+        List<MonthlyAvatarLeaderboardView> conElMio = ranking.findTopAndOwn(PUESTOS, userId);
+        List<MonthlyAvatarLeaderboardView> primeros = conElMio.stream().limit(PUESTOS).toList();
         Map<UUID, List<AvatarLayer>> avatares =
                 capas.findByUsers(primeros.stream().map(MonthlyAvatarLeaderboardView::getUserId).toList());
         List<Place> puestos = primeros.stream().map(fila -> new Place(fila.getRankPosition(), fila.getMonthlyVotes(),
                 fila.getUserId().equals(userId), new ContestEntry(fila.getUserId(), fila.getPublicName(),
                         votados.contains(fila.getUserId()), avatares.get(fila.getUserId())))).toList();
-        Position mio = todos.stream().filter(fila -> fila.getUserId().equals(userId)).findFirst()
-                .map(fila -> new Position(fila.getRankPosition(), fila.getMonthlyVotes())).orElse(null);
+        VotePosition mio = conElMio.stream().filter(fila -> fila.getUserId().equals(userId)).findFirst()
+                .map(fila -> new VotePosition(fila.getRankPosition(), fila.getMonthlyVotes())).orElse(null);
         int porMes = db.intSetting("max_avatar_votes_per_month");
         return new ContestStatus(Math.max(porMes - votados.size(), 0), puestos, mio);
     }

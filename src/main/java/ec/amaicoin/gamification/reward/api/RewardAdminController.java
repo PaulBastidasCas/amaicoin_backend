@@ -25,10 +25,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin/rewards")
 public class RewardAdminController {
 
-    public record Granted(boolean granted) {
+    public record RewardGranted(boolean granted) {
     }
 
-    public record Extension(@NotNull @Min(1) @Max(90) Integer days, @NotBlank @Size(max = 200) String note) {
+    public record RewardExtension(@NotNull @Min(1) @Max(90) Integer days, @NotBlank @Size(max = 200) String note) {
     }
 
     private final RewardService premios;
@@ -43,13 +43,13 @@ public class RewardAdminController {
     }
 
     @PostMapping
-    public Granted grant(@Valid @RequestBody RewardGrant datos) {
-        return new Granted(premios.grant(datos));
+    public RewardGranted grant(@Valid @RequestBody RewardGrant datos) {
+        return new RewardGranted(premios.grant(datos));
     }
 
     @PostMapping("/{id}/extend")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void extend(@PathVariable UUID id, @Valid @RequestBody Extension datos) {
+    public void extend(@PathVariable UUID id, @Valid @RequestBody RewardExtension datos) {
         premios.extend(id, datos.days(), datos.note());
     }
 }

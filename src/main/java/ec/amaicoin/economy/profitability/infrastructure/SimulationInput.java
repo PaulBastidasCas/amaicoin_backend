@@ -12,10 +12,10 @@ import java.math.BigDecimal;
  */
 public record SimulationInput(
         @NotNull @PositiveOrZero @Digits(integer = 9, fraction = 2) BigDecimal salesUsd,
-        @NotNull @PositiveOrZero @DecimalMax("100") BigDecimal grossMarginPct,
-        @NotNull @PositiveOrZero @DecimalMax("100") BigDecimal unusedCoinsPct,
+        @NotNull @PositiveOrZero @DecimalMax("100") @Digits(integer = 3, fraction = 2) BigDecimal grossMarginPct,
+        @NotNull @PositiveOrZero @DecimalMax("100") @Digits(integer = 3, fraction = 2) BigDecimal unusedCoinsPct,
         @NotNull @PositiveOrZero @Digits(integer = 9, fraction = 6) BigDecimal extraCoins,
         @NotNull @PositiveOrZero @DecimalMax("1000000") Integer passMembers,
-        @NotNull @PositiveOrZero @DecimalMax("100") BigDecimal memberSalesPct,
+        @NotNull @PositiveOrZero @DecimalMax("100") @Digits(integer = 3, fraction = 2) BigDecimal memberSalesPct,
         @NotNull @PositiveOrZero @DecimalMax("1000000") Integer paidReferrals) {
 }

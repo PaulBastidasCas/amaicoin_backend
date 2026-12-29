@@ -5,6 +5,7 @@ import ec.amaicoin.domain.entity.economy.AppSetting;
 import ec.amaicoin.domain.repository.economy.AppSettingRepository;
 import ec.amaicoin.web.error.ApiException;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,13 @@ public class SettingsService {
     @Transactional(readOnly = true)
     public List<SettingInfo> list() {
         return parametros.findAllByOrderByKey().stream().map(SettingInfo::of).toList();
+    }
+
+    /** Los que cualquiera puede ver. */
+    @Transactional(readOnly = true)
+    public PublicConfig publicConfig() {
+        return PublicConfig.of(parametros.findByKeyIn(PublicConfig.PARAMETROS).stream()
+                .collect(Collectors.toMap(AppSetting::getKey, AppSetting::getValue)));
     }
 
     /** @param visto el valor que tenía cuando lo leyó quien lo edita, para no pisar el cambio de otro */

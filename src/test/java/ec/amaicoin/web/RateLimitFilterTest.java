@@ -35,8 +35,8 @@ class RateLimitFilterTest {
         MockHttpServletResponse rechazo = llamar("/api/auth/login", "10.0.0.1");
         assertThat(rechazo.getStatus()).isEqualTo(429);
         assertThat(esperas).singleElement(DURATION).isBetween(Duration.ofSeconds(1), Duration.ofSeconds(20));
-        // Entrar con Google cuenta en el mismo límite; otra IP y los enlaces, no.
-        assertThat(llamar("/api/auth/google", "10.0.0.1").getStatus()).isEqualTo(429);
+        // Otra IP, los enlaces y entrar con Google, que no tiene contraseña que adivinar, cuentan aparte.
+        assertThat(llamar("/api/auth/google", "10.0.0.1").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/auth/login", "10.0.0.2").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/auth/links", "10.0.0.1").getStatus()).isEqualTo(200);
     }

@@ -18,6 +18,16 @@ spring:
     hikari:
       pool-name: comun
       maximum-pool-size: ${DB_POOL_SIZE:8}
+  web:                             # los mensajes de validación, siempre en español
+    locale: es
+    locale-resolver: fixed
+  jackson:
+    factory:
+      constraints:
+        read:
+          max-document-length: 262144    # 256 KB: el JSON más grande que envía la PWA no llega a 20
+    deserialization:
+      accept-float-as-int: false        # 1.5 unidades es un error, no 1 unidad
   servlet:
     multipart:                     # una captura de pantalla pesa mucho menos
       max-file-size: 5MB
@@ -26,7 +36,7 @@ spring:
     open-in-view: false            # fuera de una transacción no hay actor
     hibernate:
       ddl-auto: none               # el esquema lo gobiernan las migraciones
-  flyway:                          # con el propietario y la conexión directa, nunca por el pooler
+  flyway:                          # con el propietario y la conexión directa, nunca por el pooler en modo transacción
     url: jdbc:postgresql://${DB_DIRECT_HOST:localhost}:${DB_DIRECT_PORT:5432}/${DB_NAME:amaicoin}${DB_DIRECT_PARAMS:}
     user: ${DB_OWNER_USER:postgres}
     password: ${DB_OWNER_PASSWORD}
@@ -35,8 +45,17 @@ spring:
       "[admin_name]": ${ADMIN_NAME}
 
 server:
+  compression:                     # los catálogos llegan por la red del teléfono
+    enabled: true
   tomcat:
     max-swallow-size: 20MB         # para responder que el archivo pesa demasiado, en vez de cortar la conexión
+
+springdoc:                         # la descripción de la API, solo en desarrollo (/swagger-ui.html)
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+  override-with-generic-response: false      # los errores los describe OpenApiConfig
 
 management:
   endpoints:

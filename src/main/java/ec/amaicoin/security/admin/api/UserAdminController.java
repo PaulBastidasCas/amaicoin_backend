@@ -12,6 +12,7 @@ import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -69,6 +70,12 @@ public class UserAdminController {
     @PutMapping("/{id}/cedula")
     public UserDetail setCedula(@PathVariable UUID id, @RequestBody NewCedula datos) {
         return cuentas.setCedula(id, datos.cedula() == null || datos.cedula().isBlank() ? null : datos.cedula().strip());
+    }
+
+    /** Le quita el alias: lo ven los demás estudiantes, y puede ser ofensivo. */
+    @DeleteMapping("/{id}/display-name")
+    public UserDetail removeAlias(@PathVariable UUID id) {
+        return cuentas.removeAlias(id);
     }
 
     /** Vuelve a dejarlo pedir y pagar como antes. */

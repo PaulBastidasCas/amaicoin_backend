@@ -19,7 +19,8 @@ class ReportsTest extends StoreTest {
     void unaEntregaYUnaVentaDirectaLleganALosReportes() throws Exception {
         Tienda tienda = tiendaAbierta(10);
         Dispositivo vendedor = nuevoVendedor(tienda.carrito());
-        String pedido = pedirEnEfectivo(clienteNuevo(), tienda, 2);
+        Dispositivo ana = clienteNuevo();
+        String pedido = pedirEnEfectivo(ana, tienda, 2);
         String caja = valor(api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
                         "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}")))
                 .andExpect(status().isCreated()).andReturn().getResponse(), "id");
@@ -33,6 +34,12 @@ class ReportsTest extends StoreTest {
         ver("sales/orders?size=100")
                 .andExpect(jsonPath("$.items[?(@.orderId == '" + pedido + "')].itemsDetail").value(hasItem("2x Agua")))
                 .andExpect(jsonPath("$.items[?(@.orderId == '" + pedido + "')].hasReceipt").value(hasItem(false)));
+        String codigo = consultaComoPropietario("SELECT order_code FROM orders WHERE id = '" + pedido + "'");
+        ver("sales/orders/by-code/" + codigo.toLowerCase()).andExpect(jsonPath("$.orderId").value(pedido));
+        api.perform(con(administrador(), get("/api/admin/reports/sales/orders/by-code/ORD-0"))).andExpect(status().isNotFound());
+        ver("sales/orders?customerId=" + ana.usuario()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].orderCode").value(codigo));
+        ver("sales/orders?customerId=" + vendedor.usuario()).andExpect(jsonPath("$.items").isEmpty());
         ver("sales/orders/" + pedido + "/history").andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].toStatus").value("PENDING_CASH"))
                 .andExpect(jsonPath("$[1].toStatus").value("DELIVERED"))

@@ -56,10 +56,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 new Regla("enlaces", limites.linksPerHour(), Duration.ofHours(1),
                         rutas("/api/auth/register", "/api/auth/links")),
                 new Regla("ingresos", limites.loginsPerMinute(), Duration.ofMinutes(1),
-                        rutas("/api/auth/google", "/api/auth/login", "/api/auth/verify-email", "/api/auth/reset-password",
-                                "/api/auth/unlock", "/api/auth/reset-pin")),
+                        rutas("/api/auth/login", "/api/auth/verify-email", "/api/auth/reset-password", "/api/auth/unlock",
+                                "/api/auth/reset-pin")),
                 new Regla("pedidos de invitado", limites.guestOrdersPerHour(), Duration.ofHours(1),
                         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/guest/orders")),
+                // También entrar con Google: no hay contraseña que adivinar, y un curso entero ingresa a la vez por la misma IP.
                 new Regla("resto", limites.requestsPerMinute(), Duration.ofMinutes(1),
                         rutas("/api/auth/**", "/api/public/**", "/api/guest/**")));
     }

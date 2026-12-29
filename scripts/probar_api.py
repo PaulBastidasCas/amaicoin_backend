@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Prueba las 194 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 197 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
-    python3 ~/Descargas/probar_api.py
+    python3 scripts/probar_api.py
 
 Qué hace:
   1. Crea una base aparte, amaicoin_pruebas, en el contenedor amaicoin-db. La tuya no se toca.
@@ -140,6 +140,7 @@ GET /api/admin/reports/money/flow
 GET /api/admin/reports/money/liability
 GET /api/admin/reports/money/mismatches
 GET /api/admin/reports/sales/orders
+GET /api/admin/reports/sales/orders/by-code/{code}
 GET /api/admin/reports/sales/orders/{id}/history
 GET /api/admin/reports/sales/products
 GET /api/admin/reports/sales/revenue
@@ -163,6 +164,7 @@ POST /api/admin/users/search
 GET /api/admin/users/{id}
 PUT /api/admin/users/{id}/active
 PUT /api/admin/users/{id}/cedula
+DELETE /api/admin/users/{id}/display-name
 PUT /api/admin/users/{id}/role
 POST /api/admin/users/{id}/unblock
 POST /api/admin/users/{id}/unlock-credentials
@@ -182,6 +184,7 @@ POST /api/guest/orders
 GET /api/guest/orders/{qrToken}
 POST /api/guest/orders/{qrToken}/claim
 GET /api/public/catalog
+GET /api/public/config
 GET /api/public/documents
 GET /api/public/locations
 GET /api/public/locations/{id}/turns
@@ -532,8 +535,19 @@ def _():
     ver(fila(llamar("GET /api/admin/days-off", d.admin)["items"], "id", libre), "falta el día sin atención")
     llamar("DELETE /api/admin/days-off/{id}", d.admin, id=libre, espera=204)
     ver(fila(llamar("GET /api/public/locations"), "id", d.escuela), "la escuela no se ve sin sesión")
-    ver(fila(llamar("GET /api/public/locations/{id}/turns", id=d.escuela), "scheduleId", d.turno_manana),
-        "falta el turno de mañana")
+    proximo = fila(llamar("GET /api/public/locations/{id}/turns", id=d.escuela), "scheduleId", d.turno_manana)
+    ver(proximo, "falta el turno de mañana")
+    ver(proximo["cashPickupUntil"] and proximo["paidPickupUntil"], "el turno no dice hasta cuándo se retira")
+
+
+@seccion("Lo que la PWA sabe antes de pedir")
+def _():
+    ver(llamar("GET /api/public/config")["deuna"] is None, "ofrece DeUna sin decir a dónde transferir")
+    for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
+        llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
+    ver(llamar("GET /api/public/config")["deuna"]["phone"] == "0991234567", "no dice a dónde transferir")
+    error = llamar("GET /api/public/catalog", espera=400, codigo="INVALID_REQUEST")
+    ver(error["errors"] == [{"field": "locationId", "message": "es obligatorio"}], "no dice qué dato falta")
 
 
 @seccion("Personal")
@@ -565,6 +579,8 @@ def _():
     for activa in (False, True):
         llamar("PUT /api/admin/users/{id}/active", d.admin, {"active": activa}, id=caro)
     llamar("PUT /api/admin/users/{id}/cedula", d.admin, {"cedula": cedula()}, id=caro)
+    psql(f"UPDATE users SET display_name = 'Ofensivo' WHERE id = '{caro}'", sin_reglas=True)
+    ver(llamar("DELETE /api/admin/users/{id}/display-name", d.admin, id=caro)["displayName"] is None, "siguió el alias")
     psql(f"UPDATE users SET is_blocked = TRUE, blocked_at = now(), blocked_reason = 'Prueba' WHERE id = '{caro}'",
          sin_reglas=True)
     ver(llamar("POST /api/admin/users/{id}/unblock", d.admin, id=caro)["blocked"] is False, "siguió bloqueada")
@@ -672,6 +688,7 @@ def _():
     barato = pedido_de_agua("CASH")
     barato["items"][0]["unitPrice"] = 0.10
     llamar("POST /api/student/orders", d.ana, barato, espera=400, codigo="AP007")
+    llamar("POST /api/student/orders", d.ana, pedido_de_agua("CASH", 1.5), espera=400, codigo="INVALID_REQUEST")
 
 
 @seccion("Caja y entrega en efectivo")
@@ -788,7 +805,8 @@ def _():
     llamar("PUT /api/admin/promotions/{id}", d.admin, promo | {"description": "Solo hoy"}, id=una)
     llamar("PUT /api/admin/promotions/{id}/products/{productId}", d.admin, {"coinPrice": 0.25, "maxUnitsPerUser": 2},
            id=una, productId=d.agua, espera=204)
-    ver(fila(llamar("GET /api/student/promotions", d.ana), "id", una), "la promoción no se ve")
+    vigente = fila(llamar("GET /api/student/promotions", d.ana), "id", una)
+    ver(vigente and vigente["products"][0]["imageUrl"] == d.foto, "la promoción no se ve con la foto del producto")
     pagado = llamar("POST /api/student/orders", d.ana,
                     {"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno_manana,
                      "serviceDate": str(d.manana), "items": [
@@ -955,6 +973,10 @@ def _():
 def _():
     ver(fila(llamar("GET /api/admin/reports/sales/orders", d.admin, consulta={"size": 100})["items"],
              "orderId", d.entregado["id"]), "falta el pedido entregado en el reporte")
+    hallado = llamar("GET /api/admin/reports/sales/orders/by-code/{code}", d.admin, code=d.entregado["orderCode"])
+    ver(hallado["orderId"] == d.entregado["id"], "el código no encontró el pedido")
+    suyos = llamar("GET /api/admin/reports/sales/orders", d.admin, consulta={"customerId": d.ana.id})["items"]
+    ver(suyos and all(p["customerName"] == "Ana Prueba" for p in suyos), "trae pedidos de otra persona")
     ver(len(llamar("GET /api/admin/reports/sales/orders/{id}/history", d.admin, id=d.entregado["id"])) == 2, "otra historia")
     ver(llamar("GET /api/admin/reports/sales/revenue", d.admin), "el reporte de ingresos está vacío")
     ver(llamar("GET /api/admin/reports/sales/products", d.admin), "el reporte de productos está vacío")

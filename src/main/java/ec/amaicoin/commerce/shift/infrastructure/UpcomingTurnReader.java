@@ -12,7 +12,9 @@ public class UpcomingTurnReader {
 
     private static final String CONSULTA = """
             SELECT s.id AS schedule_id, s.slot_name, d.dia::date AS service_date, s.start_time, s.end_time,
-                   (d.dia::date + s.start_time) AT TIME ZONE fn_app_tz() AS starts_at, c.id AS cart_id, c.name AS cart_name
+                   (d.dia::date + s.start_time) AT TIME ZONE fn_app_tz() AS starts_at, c.id AS cart_id, c.name AS cart_name,
+                   fn_pickup_until(s.id, d.dia::date, 'PENDING_CASH') AS cash_pickup_until,
+                   fn_pickup_until(s.id, d.dia::date, 'VERIFIED') AS paid_pickup_until
               FROM schedules s
               JOIN carts c ON c.id = s.cart_id
              CROSS JOIN generate_series(fn_local_today(), fn_local_today() + fn_setting_int('max_preorder_days'),

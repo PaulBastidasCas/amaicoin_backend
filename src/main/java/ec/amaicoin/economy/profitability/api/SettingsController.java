@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SettingsController {
 
     /** Los dos van como texto, igual que en la lista. {@code previousValue} es el que se leyó antes de editar. */
-    public record Change(@NotNull @Size(max = 500) String value, @NotNull String previousValue) {
+    public record SettingChange(@NotNull @Size(max = 500) String value, @NotNull String previousValue) {
     }
 
     private final SettingsService parametros;
@@ -34,7 +34,7 @@ public class SettingsController {
 
     /** El cambio vale desde ese momento. Su historial está en {@code /api/admin/audit?table=app_settings}. */
     @PutMapping("/{key}")
-    public SettingInfo update(@PathVariable String key, @Valid @RequestBody Change datos) {
+    public SettingInfo update(@PathVariable String key, @Valid @RequestBody SettingChange datos) {
         return parametros.update(key, datos.value(), datos.previousValue());
     }
 }

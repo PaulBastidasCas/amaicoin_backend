@@ -5,6 +5,7 @@ import ec.amaicoin.avatar.character.application.CharacterService;
 import ec.amaicoin.db.api.CharacterChangeRow;
 import ec.amaicoin.web.support.CurrentSession;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
@@ -22,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class CharacterController {
 
     /** {@code priceTc}: el precio que vio en la lista. Si ya es otro, responde {@code AP007} y no cobra. */
-    public record Change(@NotNull UUID productId, @NotNull @PositiveOrZero BigDecimal priceTc) {
+    public record CharacterChange(@NotNull UUID productId, @NotNull @PositiveOrZero
+            @Digits(integer = 6, fraction = 6) BigDecimal priceTc) {
     }
 
     private final CharacterService personajes;
@@ -37,7 +39,7 @@ public class CharacterController {
     }
 
     @PutMapping
-    public CharacterChangeRow change(@Valid @RequestBody Change datos, JwtAuthenticationToken sesion) {
+    public CharacterChangeRow change(@Valid @RequestBody CharacterChange datos, JwtAuthenticationToken sesion) {
         return personajes.change(CurrentSession.of(sesion).userId(), datos.productId(), datos.priceTc());
     }
 }

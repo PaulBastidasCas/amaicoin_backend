@@ -29,12 +29,19 @@ public class SalesReportController {
         this.ventas = ventas;
     }
 
+    /** @param customerId solo los de ese estudiante */
     @GetMapping("/orders")
-    public PageResponse<OrderAudit> orders(
+    public PageResponse<OrderAudit> orders(@RequestParam(required = false) UUID customerId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
-        return ventas.orders(from, to, PageResponse.request(page, size));
+        return ventas.orders(customerId, from, to, PageResponse.request(page, size));
+    }
+
+    /** Por el código que dicta el cliente, como ORD-57. */
+    @GetMapping("/orders/by-code/{code}")
+    public OrderAudit order(@PathVariable String code) {
+        return ventas.order(code);
     }
 
     @GetMapping("/orders/{id}/history")

@@ -14,6 +14,8 @@ Necesitas JDK 21 y PostgreSQL. Para las pruebas, también Docker.
    `psql -U postgres -d amaicoin -v clave_app=amaicoin_dev -v clave_admin=amaicoin_dev_admin -f database/crear_roles.sql`
 3. Arranca: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` (en Windows, `mvnw.cmd`). Flyway crea las tablas.
 4. Comprueba: `http://localhost:8080/actuator/health` responde `UP`.
+5. Mira y prueba las rutas en `http://localhost:8080/swagger-ui.html`. La PWA puede generar sus tipos de TypeScript desde
+   `http://localhost:8080/v3/api-docs`. Las dos páginas existen solo en desarrollo.
 
 El perfil `dev` supone que el usuario `postgres` tiene la clave `postgres`; si no, define `DB_OWNER_PASSWORD`.
 Para ingresar con Google define también `GOOGLE_CLIENT_ID`, el id del cliente OAuth de la PWA. No se envían correos: el
@@ -42,12 +44,21 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   cookie que JavaScript no puede leer.
 - `POST /api/auth/refresh` y `POST /api/auth/logout` usan la cookie: llámalas con `credentials: "include"` y la cabecera
   `X-AmaiCoin-Client: pwa`.
-- Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar. Un 429
+- `GET /api/public/config` dice, sin sesión, las reglas vigentes: el largo de la contraseña, si se ingresa con ella, los
+  límites de un pedido, qué pasa si no se retira y a dónde transferir con DeUna.
+- Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar. Si un
+  dato está mal, `errors` dice cuál, como `items[0].quantity`, y por qué. Un 429
   trae además la cabecera `Retry-After` con los segundos que faltan, y un error inesperado (`INTERNAL_ERROR`), un
   `errorId`: búscalo en los registros del backend para saber qué pasó.
 
 ## Pagar con DeUna
 
+- Antes, el administrador escribe a dónde transferir, con `PUT /api/admin/settings/{key}`: `deuna_phone`, `deuna_qr_url` o
+  los dos, y `deuna_account_name`. La imagen del QR se sube con `POST /api/admin/products/images`, que devuelve su
+  dirección. Mientras falten el celular y el QR, `GET /api/public/config` trae `deuna` en `null` y la
+  PWA no debe ofrecer ese pago.
+- Cada franja de `GET /api/public/locations/{id}/turns` dice hasta cuándo se retira: `cashPickupUntil` si se paga en
+  efectivo y `paidPickupUntil` si ya se pagó.
 - `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, reciben un `multipart/form-data` con dos partes:
   `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
   `Blob` con el tipo `application/json`.
@@ -104,6 +115,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
+- Si alguien reclama por un pedido, el administrador lo busca por su código en
+  `GET /api/admin/reports/sales/orders/by-code/{code}`, o todos los de una persona con `?customerId=` en
+  `GET /api/admin/reports/sales/orders`.
 - Cada 5 minutos una tarea vence los pedidos que nadie retiró. Se apaga con `SCHEDULER_ENABLED=false`.
 
 ## Administrar las cuentas
@@ -114,6 +128,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
 - `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
+- El nombre público lo ven los demás estudiantes. Si es ofensivo, bórralo con
+  `DELETE /api/admin/users/{id}/display-name`.
 - Si alguien pide que borren sus datos, mira lo pendiente en `GET /api/admin/privacy/{userId}` y elimínalos con
   `POST /api/admin/privacy/{userId}/anonymize`. **No se puede deshacer.** Sus pedidos quedan en la contabilidad, sin su
   nombre.
@@ -130,6 +146,11 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 ## Publicar
 
 - Usa `SPRING_PROFILES_ACTIVE=prod` y las variables de `.env.example`. Si falta una obligatoria, no arranca.
+- En Supabase, `DB_HOST` es el pooler en modo transacción (puerto 6543). `DB_DIRECT_HOST` lo usa Flyway: la dirección
+  directa `db.<ref>.supabase.co` solo funciona por IPv6, así que si tu hosting usa IPv4 pon el pooler en modo sesión (el
+  mismo servidor, puerto 5432) y `DB_OWNER_USER=postgres.<ref>`.
+- El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
+  reiniciar el backend no ayuda.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
   hosting. Compruébalo después de publicar: ingresa y mira tu IP en `GET /api/account/sessions`. Si todos aparecen con la
   misma, el proxy llega desde una IP pública: pon su red en `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`, en el formato
@@ -140,6 +161,10 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 `./mvnw verify` levanta un PostgreSQL con Testcontainers, aplica las migraciones y arranca la aplicación. GitHub hace lo
 mismo en cada push a `main`: el resultado sale en la pestaña Actions.
 
+Con tu `.env` y Docker encendido, `python3 scripts/probar_api.py` prueba todas las rutas con Google, Brevo y Cloudinary de
+verdad, y `python3 scripts/simular_compra.py` abre una página para hacer una compra de principio a fin. Los dos arrancan su
+propia copia del backend con una base aparte, que borran al terminar.
+
 ## Carpetas
 
 | Carpeta | Qué contiene |
@@ -148,6 +173,7 @@ mismo en cada push a `main`: el resultado sale en la pestaña Actions.
 | `src/main/java/ec/amaicoin` | El código, por módulos |
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
+| `scripts` | Las dos pruebas con los servicios reales |
 | `src/test` | Las pruebas, con las mismas carpetas |
 | `.github/workflows` | La verificación automática de cada push |
 

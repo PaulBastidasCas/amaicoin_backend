@@ -1,6 +1,7 @@
 package ec.amaicoin.economy;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -35,6 +36,9 @@ class PromotionTest extends StoreTest {
 
         Dispositivo ana = clienteConMonedas("5");
         String suProducto = "$[?(@.id == '" + promocion + "')].products[0]";
+        String suPromocion = "$[?(@.id == '" + promocion + "')]";
+        vigentes(ana).andExpect(jsonPath(suPromocion + ".imageUrl").value(hasItem("https://example.com/promo.png")))
+                .andExpect(jsonPath(suProducto + ".imageUrl").value(hasItem(nullValue())));     // el agua no tiene foto
         vigentes(ana).andExpect(jsonPath(suProducto + ".coinPrice").value(hasItem(0.25)))
                 .andExpect(jsonPath(suProducto + ".unitsLeftForUser").value(hasItem(2)));
         pedir(ana, tienda, promocion, 3).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
@@ -61,7 +65,8 @@ class PromotionTest extends StoreTest {
 
     private String datos(OffsetDateTime inicio, OffsetDateTime fin, boolean activa) {
         return """
-                {"code":"%s","name":"Agua al 2x1","startsAt":"%s","endsAt":"%s","membersOnly":false,"active":%s}"""
+                {"code":"%s","name":"Agua al 2x1","imageUrl":"https://example.com/promo.png",\
+                "startsAt":"%s","endsAt":"%s","membersOnly":false,"active":%s}"""
                 .formatted(codigo, inicio, fin, activa);
     }
 

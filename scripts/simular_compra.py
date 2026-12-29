@@ -2,7 +2,7 @@
 """Simula una compra en AmaiCoin desde el navegador, con tu backend y Google de verdad.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
-    python3 ~/Descargas/simular_compra.py
+    python3 scripts/simular_compra.py
 
 Abre http://localhost:5173. Ahí preparas la tienda como administrador, te registras como estudiante con otra cuenta de
 Google, pides, pagas en efectivo o con DeUna, y entregas el pedido.

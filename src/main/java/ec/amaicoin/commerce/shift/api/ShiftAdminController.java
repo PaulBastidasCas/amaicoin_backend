@@ -37,7 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin")
 public class ShiftAdminController {
 
-    public record Extension(@NotNull LocalDate day, @NotBlank @Size(max = 200) String note) {
+    public record PickupExtension(@NotNull LocalDate day, @NotBlank @Size(max = 200) String note) {
     }
 
     private final LocationService escuelas;
@@ -111,7 +111,7 @@ public class ShiftAdminController {
     }
 
     @PostMapping("/unclaimed-orders/{orderId}/extend")
-    public OrderTicketRow extend(@PathVariable UUID orderId, @Valid @RequestBody Extension datos) {
+    public OrderTicketRow extend(@PathVariable UUID orderId, @Valid @RequestBody PickupExtension datos) {
         return retiros.extend(orderId, datos.day(), datos.note());
     }
 }

@@ -100,6 +100,15 @@ public class StaffService {
         return UserDetail.of(usuario);
     }
 
+    /** Quita un alias ofensivo o que se hace pasar por otro. En los rankings vuelve a salir «Nombre I.». */
+    @Transactional
+    public UserDetail removeAlias(UUID id) {
+        AppUser usuario = buscar(id);
+        usuario.setDisplayName(null);
+        usuarios.flush();
+        return UserDetail.of(usuario);
+    }
+
     @Transactional
     public UserDetail unblock(UUID id) {
         db.unblockUser(id);
