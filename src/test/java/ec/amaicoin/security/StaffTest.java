@@ -107,6 +107,22 @@ class StaffTest extends StoreTest {
         assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
     }
 
+    /** También si nace siendo administrador. A él no le llega nada, porque entra solo con Google. */
+    @Test
+    void deUnAdministradorCreadoEnElPanelTambienSeAvisa() throws Exception {
+        String jefe = "jefe." + email;
+        String id = valor(crear(jefe, "ADMIN").andExpect(status().isCreated()).andExpect(jsonPath("$.role").value("ADMIN"))
+                .andReturn().getResponse(), "id");
+        // Las demás pruebas cuentan con uno solo.
+        cambiar(UUID.fromString(id), "role", "{\"role\":\"STUDENT\"}").andExpect(status().isOk());
+
+        MailMessage aviso = correos.siguiente("admin.prueba@gmail.com");
+        assertThat(aviso.tag()).isEqualTo("new-admin");
+        assertThat(aviso.html()).contains(jefe);
+        assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
+        assertThat(correos.sinMas(jefe)).isTrue();
+    }
+
     @Test
     void buscarUnaCuentaPorSuCorreoYPorSuEstado() throws Exception {
         String id = ingresar(unico, email).usuario().toString();

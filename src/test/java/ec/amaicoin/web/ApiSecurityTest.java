@@ -8,15 +8,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ec.amaicoin.config.JwtConfig;
+import ec.amaicoin.config.RateLimitProperties;
 import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.support.ApiTest;
 import ec.amaicoin.web.filter.ChannelFilter;
+import ec.amaicoin.web.ratelimit.UploadLimitFilter;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -24,12 +28,18 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
-/** RF-AUT-02.2, RNF-SEG-08 y RNF-SEG-19: rol de cada ruta, origen, cabeceras y canal de la base. */
+/** RF-AUT-02.2, RNF-SEG-08, RNF-SEG-19 y RNF-SEG-25: rol de cada ruta, origen, cabeceras y canal de la base. */
 class ApiSecurityTest extends ApiTest {
 
     @Autowired
     JwtEncoder encoder;
+
+    /** El mismo que usa SecurityConfig para responder los rechazos de los filtros. */
+    @Autowired
+    @Qualifier("handlerExceptionResolver")
+    HandlerExceptionResolver errores;
 
     @Test
     void sinIngresarSoloSeLlegaALoPublico() throws Exception {
@@ -68,6 +78,18 @@ class ApiSecurityTest extends ApiTest {
         // En las rutas públicas no estorba: es el que tiene la PWA cuando pide renovarlo.
         api.perform(get("/api/public/no-existe").header("Authorization", "Bearer " + vencido))
                 .andExpect(status().isNotFound());
+    }
+
+    /** Con un solo lugar para quien no ingresó, la segunda captura no entra y la respuesta dice en cuántos segundos volver. */
+    @Test
+    void siNoHayLugarParaOtraCapturaDiceCuandoVolver() throws Exception {
+        UploadLimitFilter filtro = new UploadLimitFilter(new RateLimitProperties(1, 1, 1, 1, 1, 1, 1, 2), errores, Duration.ZERO);
+        MockHttpServletResponse rechazo = new MockHttpServletResponse();
+        filtro.doFilter(envioDeCaptura(), new MockHttpServletResponse(),
+                (peticion, respuesta) -> filtro.doFilter(envioDeCaptura(), rechazo, (otra, suya) -> { }));
+        assertThat(rechazo.getStatus()).isEqualTo(503);
+        assertThat(rechazo.getHeader("Retry-After")).isEqualTo("6");
+        assertThat(rechazo.getContentAsString()).contains("\"code\":\"BUSY\"");
     }
 
     @Test
@@ -126,5 +148,11 @@ class ApiSecurityTest extends ApiTest {
         new ChannelFilter().doFilter(new MockHttpServletRequest("GET", ruta), new MockHttpServletResponse(),
                 (peticion, respuesta) -> elegido.set(DbChannel.current()));
         return elegido.get();
+    }
+
+    private static MockHttpServletRequest envioDeCaptura() {
+        MockHttpServletRequest peticion = new MockHttpServletRequest("POST", "/api/guest/orders");
+        peticion.setContentType("multipart/form-data; boundary=x");
+        return peticion;
     }
 }

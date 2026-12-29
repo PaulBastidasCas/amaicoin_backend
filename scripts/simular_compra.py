@@ -60,6 +60,9 @@ PAGINA = r"""<!doctype html>
   :focus-visible { outline: 3px solid var(--acento); outline-offset: 2px; }
   input[type=text] { font: inherit; padding: .5rem .6rem; border-radius: 8px; border: 1px solid var(--linea);
     background: var(--fondo); color: var(--texto); min-width: 0; flex: 1 1 9rem; }
+  input[type=file] { font: inherit; font-size: .92rem; max-width: 100%; }
+  input[type=file]::file-selector-button { font: inherit; font-weight: 600; padding: .4rem .8rem; margin-right: .6rem;
+    border-radius: 8px; border: 1px solid var(--linea); background: var(--fondo); color: var(--texto); cursor: pointer; }
   .fila { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   .producto { display: flex; gap: .75rem; align-items: center; padding: .55rem 0; border-top: 1px solid var(--linea); }
   .producto > div { flex: 1; } .producto button { width: 2.4rem; padding: .35rem 0; }
