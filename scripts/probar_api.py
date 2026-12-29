@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 197 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 198 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -112,6 +112,7 @@ PUT /api/admin/pass-seasons/{id}/levels/{level}
 GET /api/admin/pass-seasons/{id}/progress
 PUT /api/admin/pass-seasons/{id}/schedule
 GET /api/admin/payments
+POST /api/admin/payments/reject
 GET /api/admin/payments/{orderId}/receipt
 POST /api/admin/payments/{orderId}/reject
 POST /api/admin/payments/{orderId}/validate
@@ -767,6 +768,10 @@ def _():
     pedido = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
     llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": False}, orderId=pedido, espera=204)
     llamar("POST /api/guest/orders/{qrToken}/claim", datos={"reference": "TX-1"}, qrToken=qr, espera=204)
+    qr = con_captura("POST /api/guest/orders", pedido_de_agua("DEUNA"))["qrToken"]
+    otro = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
+    lote = llamar("POST /api/admin/payments/reject", d.admin, {"orderIds": [otro, pedido], "fake": False})
+    ver(lote["rejected"] == [otro] and lote["skipped"] == [{"orderId": pedido, "code": "AP001"}], f"el lote respondió {lote}")
 
 
 @seccion("Pagado y no retirado")
@@ -1150,7 +1155,7 @@ def encender(env, jar):
         "JWT_TTL": "2h", "SCHEDULER_ENABLED": "false",
         # Todo sale de una sola IP y de pocas cuentas: los límites los prueba «./mvnw verify».
         "RATE_LIMIT_LOGINS": "100000", "RATE_LIMIT_LINKS": "100000", "RATE_LIMIT_GUEST_ORDERS": "100000",
-        "RATE_LIMIT_REQUESTS": "100000", "RATE_LIMIT_CODES": "100000", "RATE_LIMIT_RECEIPTS": "100000"}
+        "RATE_LIMIT_PUBLIC": "100000", "RATE_LIMIT_REQUESTS": "100000", "RATE_LIMIT_CODES": "100000", "RATE_LIMIT_RECEIPTS": "100000"}
     java = Path(os.environ["JAVA_HOME"], "bin", "java") if os.environ.get("JAVA_HOME") else "java"
     REGISTRO.parent.mkdir(exist_ok=True)
     proceso = subprocess.Popen([str(java), "-jar", str(jar)], env=propio, stdout=REGISTRO.open("w", encoding="utf-8"),

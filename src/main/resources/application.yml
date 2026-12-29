@@ -103,8 +103,9 @@ amaicoin:
     logins-per-minute: ${RATE_LIMIT_LOGINS:10}
     links-per-hour: ${RATE_LIMIT_LINKS:5}
     guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
-    requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por IP sin sesión y por cuenta con ella
-    codes-per-hour: ${RATE_LIMIT_CODES:20}               # por cuenta, como el siguiente
+    public-requests-per-minute: ${RATE_LIMIT_PUBLIC:1200}   # por IP en las rutas sin JWT: toda la escuela a la vez
+    requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por cuenta, como los dos siguientes
+    codes-per-hour: ${RATE_LIMIT_CODES:20}
     receipts-per-hour: ${RATE_LIMIT_RECEIPTS:10}
   cloudinary:
     url: ${CLOUDINARY_URL:}

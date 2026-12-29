@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -122,6 +123,42 @@ class DeUnaPaymentTest extends StoreTest {
         assertThat(guardadas()).isEqualTo(antes);
     }
 
+    /** RF-PED-02.7: de 10 aguas, los invitados apartan 3 mientras nadie valide sus pagos. */
+    @Test
+    void losInvitadosNoApartanTodoElStock() throws Exception {
+        int antes = guardadas();
+        for (int i = 0; i < 3; i++) {
+            pedirComoInvitado("DEUNA").andExpect(status().isCreated());
+        }
+        pedirComoInvitado("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
+        assertThat(guardadas()).isEqualTo(antes + 3);
+        pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+
+        // Al rechazarlos todos juntos, vuelve a haber sitio.
+        String pedidos = consultaComoPropietario("SELECT string_agg('\"' || id || '\"', ',') FROM orders"
+                + " WHERE user_id IS NULL AND cart_id = '" + tienda.carrito() + "'");
+        rechazarVarios(clienteNuevo(), pedidos).andExpect(status().isForbidden());
+        rechazarVarios(admin, "").andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("orderIds"));
+        rechazarVarios(admin, pedidos).andExpect(status().isOk()).andExpect(jsonPath("$.rejected.length()").value(3))
+                .andExpect(jsonPath("$.skipped").isEmpty());
+        rechazarVarios(admin, pedidos).andExpect(status().isOk()).andExpect(jsonPath("$.rejected").isEmpty())
+                .andExpect(jsonPath("$.skipped.length()").value(3)).andExpect(jsonPath("$.skipped[0].code").value("AP001"));
+        pedirComoInvitado("DEUNA").andExpect(status().isCreated());
+    }
+
+    @Test
+    void elAdministradorPuedeApagarLosPedidosSinCuenta() throws Exception {
+        cambiarPedidosDeInvitado(true, false);
+        try {
+            api.perform(get("/api/public/config")).andExpect(jsonPath("$.guestOrders").value(false));
+            pedirComoInvitado("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
+            pedir(clienteNuevo(), clave(), captura()).andExpect(status().isCreated());
+        } finally {
+            cambiarPedidosDeInvitado(false, true);
+        }
+        pedirComoInvitado("DEUNA").andExpect(status().isCreated());
+    }
+
     @Test
     void unEstudianteReclamaSuComprobanteRechazado() throws Exception {
         Dispositivo ana = clienteNuevo();
@@ -174,6 +211,17 @@ class DeUnaPaymentTest extends StoreTest {
 
     private ResultActions rechazar(String pedido, boolean falso) throws Exception {
         return api.perform(con(admin, conJson(post("/api/admin/payments/{id}/reject", pedido), "{\"fake\":" + falso + "}")));
+    }
+
+    /** @param pedidos los ids, entre comillas y separados por comas */
+    private ResultActions rechazarVarios(Dispositivo quien, String pedidos) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/admin/payments/reject"),
+                "{\"orderIds\":[" + pedidos + "],\"fake\":false}")));
+    }
+
+    private void cambiarPedidosDeInvitado(boolean visto, boolean nuevo) throws Exception {
+        api.perform(con(admin, conJson(put("/api/admin/settings/guest_orders_enabled"),
+                "{\"value\":\"" + nuevo + "\",\"previousValue\":\"" + visto + "\"}"))).andExpect(status().isOk());
     }
 
     private ResultActions reclamar(Dispositivo quien, String pedido) throws Exception {

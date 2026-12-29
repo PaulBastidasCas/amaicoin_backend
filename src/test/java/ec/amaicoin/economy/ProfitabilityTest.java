@@ -47,13 +47,24 @@ class ProfitabilityTest extends StoreTest {
         api.perform(con(nuevoEstudiante(), get("/api/admin/settings"))).andExpect(status().isForbidden());
     }
 
-    /** 1.000 USD al 2 % son 18,18 TC, más 5 de los referidos y 10 de los juegos: 33,18. */
+    /** 1.000 USD al 2 % son 18,18 TC, más 2,5 de los 5 referidos, que son dos premios cada uno, y 10 de los juegos: 30,68. */
     @Test
     void elSimuladorCalculaElCostoDeLaFidelizacion() throws Exception {
         simular(40).andExpect(status().isOk()).andExpect(jsonPath("$.grossMarginUsd").value(400.0))
-                .andExpect(jsonPath("$.coinsIssued").value(33.18)).andExpect(jsonPath("$.coinsSpent").value(26.55))
-                .andExpect(jsonPath("$.loyaltyCostUsd").value(17.52)).andExpect(jsonPath("$.finalMarginUsd").value(382.48));
+                .andExpect(jsonPath("$.coinsIssued").value(30.68)).andExpect(jsonPath("$.coinsSpent").value(24.55))
+                .andExpect(jsonPath("$.loyaltyCostUsd").value(16.2)).andExpect(jsonPath("$.finalMarginUsd").value(383.8));
         simular(120).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("grossMarginPct"));
+    }
+
+    /** RF-MON-10.5: 0,46 TC a cada uno son 1,012 USD, más de la mitad de una compra de 2,00. */
+    @Test
+    void losDosPremiosPorReferidoJuntosTienenTope() throws Exception {
+        cambiar("referral_bonus_tc", "0.46", "0.25").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP016"));
+        cambiar("referral_min_order_usd", "1.00", "2.00").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AP016"));
+        ver("guardrails").andExpect(jsonPath("$[1].status").value("OK"))
+                .andExpect(jsonPath("$[1].currentValue").value("0.55 USD en monedas por una compra de 2.00 USD"));
     }
 
     @Test

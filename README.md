@@ -45,7 +45,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - `POST /api/auth/refresh` y `POST /api/auth/logout` usan la cookie: llámalas con `credentials: "include"` y la cabecera
   `X-AmaiCoin-Client: pwa`.
 - `GET /api/public/config` dice, sin sesión, las reglas vigentes: el largo de la contraseña, si se ingresa con ella, los
-  límites de un pedido, qué pasa si no se retira y a dónde transferir con DeUna.
+  límites de un pedido, si se puede pedir sin cuenta (`guestOrders`), qué pasa si no se retira y a dónde transferir con
+  DeUna.
 - Todo error llega como `application/problem+json`, con un campo `code` para el programa y `detail` para mostrar. Si un
   dato está mal, `errors` dice cuál, como `items[0].quantity`, y por qué. Un 429
   trae además la cabecera `Retry-After` con los segundos que faltan, y un error inesperado (`INTERNAL_ERROR`), un
@@ -63,6 +64,11 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
   `Blob` con el tipo `application/json`.
 - El invitado recibe un `qrToken`: con él consulta su pedido en `GET /api/guest/orders/{qrToken}`. La PWA debe guardarlo.
+- Mientras un administrador no valide sus pagos, todos los invitados juntos apartan hasta el 30 % del stock de cada producto
+  de un carrito; pasado eso, reciben `AP013`. Se cambia con el parámetro `guest_stock_pct`, y `guest_orders_enabled` apaga
+  los pedidos sin cuenta.
+- Si llegan muchas capturas inventadas, `POST /api/admin/payments/reject` con `{"orderIds": [...], "fake"}` rechaza hasta 50
+  a la vez y dice cuáles no pudo.
 - Cada cuenta puede enviar 10 capturas por hora. Se cambia con `RATE_LIMIT_RECEIPTS`.
 - Sin `CLOUDINARY_URL`, en desarrollo las imágenes se guardan en la memoria y se pierden al reiniciar.
 
@@ -140,6 +146,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   la venta de giros están bloqueados y solo cambian con una migración.
 - Antes de subir un premio, prueba el efecto en `POST /api/admin/profitability/simulation`. Después, revisa
   `GET /api/admin/profitability/guardrails`: siete reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`.
+- El premio por referido se paga dos veces, a quien invita y al invitado: los dos juntos no pasan de la mitad de la compra
+  mínima. Con 2,00 USD de compra mínima, el tope es 0,45 TC para cada uno.
 - `GET /api/admin/profitability/monthly` da el margen de cada mes. Solo es fiable si cada producto tiene su costo: mira
   `linesWithoutCost`.
 
@@ -149,8 +157,22 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - En Supabase, `DB_HOST` es el pooler en modo transacción (puerto 6543). `DB_DIRECT_HOST` lo usa Flyway: la dirección
   directa `db.<ref>.supabase.co` solo funciona por IPv6, así que si tu hosting usa IPv4 pon el pooler en modo sesión (el
   mismo servidor, puerto 5432) y `DB_OWNER_USER=postgres.<ref>`.
+- Mejor sin la clave del propietario en el servidor, porque con ella se puede todo en la base. Antes de publicar cada versión,
+  aplica las migraciones desde tu computadora con el Flyway de Docker, y en el servidor pon `SPRING_FLYWAY_ENABLED=false` y
+  quita `DB_DIRECT_HOST`, `DB_OWNER_*`, `ADMIN_EMAIL` y `ADMIN_NAME`:
+
+  ```bash
+  export FLYWAY_URL="jdbc:postgresql://<servidor>:5432/postgres?sslmode=require"
+  export FLYWAY_USER="postgres.<ref>" FLYWAY_PASSWORD="<clave>"
+  export FLYWAY_PLACEHOLDERS_ADMIN_EMAIL="<correo>" FLYWAY_PLACEHOLDERS_ADMIN_NAME="<nombre>"
+  docker run --rm -v "$PWD/src/main/resources/db/migration:/flyway/sql:ro,z" -e FLYWAY_URL -e FLYWAY_USER \
+    -e FLYWAY_PASSWORD -e FLYWAY_PLACEHOLDERS_ADMIN_EMAIL -e FLYWAY_PLACEHOLDERS_ADMIN_NAME \
+    flyway/flyway:12 -locations=filesystem:/flyway/sql migrate
+  ```
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
   reiniciar el backend no ayuda.
+- Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
+  `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
   hosting. Compruébalo después de publicar: ingresa y mira tu IP en `GET /api/account/sessions`. Si todos aparecen con la
   misma, el proxy llega desde una IP pública: pon su red en `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`, en el formato
@@ -182,7 +204,7 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V4__agregar_columna.sql`.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V5__agregar_columna.sql`.
    Nunca edites uno que ya se aplicó.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.

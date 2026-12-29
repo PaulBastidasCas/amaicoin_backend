@@ -27,7 +27,7 @@ class PublicConfigTest extends ApiTest {
                 .andExpect(jsonPath("$.cashPolicy.missedToSuspend").value(2))
                 .andExpect(jsonPath("$.cashPolicy.suspensionDays").value(30))
                 .andExpect(jsonPath("$.coinUsdValue").value(1.10)).andExpect(jsonPath("$.pinThresholdTc").value(5))
-                .andExpect(jsonPath("$.passwordMinLength").value(10));
+                .andExpect(jsonPath("$.guestOrders").value(true)).andExpect(jsonPath("$.passwordMinLength").value(10));
     }
 
     @Test

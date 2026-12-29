@@ -19,7 +19,7 @@ import org.springframework.web.servlet.ModelAndView;
 class RateLimitFilterTest {
 
     private final List<Duration> esperas = new ArrayList<>();
-    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1, 1),
+    private final RateLimitFilter filtro = new RateLimitFilter(new RateLimitProperties(3, 2, 1, 5, 1, 1, 1),
             (peticion, respuesta, controlador, error) -> {
                 ApiException rechazo = (ApiException) error;
                 respuesta.setStatus(rechazo.getStatus().value());
@@ -53,6 +53,17 @@ class RateLimitFilterTest {
         assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(200);
         assertThat(llamar("/api/guest/orders", "10.0.0.5").getStatus()).isEqualTo(429);
         assertThat(llamar("/api/guest/orders/abc/claim", "10.0.0.5").getStatus()).isEqualTo(200);
+    }
+
+    /** RNF-SEG-08: es por IP y no por cuenta, porque toda la escuela puede salir por la misma. */
+    @Test
+    void renovarLaSesionYVerElCatalogoCompartenElLimiteGeneral() throws Exception {
+        for (int i = 0; i < 4; i++) {
+            assertThat(llamar("/api/auth/refresh", "10.0.0.6").getStatus()).isEqualTo(200);
+        }
+        assertThat(llamar("/api/public/catalog", "10.0.0.6").getStatus()).isEqualTo(200);
+        assertThat(llamar("/api/auth/refresh", "10.0.0.6").getStatus()).isEqualTo(429);
+        assertThat(llamar("/api/auth/refresh", "10.0.0.7").getStatus()).isEqualTo(200);
     }
 
     @Test

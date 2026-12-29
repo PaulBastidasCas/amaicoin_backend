@@ -1,13 +1,17 @@
 package ec.amaicoin.commerce.payment.api;
 
 import ec.amaicoin.commerce.payment.application.PendingReceipt;
+import ec.amaicoin.commerce.payment.application.ReceiptBatchService;
+import ec.amaicoin.commerce.payment.application.ReceiptBatchService.RejectedReceipts;
 import ec.amaicoin.commerce.payment.application.ReceiptLink;
 import ec.amaicoin.commerce.payment.application.ReceiptService;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -33,10 +37,16 @@ public class PaymentAdminController {
     public record Rejection(@NotNull Boolean fake) {
     }
 
-    private final ReceiptService comprobantes;
+    /** Varios a la vez, todos con la misma respuesta en {@code fake}. */
+    public record BatchRejection(@NotEmpty @Size(max = 50) List<@NotNull UUID> orderIds, @NotNull Boolean fake) {
+    }
 
-    public PaymentAdminController(ReceiptService comprobantes) {
+    private final ReceiptService comprobantes;
+    private final ReceiptBatchService lotes;
+
+    public PaymentAdminController(ReceiptService comprobantes, ReceiptBatchService lotes) {
         this.comprobantes = comprobantes;
+        this.lotes = lotes;
     }
 
     @GetMapping
@@ -60,5 +70,11 @@ public class PaymentAdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@PathVariable UUID orderId, @Valid @RequestBody Rejection datos) {
         comprobantes.reject(orderId, datos.fake());
+    }
+
+    /** Dice cuáles se rechazaron y cuáles no, como uno que otra persona ya había revisado. Se puede repetir. */
+    @PostMapping("/reject")
+    public RejectedReceipts rejectAll(@Valid @RequestBody BatchRejection datos) {
+        return lotes.reject(datos.orderIds(), datos.fake());
     }
 }

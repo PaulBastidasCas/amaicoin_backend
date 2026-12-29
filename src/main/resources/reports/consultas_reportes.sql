@@ -131,7 +131,7 @@ SELECT round(ventas, 2) AS ventas_usd, round(margen, 2) AS margen_bruto_usd, rou
 -- Siete reglas que mantienen la economía sana y lejos del juego de azar: OK, REVISAR o ALERTA (RF-MON-08.8).
 WITH s AS (
     SELECT fn_setting_numeric('store_coin_usd_value') AS usd,
-           fn_setting_numeric('referral_bonus_tc') * fn_setting_numeric('store_coin_usd_value') AS ref_bonus,
+           2 * fn_setting_numeric('referral_bonus_tc') * fn_setting_numeric('store_coin_usd_value') AS ref_bonus,   -- lo cobran los dos
            fn_setting_numeric('referral_min_order_usd') AS ref_min,
            fn_setting_numeric('cashback_pct') + fn_setting_numeric('pass_cashback_bonus_pct') AS loyalty_pct,
            (SELECT 100 * (1 - SUM(oi.quantity * oi.unit_cost) / NULLIF(SUM(oi.line_total), 0))
@@ -162,7 +162,7 @@ SELECT 1 AS rule_no, 'En ningún nivel una victoria paga más de lo que cuestan 
        CASE WHEN malos IS NOT NULL THEN 'ALERTA' ELSE 'OK' END AS status
   FROM j
 UNION ALL
-SELECT 2, 'El premio por referido no supera la mitad de la compra mínima',
+SELECT 2, 'Los dos premios por referido juntos no superan la mitad de la compra mínima',
        format('%s USD en monedas por una compra de %s USD', round(ref_bonus, 2), ref_min),
        CASE WHEN ref_bonus <= ref_min / 2 THEN 'OK' ELSE 'ALERTA' END FROM s
 UNION ALL

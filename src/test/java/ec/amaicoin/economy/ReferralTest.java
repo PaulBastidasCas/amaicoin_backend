@@ -18,7 +18,7 @@ class ReferralTest extends StoreTest {
         Dispositivo ana = clienteConMonedas("1");
         String codigo = valor(referidos(eva).andReturn().getResponse(), "referralCode");
         referidos(ana).andExpect(jsonPath("$.enabled").value(true)).andExpect(jsonPath("$.enterCodeUntil").isNotEmpty())
-                .andExpect(jsonPath("$.invitedBy").isEmpty()).andExpect(jsonPath("$.bonusTc").value(0.5));
+                .andExpect(jsonPath("$.invitedBy").isEmpty()).andExpect(jsonPath("$.bonusTc").value(0.25));
         ingresar(ana, "NOEXISTE").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
         ingresar(eva, codigo).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
         ingresar(ana, codigo.toLowerCase()).andExpect(status().isOk()).andExpect(jsonPath("$.invitedBy").isNotEmpty())
@@ -29,9 +29,9 @@ class ReferralTest extends StoreTest {
         Tienda tienda = tiendaAbierta(10);
         entregarEnElCarrito(tienda, pedirEnEfectivo(ana, tienda, 3));
 
-        referidos(ana).andExpect(jsonPath("$.welcomeBonusPaid").value(true)).andExpect(jsonPath("$.totalEarnedTc").value(0.5))
+        referidos(ana).andExpect(jsonPath("$.welcomeBonusPaid").value(true)).andExpect(jsonPath("$.totalEarnedTc").value(0.25))
                 .andExpect(jsonPath("$.rewardsThisMonth").value(0));
-        referidos(eva).andExpect(jsonPath("$.rewardsThisMonth").value(1)).andExpect(jsonPath("$.totalEarnedTc").value(0.5))
+        referidos(eva).andExpect(jsonPath("$.rewardsThisMonth").value(1)).andExpect(jsonPath("$.totalEarnedTc").value(0.25))
                 .andExpect(jsonPath("$.enterCodeUntil").isNotEmpty());
     }
 

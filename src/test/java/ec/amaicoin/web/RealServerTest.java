@@ -16,7 +16,7 @@ import org.springframework.core.io.ClassPathResource;
 
 /** Lo que resuelve Tomcat antes de los filtros y del controlador. Por eso usa el servidor de verdad y no MockMvc. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        RealServerTest.ESTRATEGIA + "=web-server", "amaicoin.rate-limit.requests-per-minute=3"})
+        RealServerTest.ESTRATEGIA + "=web-server", "amaicoin.rate-limit.public-requests-per-minute=3"})
 class RealServerTest extends DatabaseTest {
 
     static final String ESTRATEGIA = "server.request.header.forwarded.strategy";
