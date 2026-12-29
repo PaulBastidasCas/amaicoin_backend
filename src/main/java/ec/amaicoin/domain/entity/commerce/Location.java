@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.hibernate.annotations.DynamicUpdate;
@@ -28,6 +29,10 @@ public class Location {
 
     @Column(name = "is_active")
     private boolean isActive = true;
+
+    @Version
+    @Column(name = "version")
+    private long version;
 
     @Column(name = "created_at", insertable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -69,6 +74,10 @@ public class Location {
 
     public boolean isActive() {
         return isActive;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     public OffsetDateTime getCreatedAt() {

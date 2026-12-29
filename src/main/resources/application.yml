@@ -110,6 +110,8 @@ amaicoin:
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria
+  alerts:                          # a quién escribir si falla una tarea o se llena el tope de registros
+    email: ${ALERT_EMAIL:}
   scheduler:                       # con varias instancias, encendido en una sola
     enabled: ${SCHEDULER_ENABLED:true}
     zone: ${SCHEDULER_ZONE:America/Guayaquil}

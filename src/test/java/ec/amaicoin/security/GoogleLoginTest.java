@@ -36,6 +36,16 @@ class GoogleLoginTest extends ApiTest {
                         containsString("Secure"), containsString("HttpOnly"), containsString("SameSite=Strict"))));
     }
 
+    /** Nadie revisa el nombre de una cuenta de Google, y abreviado sale en los rankings. */
+    @Test
+    void elNombreDeGoogleEntraSinEnlaces() throws Exception {
+        api.perform(ingresoConGoogle(FakeGoogle.idToken(sub, email, datos -> datos.claim("name", "bit.ly/regalo Entra"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.user.fullName").value("bit. ly regalo Entra"));
+        String otro = UUID.randomUUID().toString();
+        api.perform(ingresoConGoogle(FakeGoogle.idToken(otro, otro + "@gmail.com", datos -> datos.claim("name", "123"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.user.fullName").value("Usuario"));
+    }
+
     @Test
     void volverAIngresarReconoceLaMismaCuenta() throws Exception {
         assertThat(ingresar(sub, email).usuario()).isEqualTo(ingresar(sub, email).usuario());

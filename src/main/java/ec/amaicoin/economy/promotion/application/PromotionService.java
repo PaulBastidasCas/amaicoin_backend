@@ -10,6 +10,7 @@ import ec.amaicoin.domain.repository.economy.PromotionRepository;
 import ec.amaicoin.economy.promotion.infrastructure.PromotionItem;
 import ec.amaicoin.economy.promotion.infrastructure.PromotionItemReader;
 import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.support.EditedVersion;
 import ec.amaicoin.web.support.PageResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,7 +70,9 @@ public class PromotionService {
 
     public PromotionSummary update(UUID id, PromotionData datos) {
         validar(datos);
-        return guardar(buscar(id), datos);
+        Promotion promocion = buscar(id);
+        EditedVersion.check(datos.version(), promocion.getVersion(), "esta promoción");
+        return guardar(promocion, datos);
     }
 
     /** Agrega el producto o cambia su precio y sus cupos. Los pedidos ya hechos conservan el precio que tenían. */

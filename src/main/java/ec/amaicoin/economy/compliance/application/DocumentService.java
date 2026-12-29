@@ -1,6 +1,7 @@
 package ec.amaicoin.economy.compliance.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.economy.LegalDocumentRepository;
 import ec.amaicoin.files.Sha256;
 import ec.amaicoin.web.error.ApiException;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
  * qué aceptó cada estudiante. Una versión no se corrige; se publica la siguiente y todos deben aceptarla otra vez.
  */
 @Service
+@DbRetry
 @Transactional
 public class DocumentService {
 

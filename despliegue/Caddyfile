@@ -1,0 +1,21 @@
+# Caddy pide y renueva solo el certificado de HTTPS. El dominio debe apuntar a la IP del servidor antes de encenderlo.
+{$API_DOMAIN} {
+	# Lo único que se publica. Ni /actuator, que consulta la base, ni nada que se agregue después sin pensarlo.
+	handle /api/* {
+		request_body {
+			max_size 7MB
+		}
+		# Pone la IP de quien llama en X-Forwarded-For y descarta la que haya escrito el cliente: con ella se cuentan los límites.
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Para el servicio que vigila desde afuera: responde 200 mientras el backend esté vivo.
+	handle /salud {
+		rewrite * /actuator/health/liveness
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		respond 404
+	}
+}

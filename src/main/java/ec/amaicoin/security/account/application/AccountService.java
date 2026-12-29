@@ -1,9 +1,11 @@
 package ec.amaicoin.security.account.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.entity.security.UserSession;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
+import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
 import ec.amaicoin.domain.repository.security.UserSessionRepository;
 import ec.amaicoin.security.auth.application.LinkMailer;
@@ -14,6 +16,7 @@ import ec.amaicoin.security.auth.infrastructure.PasswordHasher;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.ClientInfo;
 import ec.amaicoin.web.support.CurrentSession;
+import ec.amaicoin.web.support.PublicName;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -48,16 +51,21 @@ public class AccountService {
         this.transaccion = transaccion;
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public Profile get(UUID userId) {
         return Profile.of(buscar(userId));
     }
 
+    @DbRetry
     @Transactional
     public Profile update(UUID userId, ProfileData datos) {
         AppUser usuario = buscar(userId);
+        if (usuario.getRole() == UserRole.STUDENT) {              // el del personal no lo ve nadie más
+            PublicName.checkFullName(datos.fullName());
+        }
         usuario.setFullName(datos.fullName().strip());
-        usuario.setDisplayName(textoONada(datos.displayName()));
+        usuario.setDisplayName(PublicName.alias(datos.displayName()));
         String cedula = textoONada(datos.cedula());
         if (cedula != null) {
             Cedula.check(cedula);

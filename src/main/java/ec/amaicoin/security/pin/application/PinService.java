@@ -1,6 +1,7 @@
 package ec.amaicoin.security.pin.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
@@ -37,6 +38,7 @@ public class PinService {
         this.transaccion = transaccion;
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public PinStatus status(UUID userId) {
         DbApi.PinSecurity estado = db.walletSecurityStatus(userId);
@@ -72,6 +74,7 @@ public class PinService {
     }
 
     /** Envía a su correo un enlace para definir otro PIN. Si todavía no tiene uno, no llega nada. */
+    @DbRetry
     @Transactional
     public void requestReset(UUID userId, ClientInfo cliente) {
         String email = usuarios.findById(userId).map(AppUser::getEmail).orElseThrow();

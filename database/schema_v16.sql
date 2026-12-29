@@ -8397,7 +8397,7 @@ DECLARE
                                'fn_game_advance'];
 BEGIN
     FOR r IN SELECT p.oid::regprocedure AS fn, p.proname, p.prokind, p.prorettype = 'trigger'::regtype AS is_trigger, p.prosqlbody IS NOT NULL AS is_expression,
-                    p.proname ~ '^(fn_auth_|fn_admin_|fn_session_|sp_)' OR p.proname IN ('fn_receipts_to_purge', 'fn_mark_receipts_purged')
+                    p.proname ~ '^(fn_auth_|fn_admin_|fn_session_|fn_purge_|sp_)' OR p.proname IN ('fn_receipts_to_purge', 'fn_mark_receipts_purged')
                     OR p.prosrc LIKE '%fn_assert_actor_role(''ADMIN'')%' AS is_admin
                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
               WHERE n.nspname = 'public'

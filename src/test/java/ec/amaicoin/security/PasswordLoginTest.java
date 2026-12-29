@@ -91,6 +91,7 @@ class PasswordLoginTest extends ApiTest {
         cambiarTope("250", "1");
         try {
             registrar("otra." + email).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
+            assertThat(correos.siguiente("alertas@example.com").subject()).contains("tope de registros");
         } finally {
             cambiarTope("1", "250");
         }

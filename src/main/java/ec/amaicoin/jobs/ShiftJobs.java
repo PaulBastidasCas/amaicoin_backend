@@ -1,7 +1,6 @@
 package ec.amaicoin.jobs;
 
 import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.channel.DbChannel;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,16 +8,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class ShiftJobs {
 
+    private final JobRunner tareas;
     private final DbApi db;
 
-    public ShiftJobs(DbApi db) {
+    public ShiftJobs(JobRunner tareas, DbApi db) {
+        this.tareas = tareas;
         this.db = db;
     }
 
     @Scheduled(cron = "0 */5 * * * *", zone = "${amaicoin.scheduler.zone}")
     public void closeFinishedShifts() {
-        try (DbChannel.Scope canal = DbChannel.ADMIN.open()) {
-            db.closeFinishedShifts();
-        }
+        tareas.run("vencer pedidos sin retirar", db::closeFinishedShifts);
     }
 }

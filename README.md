@@ -71,6 +71,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - `POST /api/student/orders`, o `POST /api/guest/orders` sin cuenta, reciben un `multipart/form-data` con dos partes:
   `order`, el pedido en JSON, y `receipt`, la captura (JPG, PNG o WebP de hasta 5 MB). En la PWA, `order` debe ser un
   `Blob` con el tipo `application/json`.
+- En el pedido de un invitado, `requestKey` es su único secreto: tiene 16 caracteres o más (un UUID sirve).
 - El invitado recibe un `qrToken` y la PWA debe guardarlo. Con él consulta su pedido en `POST /api/guest/orders/search` con
   `{"qrToken"}`, y reclama en `POST /api/guest/orders/claims` con `{"qrToken", "reference"}`. Va en el cuerpo, y no en la
   dirección, porque con él se retira el pedido.
@@ -136,6 +137,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
+- Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona
+  cambió lo mismo mientras tanto, responde 409 con `VERSION_CONFLICT` y hay que volver a cargar. Sin ella, gana el último.
 - Si alguien reclama por un pedido, el administrador lo busca por su código en
   `GET /api/admin/reports/sales/orders/by-code/{code}`, o todos los de una persona con `?customerId=` en
   `GET /api/admin/reports/sales/orders`.
@@ -149,6 +152,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
 - `GET /api/admin/audit` dice quién cambió qué, y `GET /api/admin/security`, qué cuentas están bloqueadas o fallando.
+- El alias lleva letras, espacios, guiones y hasta 4 números: con un enlace, un teléfono o una palabra como «admin» responde
+  400 con `INVALID_ALIAS`, y un nombre así, con `INVALID_NAME`. El nombre de una cuenta de Google entra sin los signos que
+  forman un enlace, pero nadie lo revisa.
 - El nombre público lo ven los demás estudiantes. Si el alias es ofensivo, bórralo con
   `DELETE /api/admin/users/{id}/display-name`; entonces sale el nombre abreviado, que se corrige con
   `PUT /api/admin/users/{id}/full-name` y `{"fullName"}`.
@@ -186,13 +192,92 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
     flyway/flyway:12 -locations=filesystem:/flyway/sql migrate
   ```
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
-  reiniciar el backend no ayuda.
+  reiniciar el backend no ayuda. Las dos cuentan en el límite por IP de las rutas sin JWT.
+- Define `ALERT_EMAIL`: si falla una tarea programada, o si se llena el tope de registros por correo, el backend te escribe, una
+  vez cada 6 horas por asunto. Si se cae el servidor entero no puede avisar: eso lo vigila un servicio de afuera.
 - Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
   `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
   hosting. Compruébalo después de publicar: ingresa y mira tu IP en `GET /api/account/sessions`. Si todos aparecen con la
   misma, el proxy llega desde una IP pública: pon su red en `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`, en el formato
   `203.0.113.0/24`.
+
+## Publicar en un VPS
+
+Para un servidor con Ubuntu y Docker, como el KVM 1 de Hostinger. Todo está en `despliegue/`.
+
+1. En el DNS, apunta `api.<dominio>` a la IP del servidor.
+2. En el servidor, abre solo lo necesario: `ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable`.
+3. Clona el repositorio en `/opt/amaicoin` y crea en `despliegue/` dos archivos, que no se suben a Git:
+   - `backend.env`, con las variables de `.env.example`, sin comillas. Cada clave del JWT va en una sola línea:
+     `grep -v -- ----- jwt-privada.pem | tr -d '\n'`.
+   - `proxy.env`, con una sola línea: `API_DOMAIN=api.<dominio>`.
+
+   Protégelos con `chmod 600 despliegue/*.env`.
+4. Aplica las migraciones desde tu computadora, como dice la sección anterior.
+5. Enciende: `docker compose -f despliegue/compose.yml up -d --build`. La primera vez tarda varios minutos, porque compila.
+6. Comprueba que `https://api.<dominio>/salud` responda 200 y que `https://api.<dominio>/actuator/health` responda 404.
+
+- El proxy (Caddy) pide y renueva solo el certificado. Publica `/api` y nada más.
+- Para publicar otra versión: respaldo, migraciones, `git pull` y otra vez el paso 5, fuera del horario escolar.
+- Los registros se ven con `docker compose -f despliegue/compose.yml logs -f backend`.
+- Registra `https://api.<dominio>/salud` en un servicio que la llame cada 5 minutos y te escriba si no responde.
+
+### Respaldos
+
+1. Crea, una sola vez, un usuario que solo lee:
+   `psql "<conexión directa>" -v clave_respaldo='<clave larga>' -f database/crear_rol_respaldo.sql`
+2. Crea `despliegue/respaldo.env`; las variables están explicadas al inicio de `despliegue/respaldar.sh`.
+3. Pruébalo con `despliegue/respaldar.sh`, y programa las 02:30 con `crontab -e`:
+   `30 2 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1`
+4. Comprueba que se pueda restaurar con `despliegue/probar_respaldo.sh`: levanta la copia en un PostgreSQL desechable y revisa
+   que los saldos y el stock cuadren. Hazlo cada mes y antes de un cambio grande.
+
+Se guardan 30 días. Las copias tienen datos personales: no las saques del servidor sin cifrarlas.
+
+## Medir la carga
+
+`carga/amaicoin.jmx` repite la hora pico del RNF-REN-01 con [JMeter](https://jmeter.apache.org/download_jmeter.cgi): 200
+personas y 45 peticiones por segundo durante 30 minutos. La mitad consulta, un cuarto pide en efectivo y un cuarto paga con
+TiendaCoin. **Usa siempre una base aparte**: los pedidos y los libros no se pueden borrar.
+
+Primero, en tu computadora, para comprobar que todo funciona:
+
+```bash
+createdb -U postgres amaicoin_carga
+export DB_NAME=amaicoin_carga
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev        # crea las tablas; detenlo con Ctrl+C
+pip install "psycopg[binary]" cryptography
+python3 carga/preparar.py --url postgresql://postgres:postgres@localhost:5432/amaicoin_carga
+set -a; . carga/salida/claves.env; set +a                    # las claves con las que se firmaron las sesiones
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev        # déjalo encendido
+```
+
+Y en otra terminal:
+
+```bash
+cd carga
+jmeter -n -t amaicoin.jmx -Jusuarios=20 -Jrampa=10 -Jduracion=60 -l prueba.jtl -e -o informe-prueba
+```
+
+Después, de verdad: otro proyecto de Supabase con las migraciones, el backend en el VPS con esa base y con `claves.env`, y JMeter
+desde tu computadora, no desde el mismo VPS:
+
+```bash
+python3 carga/preparar.py --url "<conexión directa de ese proyecto>"
+cd carga
+jmeter -n -t amaicoin.jmx -Jprotocolo=https -Jhost=api.<dominio> -Jpuerto=443 -l pico.jtl -e -o informe-pico
+python3 preparar.py --url "<la misma>" --revisar
+```
+
+- Cumple si en `informe-pico/index.html` la columna «95th pct» está por debajo de 350 ms y «Error %», por debajo de 0,5 %. Los
+  rechazos por stock (`AP008`) no cuentan como error, y con estos datos no debería haber ninguno.
+- `--revisar` comprueba que no quedaron saldos descuadrados, stock negativo ni pedidos repetidos.
+- Mira el servidor mientras corre, con `docker stats`. Si el backend pasa del 100 % de CPU, le falta un núcleo. Si no, y la
+  latencia sube, prueba con más conexiones (`DB_POOL_SIZE`), sin pasar el límite de tu plan de Supabase.
+- Las sesiones valen 4 horas: repetir `preparar.py` las renueva. Cada cuenta admite 20 pedidos abiertos, así que una base alcanza
+  para dos mediciones completas. Si vas a hacer más de 81.000 peticiones, dilo al preparar, con `--peticiones`.
+- Al terminar, vuelve a poner en el VPS la base y las claves de producción.
 
 ## Probar
 

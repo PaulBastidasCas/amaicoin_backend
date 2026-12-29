@@ -1,5 +1,6 @@
 package ec.amaicoin.commerce.catalog.application;
 
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.Product;
 import ec.amaicoin.domain.enums.ProductType;
 import ec.amaicoin.domain.repository.commerce.ProductRepository;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** El catálogo del administrador (RF-OPE-02). Un producto no se borra: se desactiva. */
 @Service
+@DbRetry
 @Transactional
 public class ProductService {
 

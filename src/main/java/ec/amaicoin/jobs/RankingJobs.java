@@ -1,7 +1,6 @@
 package ec.amaicoin.jobs;
 
 import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.channel.DbChannel;
 import ec.amaicoin.domain.enums.RankingKind;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -10,9 +9,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class RankingJobs {
 
+    private final JobRunner tareas;
     private final DbApi db;
 
-    public RankingJobs(DbApi db) {
+    public RankingJobs(JobRunner tareas, DbApi db) {
+        this.tareas = tareas;
         this.db = db;
     }
 
@@ -33,8 +34,6 @@ public class RankingJobs {
     }
 
     private void cerrar(RankingKind tipo) {
-        try (DbChannel.Scope canal = DbChannel.ADMIN.open()) {
-            db.closeRanking(tipo);
-        }
+        tareas.run("cerrar el ranking " + tipo, () -> db.closeRanking(tipo));
     }
 }

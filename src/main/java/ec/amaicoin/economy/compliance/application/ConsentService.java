@@ -1,6 +1,7 @@
 package ec.amaicoin.economy.compliance.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.UserConsent;
 import ec.amaicoin.domain.repository.economy.LegalDocumentRepository;
 import ec.amaicoin.domain.repository.economy.UserConsentRepository;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Lo que el estudiante acepta (RF-LEG-01): la casilla del registro antes de pedir, y el reglamento antes de usar monedas. */
 @Service
+@DbRetry
 @Transactional
 public class ConsentService {
 

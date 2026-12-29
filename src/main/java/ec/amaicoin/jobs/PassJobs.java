@@ -1,7 +1,6 @@
 package ec.amaicoin.jobs;
 
 import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.channel.DbChannel;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,16 +8,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class PassJobs {
 
+    private final JobRunner tareas;
     private final DbApi db;
 
-    public PassJobs(DbApi db) {
+    public PassJobs(JobRunner tareas, DbApi db) {
+        this.tareas = tareas;
         this.db = db;
     }
 
     @Scheduled(cron = "0 40 0 * * *", zone = "${amaicoin.scheduler.zone}")
     public void rollSeason() {
-        try (DbChannel.Scope canal = DbChannel.ADMIN.open()) {
-            db.rollPassSeason();
-        }
+        tareas.run("programar la siguiente temporada del Pase", db::rollPassSeason);
     }
 }

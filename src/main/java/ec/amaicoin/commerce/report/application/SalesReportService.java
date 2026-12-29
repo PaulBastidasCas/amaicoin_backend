@@ -5,6 +5,7 @@ import ec.amaicoin.commerce.report.infrastructure.ProductSalesReader;
 import ec.amaicoin.commerce.report.infrastructure.StatusChange;
 import ec.amaicoin.commerce.report.infrastructure.StatusHistoryReader;
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.AdminOrdersAuditRepository;
 import ec.amaicoin.domain.repository.commerce.AdminRealRevenueRepository;
 import ec.amaicoin.domain.view.commerce.RealRevenueRow;
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Los reportes de ventas (RF-FIN-01 y RF-FIN-02), siempre con un rango de fechas en hora de Ecuador. */
 @Service
+@DbRetry
 @Transactional(readOnly = true)
 public class SalesReportService {
 

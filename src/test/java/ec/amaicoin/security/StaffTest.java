@@ -43,6 +43,9 @@ class StaffTest extends StoreTest {
         crear(email, "VENDOR").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"))
                 .andExpect(jsonPath("$.detail").value(containsString("cámbiale el rol")));
         crear("otra." + email, "STUDENT").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("STAFF_ONLY"));
+        api.perform(con(admin, conJson(post("/api/admin/staff"),
+                        "{\"email\":\"otra." + email + "\",\"fullName\":\"premios.example\",\"role\":\"VENDOR\"}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("fullName"));
 
         api.perform(con(admin, put("/api/admin/carts/{carrito}/staff/{id}", nuevaTienda(1).carrito(), id)))
                 .andExpect(status().is2xxSuccessful());

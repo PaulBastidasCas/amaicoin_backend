@@ -364,8 +364,14 @@ public class DbApi {
         jdbc.execute("CALL sp_close_finished_shifts()");
     }
 
-    public void purgeSecurityData() {
-        jdbc.execute("CALL sp_purge_security_data()");
+    /** Borra hasta {@code limit} filas de cada tabla. Si devuelve {@code limit}, quedan más. */
+    public int purgeSecurityData(int limit) {
+        return DbCall.of("fn_purge_security_data").with("p_limit", limit).one(jdbc, (fila, n) -> fila.getInt(1));
+    }
+
+    /** Borra los datos de hasta {@code limit} cuentas que nadie confirmó, y dice de cuántas. */
+    public int purgeUnverifiedAccounts(int limit) {
+        return DbCall.of("fn_purge_unverified_accounts").with("p_limit", limit).one(jdbc, (fila, n) -> fila.getInt(1));
     }
 
     public OrderTicketRow registerRefund(UUID orderId, RefundMethod method, String reference) {

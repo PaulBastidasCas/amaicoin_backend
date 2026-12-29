@@ -1,6 +1,7 @@
 package ec.amaicoin.security.admin.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.enums.UserRole;
@@ -45,16 +46,19 @@ public class StaffService {
         this.transaccion = transaccion;
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public List<StaffAccount> staff() {
         return lector.findStaff();
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public PageResponse<UserSummary> search(UserFilter filtro, Pageable pagina) {
         return PageResponse.of(lector.search(filtro, pagina), Function.identity());
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public UserDetail get(UUID id) {
         return detalle(id);
@@ -74,6 +78,7 @@ public class StaffService {
         return nuevo;
     }
 
+    @DbRetry
     @Transactional
     public UserDetail setRole(UUID adminId, UUID id, UserRole rol) {
         noEsLaPropia(adminId, id);
@@ -81,6 +86,7 @@ public class StaffService {
         return detalle(id);
     }
 
+    @DbRetry
     @Transactional
     public UserDetail setActive(UUID adminId, UUID id, boolean activa) {
         noEsLaPropia(adminId, id);
@@ -89,6 +95,7 @@ public class StaffService {
     }
 
     /** Corrige una cédula ya registrada. Vacía, la quita. */
+    @DbRetry
     @Transactional
     public UserDetail setCedula(UUID id, String cedula) {
         AppUser usuario = buscar(id);
@@ -101,6 +108,7 @@ public class StaffService {
     }
 
     /** Sin alias, los rankings muestran este nombre abreviado: quitar un alias no basta si el nombre también es ofensivo. */
+    @DbRetry
     @Transactional
     public UserDetail setFullName(UUID id, String nombre) {
         AppUser usuario = buscar(id);
@@ -110,6 +118,7 @@ public class StaffService {
     }
 
     /** Quita un alias ofensivo o que se hace pasar por otro. En los rankings vuelve a salir «Nombre I.». */
+    @DbRetry
     @Transactional
     public UserDetail removeAlias(UUID id) {
         AppUser usuario = buscar(id);
@@ -118,12 +127,14 @@ public class StaffService {
         return UserDetail.of(usuario);
     }
 
+    @DbRetry
     @Transactional
     public UserDetail unblock(UUID id) {
         db.unblockUser(id);
         return detalle(id);
     }
 
+    @DbRetry
     @Transactional
     public void unlockCredentials(UUID id) {
         buscar(id);

@@ -50,7 +50,10 @@ class PromotionTest extends StoreTest {
 
         api.perform(con(admin, conJson(put("/api/admin/promotions/{id}", promocion),
                         datos(ahora.minusHours(1), ahora.plusDays(1), false))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false)).andExpect(jsonPath("$.version").value(1));
+        api.perform(con(admin, conJson(put("/api/admin/promotions/{id}", promocion),
+                        datos(ahora.minusHours(1), ahora.plusDays(1), true).replace("}", ",\"version\":0}"))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         vigentes(ana).andExpect(jsonPath("$[?(@.id == '" + promocion + "')]").isEmpty());
         crear(ana, ahora, ahora.plusDays(1)).andExpect(status().isForbidden());
     }

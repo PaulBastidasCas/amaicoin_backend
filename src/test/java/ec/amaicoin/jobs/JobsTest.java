@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.files.LocalStorage;
 import ec.amaicoin.support.StoreTest;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -61,5 +62,26 @@ class JobsTest extends StoreTest {
         limpieza.purgeSecurityData();
         api.perform(con(ana, get("/api/student/orders"))).andExpect(status().isOk());
         api.perform(renovacion(ana.cookie())).andExpect(status().isOk());
+    }
+
+    /** RNF-PRV-06: más filas que un lote, y una cuenta que nadie confirmó. */
+    @Test
+    void loVencidoSeBorraEnVariosLotes() throws Exception {
+        String correo = "pendiente." + UUID.randomUUID() + "@example.com";
+        api.perform(conJson(post("/api/auth/register"), "{\"email\":\"" + correo + "\",\"fullName\":\"Ana Prueba\"}"))
+                .andExpect(status().isAccepted());
+        sinReglas("UPDATE auth_tokens t SET created_at = t.created_at - interval '9 days', expires_at = t.expires_at - interval '9 days'"
+                + " FROM users u WHERE u.id = t.user_id AND u.email = ? RETURNING t.id", correo);
+        String cuenta = consultaComoPropietario("SELECT id FROM users WHERE email = '" + correo + "'");
+        sinReglas("UPDATE users SET created_at = now() - interval '9 days' WHERE id = ?::uuid RETURNING id", cuenta);
+        sinReglas("WITH viejos AS (INSERT INTO login_attempts (email_hash, method, success, failure_reason, created_at)"
+                + " SELECT repeat('a', 64), 'PASSWORD', FALSE, 'BAD_PASSWORD', now() - interval '91 days'"
+                + " FROM generate_series(1, 4500) RETURNING 1) SELECT count(*) FROM viejos");
+
+        limpieza.purgeSecurityData();
+        limpieza.purgeUnverifiedAccounts();
+        assertThat(consultaComoPropietario("SELECT count(*) FROM login_attempts WHERE email_hash = repeat('a', 64)")).isEqualTo("0");
+        assertThat(consultaComoPropietario("SELECT full_name FROM users WHERE id = '" + cuenta + "'"))
+                .isEqualTo("Usuario eliminado");
     }
 }

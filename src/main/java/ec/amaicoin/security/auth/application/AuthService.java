@@ -11,6 +11,7 @@ import ec.amaicoin.security.session.application.OpenedSession;
 import ec.amaicoin.security.session.application.SessionService;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.ClientInfo;
+import ec.amaicoin.web.support.PublicName;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
@@ -92,7 +93,7 @@ public class AuthService {
 
     private Resultado registrar(GoogleIdentity cuenta, ClientInfo cliente) {
         DbApi.GoogleLogin ingreso = db.authGoogleLogin(cuenta.sub(), cuenta.email(), cuenta.emailVerified(),
-                cuenta.name(), cuenta.hostedDomain(), cliente.ip(), cliente.userAgent());
+                PublicName.fromGoogle(cuenta.name()), cuenta.hostedDomain(), cliente.ip(), cliente.userAgent());
         if (ingreso.userId() == null) {
             return new Resultado(ingreso.status(), null);
         }

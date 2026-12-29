@@ -270,7 +270,7 @@ def _():
     for rol in (COMUN, PANEL):
         igual(dueno(f"SELECT string_agg(proname, ', ') {propias} AND proname = ANY (%s) AND has_function_privilege(%s, oid, 'EXECUTE')",
                     internas, rol), None, f"internas que ejecuta {rol}")
-    igual(dueno(f"SELECT string_agg(proname, ', ') {propias} AND proname ~ '^(fn_auth_|fn_admin_|fn_session_|sp_)'"
+    igual(dueno(f"SELECT string_agg(proname, ', ') {propias} AND proname ~ '^(fn_auth_|fn_admin_|fn_session_|fn_purge_|sp_)'"
                 " AND has_function_privilege(%s, oid, 'EXECUTE')", COMUN), None, "privilegiadas en el canal común")
     tablas = "SELECT string_agg(relname, ', ') FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND "
     libros = ["orders", "order_items", "coin_ledger", "coin_balances", "wallet_ledger", "user_rewards", "user_credentials",
@@ -471,14 +471,59 @@ def _():
 
     sin_reglas("UPDATE users SET created_at = now() - interval '6 days' WHERE id = %s", cuenta)
     sin_reglas("UPDATE auth_tokens SET created_at = created_at - interval '6 days', expires_at = expires_at - interval '6 days' WHERE user_id = %s", cuenta)
-    TAREAS.filas("CALL sp_purge_security_data()")
+    igual(TAREAS.uno("SELECT fn_purge_unverified_accounts(200)"), 0, "cuentas que se borran a los 6 días")
     igual(dueno("SELECT full_name FROM users WHERE id = %s", cuenta), "Insulto Grave", "a los 6 días sigue")
     sin_reglas("UPDATE users SET created_at = now() - interval '8 days' WHERE id IN (%s, %s, %s)", cuenta, ana.id, eva.id)
-    TAREAS.filas("CALL sp_purge_security_data()")
+    TAREAS.filas("SELECT fn_purge_unverified_accounts(200)")
     igual(dueno("SELECT full_name || '|' || is_active || '|' || (email_key IS NULL) FROM users WHERE id = %s", cuenta),
           "Usuario eliminado|false|true", "a los 8 días se borran sus datos")
     igual(dueno("SELECT count(*) FROM users WHERE id IN (%s, %s) AND anonymized_at IS NULL", ana.id, eva.id), 2, "las confirmadas siguen")
     ver(registrar(correo)[0] not in (None, cuenta), "el correo queda libre")
+
+
+@seccion("Un alias no lleva enlaces ni teléfonos")
+def _():
+    ana, eva = estudiante(nombre="Ana Uno"), estudiante()
+    poner = "UPDATE users SET display_name = %s WHERE id = %s"
+    for malo in ("https://bit.ly/regalo", "t.me/gana", "premios.example", "ana@gmail.com", "0991234567", "llama 09 91 2", "<b>Ana</b>"):
+        rechaza("23514", lambda: ana.filas(poner, malo, ana.id), f"el alias {malo}")
+    for bueno in ("Anita 2010", "Ana M. Ruiz", "La Ñusta_7", "D'León-Núñez", None):
+        ana.filas(poner, bueno, ana.id)
+        igual(eva.uno("SELECT public_name FROM vw_public_profiles WHERE user_id = %s", ana.id), bueno or "Ana U.", "el nombre público")
+
+
+@seccion("Purga por lotes")
+def _():
+    ana = estudiante()
+    sin_reglas("INSERT INTO login_attempts (email_hash, method, success, failure_reason, created_at)"
+               " SELECT md5(g::text) || md5(g::text), 'PASSWORD', FALSE, 'BAD_PASSWORD', now() - interval '91 days' FROM generate_series(1, 25000) g")
+    dueno("ANALYZE login_attempts")
+    igual([TAREAS.uno("SELECT fn_purge_security_data(10000)") for _ in range(4)], [10000, 10000, 5000, 0], "intentos vencidos, por lotes")
+    igual(dueno("SELECT count(*) FROM login_attempts WHERE created_at < now() - interval '90 days'"), 0, "intentos vencidos que quedan")
+    ver(dueno("SELECT count(*) FROM login_attempts WHERE user_id = %s", ana.id) == 1, "los recientes siguen")
+
+    cuentas = [registrar(unico("ejemplo.com"))[0] for _ in range(5)]
+    sin_reglas("UPDATE users SET created_at = now() - interval '8 days' WHERE id = ANY (%s)", cuentas)
+    sin_reglas("UPDATE auth_tokens SET created_at = created_at - interval '2 days', expires_at = expires_at - interval '2 days' WHERE user_id = ANY (%s)", cuentas)
+    igual([TAREAS.uno("SELECT fn_purge_unverified_accounts(2)") for _ in range(4)], [2, 2, 1, 0], "cuentas sin confirmar, de a dos")
+    for funcion in ("fn_purge_security_data", "fn_purge_unverified_accounts"):
+        rechaza("42501", lambda: ana.uno(f"SELECT {funcion}(1)"), f"un estudiante llama a {funcion}")
+
+
+@seccion("Dos administradores editan lo mismo (CP-144)")
+def _():
+    tienda = Tienda(1)
+    promocion = ADMIN.uno("INSERT INTO promotions (code, name, starts_at, ends_at, created_by)"
+                          " VALUES (%s, 'Prueba', now(), now() + interval '1 day', %s) RETURNING id", "P-" + uuid.uuid4().hex[:8].upper(), ADMIN.id)
+    for tabla, fila, columna in (("locations", tienda.escuela, "name"), ("carts", tienda.carrito, "name"),
+                                 ("schedules", tienda.turno, "slot_name"), ("promotions", promocion, "name")):
+        version = f"SELECT version FROM {tabla} WHERE id = %s"
+        guardar = f"UPDATE {tabla} SET {columna} = %s, version = %s WHERE id = %s AND version = %s RETURNING version"      # lo que envía Hibernate
+        igual(ADMIN.uno(version, fila), 0, f"{tabla}: una fila nueva")
+        igual(ADMIN.uno(guardar, "Uno", 1, fila, 0), 1, f"{tabla}: el primero que guarda")
+        igual(ADMIN.uno(guardar, "Dos", 1, fila, 0), None, f"{tabla}: el segundo, sobre la versión vieja")
+        ADMIN.filas(f"UPDATE {tabla} SET {columna} = 'Tres' WHERE id = %s", fila)
+        igual(ADMIN.uno(version, fila), 2, f"{tabla}: un cambio que no vino de Hibernate también cuenta")
 
 
 # ------------------------------------------------------------------------------------------------ pedidos
@@ -879,7 +924,8 @@ def _():
           "buzones con dos cuentas")
     TAREAS.filas("CALL sp_expire_rewards()")
     TAREAS.filas("CALL sp_expire_inactive_coins()")
-    TAREAS.filas("CALL sp_purge_security_data()")
+    TAREAS.filas("SELECT fn_purge_security_data(5000)")
+    TAREAS.filas("SELECT fn_purge_unverified_accounts(200)")
     igual(dueno("SELECT count(*) FROM vw_ledger_mismatches"), 0, "y después de las tareas de cada noche")
 
 

@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN V16 · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema_v16.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: e9b9064f7f7e55f34ad36f70e401acc6f34a4ef01c5c2714b960cbb7f5a0bb99
+--  Huella de las migraciones V: 98e42ea393c9865ce81d1b0c717faa60409d42098e60164fa143f945827bac5f
 -- ============================================================================
 
 -- ============================================================================
@@ -221,7 +221,7 @@ DECLARE
                                'fn_game_advance'];
 BEGIN
     FOR r IN SELECT p.oid::regprocedure AS fn, p.proname, p.prokind, p.prorettype = 'trigger'::regtype AS is_trigger, p.prosqlbody IS NOT NULL AS is_expression,
-                    p.proname ~ '^(fn_auth_|fn_admin_|fn_session_|sp_)' OR p.proname IN ('fn_receipts_to_purge', 'fn_mark_receipts_purged')
+                    p.proname ~ '^(fn_auth_|fn_admin_|fn_session_|fn_purge_|sp_)' OR p.proname IN ('fn_receipts_to_purge', 'fn_mark_receipts_purged')
                     OR p.prosrc LIKE '%fn_assert_actor_role(''ADMIN'')%' AS is_admin
                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
               WHERE n.nspname = 'public'

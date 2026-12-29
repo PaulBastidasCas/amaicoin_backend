@@ -6,6 +6,7 @@ import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.Location;
 import ec.amaicoin.domain.repository.commerce.LocationRepository;
 import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.support.EditedVersion;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,15 +27,20 @@ public class LocationService {
     public record LocationSummary(UUID id, String name, String address) {
     }
 
-    /** Una escuela como la edita el administrador. Al desactivarla, la base anula lo que ya no se podrá entregar. */
+    /**
+     * Una escuela como la edita el administrador. Al desactivarla, la base anula lo que ya no se podrá entregar.
+     *
+     * @param version la que tenía al abrirla; si otro la cambió mientras tanto, responde 409
+     */
     public record LocationData(@NotBlank @Size(max = 120) String name, @Size(max = 255) String address,
-            @NotNull Boolean active) {
+            @NotNull Boolean active, Long version) {
     }
 
-    public record LocationDetail(UUID id, String name, String address, boolean active) {
+    public record LocationDetail(UUID id, String name, String address, boolean active, long version) {
 
         static LocationDetail of(Location escuela) {
-            return new LocationDetail(escuela.getId(), escuela.getName(), escuela.getAddress(), escuela.isActive());
+            return new LocationDetail(escuela.getId(), escuela.getName(), escuela.getAddress(), escuela.isActive(),
+                    escuela.getVersion());
         }
     }
 
@@ -68,8 +74,10 @@ public class LocationService {
     }
 
     public LocationDetail update(UUID id, LocationData datos) {
-        return guardar(escuelas.findById(id).orElseThrow(() ->
-                new ApiException(HttpStatus.NOT_FOUND, "LOCATION_NOT_FOUND", "Esa escuela no existe")), datos);
+        Location escuela = escuelas.findById(id).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "LOCATION_NOT_FOUND", "Esa escuela no existe"));
+        EditedVersion.check(datos.version(), escuela.getVersion(), "esta escuela");
+        return guardar(escuela, datos);
     }
 
     private LocationDetail guardar(Location escuela, LocationData datos) {

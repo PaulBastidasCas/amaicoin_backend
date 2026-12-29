@@ -5,6 +5,7 @@ import ec.amaicoin.commerce.payment.application.PreparedPayment;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.domain.enums.PaymentMethod;
 import ec.amaicoin.files.ImageFile;
+import ec.amaicoin.web.error.ApiException;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /**
@@ -23,6 +25,9 @@ import org.springframework.stereotype.Service;
 public class CheckoutService {
 
     private static final Logger log = LoggerFactory.getLogger(CheckoutService.class);
+
+    /** Sin cuenta, quien adivine la clave recibiría el pedido de otro. La base exige lo mismo. */
+    private static final int CLAVE_DE_INVITADO = 16;
 
     private final Map<PaymentMethod, PaymentStrategy> pagos = new EnumMap<>(PaymentMethod.class);
     private final OrderService pedidos;
@@ -41,6 +46,10 @@ public class CheckoutService {
 
     /** @param captura la de la transferencia, o {@code null} si no la envió */
     public GuestOrder guest(NewOrder nuevo, ImageFile captura) {
+        if (nuevo.requestKey().length() < CLAVE_DE_INVITADO) {   // antes de subir la captura, que se perdería
+            throw new ApiException(HttpStatus.BAD_REQUEST, "AP007",
+                    "La clave del pedido de un invitado debe ser un secreto de 16 caracteres o más");
+        }
         return confirmar(nuevo, captura, pago -> invitados.create(nuevo, pago));
     }
 

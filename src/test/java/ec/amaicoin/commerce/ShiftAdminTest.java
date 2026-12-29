@@ -56,6 +56,23 @@ class ShiftAdminTest extends StoreTest {
                 .doesNotContain(escuela);
     }
 
+    /** RNF-INT-09: con la versión que leyó, nadie pisa el cambio de otro. Sin ella, gana el último. */
+    @Test
+    void dosAdministradoresNoSePisan() throws Exception {
+        String escuela = valor(crear("locations", "{\"name\":\"Escuela Uno\",\"active\":true}")
+                .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse(), "id");
+        String carrito = valor(crear("carts", "{\"name\":\"Carrito Uno\",\"active\":true}")
+                .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse(), "id");
+        String franja = valor(crear("schedules", franja(carrito, escuela, "08:00", "10:00"))
+                .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse(), "id");
+        editarDosVeces("locations/" + escuela, "{\"name\":\"Escuela %s\",\"active\":true,\"version\":0}");
+        editarDosVeces("carts/" + carrito, "{\"name\":\"Carrito %s\",\"active\":true,\"version\":0}");
+        editarDosVeces("schedules/" + franja, franja(carrito, escuela, "08:00", "10:00")
+                .replace("Recreo", "Entrada %s").replace("\"active\":true", "\"active\":true,\"version\":0"));
+        api.perform(con(admin, conJson(put("/api/admin/carts/{id}", carrito), "{\"name\":\"Carrito Tres\",\"active\":true}")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
+    }
+
     @Test
     void unDiaSinAtencionAnulaLoPedidoEnEfectivoSinFalta() throws Exception {
         Tienda tienda = nuevaTienda(5);
@@ -115,6 +132,14 @@ class ShiftAdminTest extends StoreTest {
 
     private ResultActions crear(String recurso, String datos) throws Exception {
         return api.perform(con(admin, conJson(post("/api/admin/" + recurso), datos)));
+    }
+
+    /** Los dos leyeron la versión 0: el segundo debe volver a cargar. */
+    private void editarDosVeces(String recurso, String datos) throws Exception {
+        api.perform(con(admin, conJson(put("/api/admin/" + recurso), datos.formatted("Dos"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        api.perform(con(admin, conJson(put("/api/admin/" + recurso), datos.formatted("Tres"))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
     }
 
     private ResultActions asignar(Tienda tienda, UUID usuario) throws Exception {

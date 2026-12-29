@@ -1,10 +1,15 @@
 package ec.amaicoin.security.auth.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbErrorCode;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
+import ec.amaicoin.mail.alert.OperationsAlert;
 import ec.amaicoin.security.auth.infrastructure.PasswordHasher;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.ClientInfo;
+import ec.amaicoin.web.support.PublicName;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,25 +24,40 @@ public class RegistrationService {
 
     private final DbApi db;
     private final LinkMailer correos;
+    private final OperationsAlert avisos;
     private final PasswordPolicy politica;
     private final PasswordHasher hasher;
     private final TransactionTemplate transaccion;
 
-    public RegistrationService(DbApi db, LinkMailer correos, PasswordPolicy politica, PasswordHasher hasher,
-            TransactionTemplate transaccion) {
+    public RegistrationService(DbApi db, LinkMailer correos, OperationsAlert avisos, PasswordPolicy politica,
+            PasswordHasher hasher, TransactionTemplate transaccion) {
         this.db = db;
         this.correos = correos;
+        this.avisos = avisos;
         this.politica = politica;
         this.hasher = hasher;
         this.transaccion = transaccion;
     }
 
+    @DbRetry
     @Transactional
     public void register(String email, String fullName, ClientInfo cliente) {
-        db.authRegisterLocal(email, fullName, cliente.ip())
-                .ifPresent(enlace -> correos.send(AuthTokenPurpose.EMAIL_VERIFY, enlace));
+        PublicName.checkFullName(fullName);
+        try {
+            db.authRegisterLocal(email, fullName, cliente.ip())
+                    .ifPresent(enlace -> correos.send(AuthTokenPurpose.EMAIL_VERIFY, enlace));
+        } catch (DataAccessException ex) {
+            if (DbErrorCode.of(ex) == DbErrorCode.AP014) {
+                avisos.send("Se llenó el tope de registros por correo", """
+                        Durante las próximas horas, quien quiera registrarse con su correo tendrá que entrar con Google. Si hoy \
+                        no se registró tanta gente, puede ser alguien usando correos ajenos. El tope es el parámetro \
+                        registration_emails_per_day.""");
+            }
+            throw ex;
+        }
     }
 
+    @DbRetry
     @Transactional
     public void requestLink(String email, AuthTokenPurpose proposito, ClientInfo cliente) {
         if (proposito == AuthTokenPurpose.PIN_RESET) {
@@ -56,6 +76,7 @@ public class RegistrationService {
         transaccion.executeWithoutResult(estado -> db.authResetPassword(token, hash));
     }
 
+    @DbRetry
     @Transactional
     public void unlock(String token) {
         db.authUnlockAccount(token);

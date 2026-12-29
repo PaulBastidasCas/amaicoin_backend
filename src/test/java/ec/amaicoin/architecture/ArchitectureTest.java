@@ -5,15 +5,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import ec.amaicoin.db.error.DbRetry;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** SAD 8.4: las reglas que mantienen separados los módulos y las capas. */
 class ArchitectureTest {
@@ -55,6 +60,17 @@ class ArchitectureTest {
                 .should().dependOnClassesThat().resideInAnyPackage("org.springframework.jdbc..", "java.sql..").check(CLASES);
     }
 
+    /** RNF-REN-04: un choque entre dos personas se repite solo, no se le devuelve a una de ellas. */
+    @Test
+    void todaTransaccionDeUnServicioSeRepiteSiChoca() {
+        List<String> sinRepetir = CLASES.stream().filter(clase -> clase.isAnnotatedWith(Service.class))
+                .flatMap(clase -> clase.getMethods().stream()
+                        .filter(metodo -> abreTransaccion(clase, metodo))
+                        .filter(metodo -> !clase.isAnnotatedWith(DbRetry.class) && !metodo.isAnnotatedWith(DbRetry.class)))
+                .map(JavaMethod::getFullName).toList();
+        assertThat(sinRepetir).isEmpty();
+    }
+
     /** En la descripción de la API cada dato se conoce por su nombre: si dos se llaman igual, uno tapa al otro. */
     @Test
     void dosDatosNoSeLlamanIgual() {
@@ -64,6 +80,15 @@ class ArchitectureTest {
                         Collectors.mapping(JavaClass::getName, Collectors.toList())));
         porNombre.values().removeIf(clases -> clases.size() == 1);
         assertThat(porNombre).isEmpty();
+    }
+
+    /** Una con MANDATORY es parte de otra, y con NOT_SUPPORTED no hay ninguna. */
+    private static boolean abreTransaccion(JavaClass clase, JavaMethod metodo) {
+        if (!metodo.getModifiers().contains(JavaModifier.PUBLIC) || metodo.getModifiers().contains(JavaModifier.STATIC)) {
+            return false;
+        }
+        return metodo.tryGetAnnotationOfType(Transactional.class).or(() -> clase.tryGetAnnotationOfType(Transactional.class))
+                .filter(transaccion -> transaccion.propagation() == Propagation.REQUIRED).isPresent();
     }
 
     /** El paquete de esa capa en cada módulo. */

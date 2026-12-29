@@ -1,6 +1,7 @@
 package ec.amaicoin.economy.report.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.economy.AdminCoinLiabilityRepository;
 import ec.amaicoin.domain.repository.economy.LedgerMismatchesRepository;
 import ec.amaicoin.domain.view.economy.AdminCoinLiabilityView;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Los reportes de dinero (RF-MON-08): cuánto entra y sale, cuánto se debe en TiendaCoin y si los saldos cuadran. */
 @Service
+@DbRetry
 @Transactional(readOnly = true)
 public class MoneyReportService {
 

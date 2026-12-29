@@ -12,7 +12,8 @@ import java.util.UUID;
 
 /**
  * Un pedido por confirmar. {@code requestKey} la genera la PWA una vez por intento: repetirla devuelve el mismo pedido y
- * no cobra dos veces. El turno sobra solo si todo es digital y se paga con TiendaCoin o por transferencia.
+ * no cobra dos veces. La de un invitado tiene 16 caracteres o más. El turno sobra solo si todo es digital y se paga con
+ * TiendaCoin o por transferencia.
  */
 public record NewOrder(
         @NotNull PaymentMethod paymentMethod,

@@ -14,3 +14,11 @@ target/
 .classpath
 .project
 __pycache__/
+
+# Datos de la prueba de carga, secretos del servidor y copias de la base
+carga/salida/
+carga/informe*/
+*.jtl
+despliegue/*.env
+despliegue/respaldos/
+*.dump

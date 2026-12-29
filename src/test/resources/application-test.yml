@@ -20,6 +20,8 @@ amaicoin:
     client-id: cliente-de-prueba
   mail:
     enabled: false
+  alerts:
+    email: alertas@example.com
   scheduler:                       # las pruebas llaman a cada tarea cuando la necesitan
     enabled: false
   rate-limit:                      # todas las pruebas llaman desde la misma IP

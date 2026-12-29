@@ -1,0 +1,7 @@
+# Solo entra lo que hace falta para compilar: ni secretos, ni copias de la base, ni el historial.
+*
+!.mvn
+!mvnw
+!pom.xml
+!src
+src/test

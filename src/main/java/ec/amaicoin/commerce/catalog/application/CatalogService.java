@@ -3,6 +3,7 @@ package ec.amaicoin.commerce.catalog.application;
 import ec.amaicoin.db.api.ActiveCatalogRow;
 import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.api.DigitalCatalogRow;
+import ec.amaicoin.db.error.DbRetry;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Lo que se puede comprar. Qué ve cada quien lo decide la base, con el usuario de la sesión. */
 @Service
+@DbRetry
 @Transactional(readOnly = true)
 public class CatalogService {
 

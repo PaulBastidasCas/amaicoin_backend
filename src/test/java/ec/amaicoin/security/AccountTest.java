@@ -56,6 +56,18 @@ class AccountTest extends StoreTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("fullName"));
     }
 
+    /** El alias se ve antes que el nombre, así que tampoco puede traer un enlace ni parecer de la tienda. */
+    @Test
+    void elAliasNoPuedeTraerUnEnlaceNiParecerDeLaTienda() throws Exception {
+        Dispositivo ana = nuevoEstudiante();
+        for (String alias : new String[] {"https://bit.ly/regalo", "0991234567", "Admin AmaiCoin"}) {
+            perfil(ana, alias, "").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_ALIAS"));
+        }
+        perfil(ana, "Anita 2010", "").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Anita 2010"));
+        api.perform(con(ana, conJson(put("/api/account/profile"), "{\"fullName\":\"Soporte AmaiCoin\"}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_NAME"));
+    }
+
     @Test
     void cambiarLaContrasenaCierraLosDemasDispositivos() throws Exception {
         Dispositivo telefono = cuentaConContrasena();

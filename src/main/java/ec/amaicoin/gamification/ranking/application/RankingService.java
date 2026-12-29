@@ -1,6 +1,7 @@
 package ec.amaicoin.gamification.ranking.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.RankingKind;
 import ec.amaicoin.domain.repository.gamification.GameLeaderboardRepository;
 import ec.amaicoin.domain.repository.gamification.WeeklyLeaderboardRepository;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Los rankings (RF-GAM-03 y RF-GAM-08). De los demás estudiantes muestra solo el nombre público. */
 @Service
+@DbRetry
 @Transactional(readOnly = true)
 public class RankingService {
 

@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.hibernate.annotations.DynamicUpdate;
@@ -46,6 +47,10 @@ public class Promotion {
 
     @Column(name = "created_by", updatable = false)
     private UUID createdBy;
+
+    @Version
+    @Column(name = "version")
+    private long version;
 
     @Column(name = "created_at", insertable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -135,6 +140,10 @@ public class Promotion {
 
     public UUID getCreatedBy() {
         return createdBy;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     public OffsetDateTime getCreatedAt() {

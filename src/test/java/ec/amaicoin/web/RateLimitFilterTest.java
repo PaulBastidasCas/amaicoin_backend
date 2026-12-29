@@ -66,6 +66,15 @@ class RateLimitFilterTest {
         assertThat(llamar("/api/auth/refresh", "10.0.0.7").getStatus()).isEqualTo(200);
     }
 
+    /** Consulta la base y no pide sesión: sin límite, cualquiera ocuparía sus conexiones. */
+    @Test
+    void laComprobacionDeSaludTambienTieneLimite() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertThat(llamar("/actuator/health", "10.0.0.8").getStatus()).isEqualTo(200);
+        }
+        assertThat(llamar("/actuator/health/liveness", "10.0.0.8").getStatus()).isEqualTo(429);
+    }
+
     @Test
     void enIpv6SeCuentaLaRedYNoCadaDireccion() throws Exception {
         for (int i = 1; i <= 3; i++) {

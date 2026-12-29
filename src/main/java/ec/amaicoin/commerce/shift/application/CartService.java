@@ -8,6 +8,7 @@ import ec.amaicoin.domain.entity.commerce.CartStaff;
 import ec.amaicoin.domain.repository.commerce.CartRepository;
 import ec.amaicoin.domain.repository.commerce.CartStaffRepository;
 import ec.amaicoin.web.error.ApiException;
+import ec.amaicoin.web.support.EditedVersion;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -25,14 +26,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CartService {
 
-    /** Al desactivar un carrito, la base anula lo que ya no podrá entregar. */
-    public record CartData(@NotBlank @Size(max = 100) String name, @NotNull Boolean active) {
+    /**
+     * Al desactivar un carrito, la base anula lo que ya no podrá entregar.
+     *
+     * @param version la que tenía al abrirlo; si otro lo cambió mientras tanto, responde 409
+     */
+    public record CartData(@NotBlank @Size(max = 100) String name, @NotNull Boolean active, Long version) {
     }
 
-    public record CartDetail(UUID id, String name, boolean active) {
+    public record CartDetail(UUID id, String name, boolean active, long version) {
 
         static CartDetail of(Cart carrito) {
-            return new CartDetail(carrito.getId(), carrito.getName(), carrito.isActive());
+            return new CartDetail(carrito.getId(), carrito.getName(), carrito.isActive(), carrito.getVersion());
         }
     }
 
@@ -56,8 +61,10 @@ public class CartService {
     }
 
     public CartDetail update(UUID id, CartData datos) {
-        return guardar(carritos.findById(id).orElseThrow(() ->
-                new ApiException(HttpStatus.NOT_FOUND, "CART_NOT_FOUND", "Ese carrito no existe")), datos);
+        Cart carrito = carritos.findById(id).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "CART_NOT_FOUND", "Ese carrito no existe"));
+        EditedVersion.check(datos.version(), carrito.getVersion(), "este carrito");
+        return guardar(carrito, datos);
     }
 
     @Transactional(readOnly = true)

@@ -1,6 +1,7 @@
 package ec.amaicoin.economy.compliance.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.economy.compliance.infrastructure.PauseReader;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -9,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** La autoexclusión (RF-LEG-01.5): el estudiante pausa la ruleta y los juegos, y solo un administrador lo adelanta. */
 @Service
+@DbRetry
 @Transactional
 public class PauseService {
 

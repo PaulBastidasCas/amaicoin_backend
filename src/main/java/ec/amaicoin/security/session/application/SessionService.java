@@ -2,6 +2,7 @@ package ec.amaicoin.security.session.application;
 
 import ec.amaicoin.db.actor.TransactionActor;
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.entity.security.UserSession;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
@@ -70,6 +71,7 @@ public class SessionService {
      *
      * @return vacío si hay que volver a ingresar. No lanza un error: desharía el cierre de la sesión copiada
      */
+    @DbRetry
     @Transactional
     public Optional<OpenedSession> refresh(String token, ClientInfo cliente) {
         Optional<DbApi.SessionOwner> duena = db.sessionLookup(RefreshToken.hash(token));
@@ -100,6 +102,7 @@ public class SessionService {
     }
 
     /** Cierra la sesión de este dispositivo. Si ya estaba cerrada, no pasa nada. */
+    @DbRetry
     @Transactional
     public void close(String token) {
         db.sessionLookup(RefreshToken.hash(token)).ifPresent(duena -> {
@@ -111,12 +114,14 @@ public class SessionService {
     }
 
     /** Cierra todas las sesiones del usuario, también la de este dispositivo. Un JWT ya emitido vale hasta que vence. */
+    @DbRetry
     @Transactional
     public void closeAll(UUID userId) {
         OffsetDateTime ahora = db.now();
         sesiones.findOpen(userId, ahora).forEach(sesion -> sesion.revoke("LOGOUT_ALL", ahora));
     }
 
+    @DbRetry
     @Transactional(readOnly = true)
     public List<SessionSummary> list(UUID userId, UUID currentFamily) {
         return sesiones.findOpen(userId, db.now()).stream()

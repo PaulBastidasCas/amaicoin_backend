@@ -1,0 +1,45 @@
+# El servidor entero: el backend y un proxy con HTTPS. Pensado para un VPS de 1 núcleo y 4 GB (README, Publicar en un VPS).
+#   docker compose -f despliegue/compose.yml up -d --build
+name: amaicoin
+
+services:
+  backend:
+    build: ..
+    image: amaicoin-backend
+    restart: unless-stopped
+    env_file:
+      - path: backend.env              # las variables de .env.example; no se sube a Git
+        format: raw                    # tal como están escritas: sin comillas, y un $ en una clave es un $
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_FLYWAY_ENABLED: "false"   # las migraciones se aplican aparte: aquí no va la clave del propietario
+    ports:
+      - "127.0.0.1:8080:8080"          # solo para el proxy: desde Internet no se llega
+    mem_limit: 1600m
+    stop_grace_period: 30s             # termina las peticiones y los correos en camino
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: &registro
+      driver: json-file
+      options: {max-size: 10m, max-file: "10"}
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host                 # para ver la IP real de cada quien, también por IPv6: con ella se cuentan los límites
+    env_file:
+      - path: proxy.env                # API_DOMAIN=api.<dominio>
+        format: raw
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+      - configuracion:/config
+    depends_on:
+      backend: {condition: service_healthy}
+    logging: *registro
+
+volumes:
+  certificados:
+  configuracion:
