@@ -1,14 +1,20 @@
 package ec.amaicoin.security.auth.infrastructure;
 
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jose.util.DefaultResourceRetriever;
 import ec.amaicoin.config.GoogleProperties;
 import ec.amaicoin.web.error.ApiException;
-import java.time.Duration;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -20,7 +26,6 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestTemplate;
 
 /** Comprueba el ID token de Google: firma, emisor, audiencia (nuestro cliente OAuth) y vigencia. */
 @Component
@@ -28,7 +33,7 @@ public class GoogleIdTokenVerifier {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleIdTokenVerifier.class);
     private static final Set<String> EMISORES = Set.of("https://accounts.google.com", "accounts.google.com");
-    private static final Duration ESPERA = Duration.ofSeconds(3);
+    private static final int ESPERA = 3_000;                     // milisegundos
 
     private final NimbusJwtDecoder decoder;
 
@@ -36,11 +41,12 @@ public class GoogleIdTokenVerifier {
         if (!StringUtils.hasText(google.clientId())) {
             log.warn("Sin GOOGLE_CLIENT_ID no se puede ingresar con Google");
         }
-        SimpleClientHttpRequestFactory http = new SimpleClientHttpRequestFactory();
-        http.setConnectTimeout(ESPERA);
-        http.setReadTimeout(ESPERA);
-        this.decoder = NimbusJwtDecoder.withJwkSetUri(google.jwkSetUri())
-                .jwsAlgorithm(SignatureAlgorithm.RS256).restOperations(new RestTemplate(http)).build();
+        // Guarda las claves 5 minutos. Ante una desconocida las vuelve a pedir, pero no más de dos veces cada 30 segundos:
+        // así, quien envíe tokens inventados no hace que el backend llame a Google en cada intento.
+        JWKSource<SecurityContext> claves = JWKSourceBuilder.create(direccion(google.jwkSetUri()),
+                new DefaultResourceRetriever(ESPERA, ESPERA, JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT))
+                .refreshAheadCache(false).build();
+        this.decoder = NimbusJwtDecoder.withJwkSource(claves).jwsAlgorithm(SignatureAlgorithm.RS256).build();
 
         JwtTimestampValidator vigencia = new JwtTimestampValidator();
         vigencia.setAllowEmptyExpiryClaim(false);
@@ -62,9 +68,19 @@ public class GoogleIdTokenVerifier {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_GOOGLE_TOKEN",
                     "No pudimos comprobar tu cuenta de Google: inténtalo de nuevo");
         } catch (JwtException ex) {
-            log.warn("No se pudieron leer las claves públicas de Google", ex);
+            if (!(ex.getCause() instanceof RateLimitReachedException)) {
+                log.warn("No se pudieron leer las claves públicas de Google", ex);
+            }
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "GOOGLE_UNAVAILABLE",
                     "Google no responde: inténtalo en un momento");
+        }
+    }
+
+    private static URL direccion(String uri) {
+        try {
+            return URI.create(uri).toURL();
+        } catch (MalformedURLException ex) {
+            throw new IllegalArgumentException("amaicoin.google.jwk-set-uri no es una dirección web: " + uri, ex);
         }
     }
 }

@@ -75,13 +75,12 @@ public class OpenApiConfig {
     private static Schema<?> problema() {
         Schema<?> campo = new ObjectSchema().addProperty("field", new StringSchema())
                 .addProperty("message", new StringSchema());
-        Schema<?> problema = new ObjectSchema()
+        Schema<?> problema = new ObjectSchema().required(List.of("status", "code", "detail"))
                 .addProperty("status", new IntegerSchema())
                 .addProperty("code", new StringSchema())
                 .addProperty("detail", new StringSchema())
                 .addProperty("errors", new ArraySchema().items(campo).description("Solo si algún dato está mal"))
-                .addProperty("errorId", new StringSchema().description("Solo con INTERNAL_ERROR"))
-                .required(List.of("status", "code", "detail"));
+                .addProperty("errorId", new StringSchema().description("Solo con INTERNAL_ERROR"));
         SpringDocUtils.handleSchemaTypes(campo);        // OpenAPI 3.1 lee los tipos de otro campo
         SpringDocUtils.handleSchemaTypes(problema);
         return problema;

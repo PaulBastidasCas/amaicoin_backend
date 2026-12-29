@@ -19,6 +19,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @ActiveProfiles("test")
 public abstract class DatabaseTest {
 
+    @SuppressWarnings("resource")                    // vive hasta que terminan todas las pruebas
     protected static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:16-alpine").withInitScript("db/roles-de-prueba.sql");
 

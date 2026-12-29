@@ -16,7 +16,7 @@ springdoc:
 
 logging:
   level:
-    ec.amaicoin.mail.brevo.LogOnlyMailSender: debug      # muestra los enlaces que en producción irían por correo
+    "[ec.amaicoin.mail.brevo.LogOnlyMailSender]": debug      # muestra los enlaces que en producción irían por correo
 
 amaicoin:
   datasource:

@@ -1,0 +1,34 @@
+{
+  "properties": [
+    {
+      "name": "amaicoin.datasource.admin.url",
+      "type": "java.lang.String",
+      "description": "Dirección de la base para el canal de administración."
+    },
+    {
+      "name": "amaicoin.datasource.admin.username",
+      "type": "java.lang.String",
+      "description": "Usuario del canal de administración."
+    },
+    {
+      "name": "amaicoin.datasource.admin.password",
+      "type": "java.lang.String",
+      "description": "Contraseña del canal de administración."
+    },
+    {
+      "name": "amaicoin.datasource.admin.maximum-pool-size",
+      "type": "java.lang.Integer",
+      "description": "Conexiones del canal de administración."
+    },
+    {
+      "name": "amaicoin.scheduler.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enciende las tareas programadas. Con varias instancias, solo en una."
+    },
+    {
+      "name": "amaicoin.scheduler.zone",
+      "type": "java.lang.String",
+      "description": "Zona horaria de las tareas programadas."
+    }
+  ]
+}
