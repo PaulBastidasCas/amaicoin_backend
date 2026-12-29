@@ -850,7 +850,9 @@ def _():
     llamar("PUT /api/admin/games/{code}/levels", d.admin, {"levels": niveles}, code=d.juego)
     llamar("PUT /api/admin/games/{code}", d.admin, juego | {"description": "Prueba", "version": creado["version"]}, code=d.juego)
     ver(fila(llamar("GET /api/admin/games", d.admin), "code", d.juego), "falta el juego en el panel")
-    ver(fila(llamar("GET /api/student/games", d.ana), "code", d.juego), "el estudiante no ve el juego")
+    ver(fila(llamar("GET /api/student/games", d.ana), "code", d.juego)["needsPurchase"] is False, "ya compró: puede jugar")
+    ver(fila(llamar("GET /api/student/games", d.eva), "code", d.juego)["needsPurchase"], "a Eva le falta la primera compra")
+    llamar("POST /api/student/games/{code}/sessions", d.eva, {}, code=d.juego, espera=409, codigo="AP015")
 
     def jugar(puntaje):
         partida = llamar("POST /api/student/games/{code}/sessions", d.ana, {}, code=d.juego, espera=201)["id"]
@@ -871,6 +873,13 @@ def _():
 
 @seccion("Corazones y abandono")
 def _():
+    # La primera compra de Eva son corazones pagados por transferencia: se entregan al validar el comprobante.
+    corazones = llamar("POST /api/admin/products", d.admin, {"name": "Corazones de prueba", "type": "DIGITAL_HEART", "price": 1,
+                       "unitCost": 0, "pointsReward": 0, "digitalAmount": 3, "gameCode": d.juego}, espera=201)["id"]
+    compra = con_captura("POST /api/student/orders (captura)", {"paymentMethod": "DEUNA", "requestKey": clave_unica(),
+                         "items": [{"productId": corazones, "quantity": 1, "unitPrice": 1}]}, d.eva)["id"]
+    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=compra, espera=204)
+    ver(fila(llamar("GET /api/student/games", d.eva), "code", d.juego)["needsPurchase"] is False, "Eva ya debería poder jugar")
     regalo = {"userId": d.eva.id, "currency": "HEARTS", "delta": 2, "gameCode": d.juego, "note": "Regalo",
               "requestKey": clave_unica()}
     ver(llamar("POST /api/admin/wallet-adjustments", d.admin, regalo)["applied"], "no se regalaron los corazones")

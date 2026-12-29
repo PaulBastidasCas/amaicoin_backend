@@ -11,10 +11,12 @@ import java.util.UUID;
 
 /**
  * Un juego encendido, con sus niveles y lo que el estudiante tiene en él. {@code hearts} son todos los corazones que puede
- * usar ahora; {@code extraHearts}, los que no vencen.
+ * usar ahora; {@code extraHearts}, los que no vencen. {@code needsPurchase}: todavía no puede empezar, porque le falta
+ * retirar una compra pagada en efectivo o por transferencia; vale igual para todos los juegos.
  */
-public record GameInfo(String code, String name, String description, String imageUrl, int dailyHearts, Integer hearts,
-        Integer extraHearts, OffsetDateTime heartsResetAt, GameDifficulty unlockedLevel, Integer winStreak,
+public record GameInfo(String code, String name, String description, String imageUrl, boolean needsPurchase,
+        int dailyHearts, Integer hearts, Integer extraHearts, OffsetDateTime heartsResetAt,
+        GameDifficulty unlockedLevel, Integer winStreak,
         int winsToLevelUp, OffsetDateTime levelResetsAt, Integer sessionsLeftToday, Integer bestScore,
         Integer weekBestScore, Integer weekPosition, int rankingTopN, String rankingPrizeName,
         Integer rankingRewardQuantity, BigDecimal rankingRewardTc, List<LevelInfo> levels) {
@@ -31,9 +33,9 @@ public record GameInfo(String code, String name, String description, String imag
         }
     }
 
-    static GameInfo of(GameRow j, List<GameLevelRow> niveles) {
-        return new GameInfo(j.gameCode(), j.gameName(), j.description(), j.imageUrl(), j.dailyHearts(), j.hearts(),
-                j.extraHearts(), j.heartsResetAt(), j.unlockedLevel(), j.winStreak(), j.winsToLevelUp(),
+    static GameInfo of(GameRow j, boolean needsPurchase, List<GameLevelRow> niveles) {
+        return new GameInfo(j.gameCode(), j.gameName(), j.description(), j.imageUrl(), needsPurchase, j.dailyHearts(),
+                j.hearts(), j.extraHearts(), j.heartsResetAt(), j.unlockedLevel(), j.winStreak(), j.winsToLevelUp(),
                 j.levelResetsAt(), j.sessionsLeftToday(), j.bestScore(), j.weekBestScore(), j.weekPosition(),
                 j.rankingTopN(), j.rankingPrizeName(), j.rankingRewardQuantity(), j.rankingRewardTc(),
                 niveles.stream().filter(nivel -> nivel.gameCode().equals(j.gameCode())).map(LevelInfo::of).toList());

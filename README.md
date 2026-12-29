@@ -100,7 +100,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 - Los juegos nacen apagados y sus niveles, sin premio. El administrador los calibra en
   `PUT /api/admin/games/{code}/levels` y los enciende en `PUT /api/admin/games/{code}`. El estudiante necesita haber
-  aceptado el reglamento.
+  aceptado el reglamento y haber retirado una compra pagada en efectivo o por transferencia. Mientras le falte,
+  `GET /api/student/games` trae `needsPurchase: true` y empezar responde `AP015`. Lo pagado con TiendaCoin no cuenta;
+  unos corazones o el Pase pagados por transferencia, sí. Se apaga con el parámetro `games_require_purchase`.
 - La PWA empieza con `POST /api/student/games/{code}/sessions` y `{"level"}` opcional, y termina con
   `POST /api/student/games/sessions/{id}/finish` y `{"won", "score", "heartsLeft", "details"}`. Si la página se cerró,
   `GET /api/student/games/sessions/current` devuelve la partida en curso.

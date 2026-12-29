@@ -30,9 +30,10 @@ public class GameService {
     }
 
     @Transactional(readOnly = true)
-    public List<GameInfo> list() {
+    public List<GameInfo> list(UUID userId) {
         List<GameLevelRow> niveles = db.gameLevels();
-        return db.games().stream().map(juego -> GameInfo.of(juego, niveles)).toList();
+        boolean faltaCompra = db.gamesNeedPurchase(userId);
+        return db.games().stream().map(juego -> GameInfo.of(juego, faltaCompra, niveles)).toList();
     }
 
     /** La partida sin terminar, por si se cerró la PWA a la mitad. */

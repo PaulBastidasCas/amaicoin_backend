@@ -1,5 +1,6 @@
 package ec.amaicoin.gamification;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -13,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** RF-GAM-06 a RF-GAM-10: configurar un juego, ganar, perder los corazones y revisar a quien hace trampa. */
+/** RF-GAM-06 a RF-GAM-10: configurar un juego, comprar para abrirlo, ganar, perder los corazones y revisar trampas. */
 class GameTest extends StoreTest {
 
     private final String codigo = "prueba_" + UUID.randomUUID().toString().substring(0, 8);
@@ -26,11 +27,24 @@ class GameTest extends StoreTest {
     @BeforeEach
     void preparar() throws Exception {
         admin = administrador();
+        ana = clienteConMonedas("1");
+        comprarYRetirar(ana);                           // antes de crear el juego: así no gana un corazón extra en él
         api.perform(con(admin, conJson(post("/api/admin/games"), juego(true, null)))).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.levels.length()").value(3));
         niveles("0.005", "0.015", 0).andExpect(status().isOk()).andExpect(jsonPath("$.levels[0].rewardTc").value(0.005))
                 .andExpect(jsonPath("$.levels[0].difficulty.velocidad").value(1.5));
-        ana = clienteConMonedas("1");
+    }
+
+    @Test
+    void sinUnaCompraPagadaConDineroSeVenLosJuegosPeroNoSeJuega() throws Exception {
+        Dispositivo leo = clienteConMonedas("1");
+        juegos(leo).andExpect(jsonPath(suJuego + ".needsPurchase").value(hasItem(true)));
+        empezar(leo, "{}").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP015"))
+                .andExpect(jsonPath("$.detail").value(containsString("primero retira una compra")));
+
+        comprarYRetirar(leo);
+        juegos(leo).andExpect(jsonPath(suJuego + ".needsPurchase").value(hasItem(false)));
+        empezar(leo, "{}").andExpect(status().isCreated());
     }
 
     @Test
@@ -58,7 +72,8 @@ class GameTest extends StoreTest {
         api.perform(con(ana, get("/api/student/rankings/games/{codigo}", codigo))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.top[0].me").value(true)).andExpect(jsonPath("$.top[0].score").value(100))
                 .andExpect(jsonPath("$.mine.position").value(1));
-        api.perform(con(ana, get("/api/student/wallet"))).andExpect(jsonPath("$.balance").value(1.005));
+        // 1 que tenía, 0,013636 que le devolvió su compra de 0,75 y 0,005 del juego.
+        api.perform(con(ana, get("/api/student/wallet"))).andExpect(jsonPath("$.balance").value(1.018636));
     }
 
     @Test

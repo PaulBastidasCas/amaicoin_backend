@@ -43,8 +43,8 @@ public class GameController {
     }
 
     @GetMapping
-    public List<GameInfo> list() {
-        return juegos.list();
+    public List<GameInfo> list(JwtAuthenticationToken sesion) {
+        return juegos.list(CurrentSession.of(sesion).userId());
     }
 
     /** Responde 204 si no hay una partida en curso. */

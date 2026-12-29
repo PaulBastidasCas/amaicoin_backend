@@ -424,6 +424,11 @@ public class DbApi {
         return DbCall.of("fn_my_game_week").with("p_game_code", gameCode).list(jdbc, GameWeek.class).stream().findFirst();
     }
 
+    /** ¿Todavía no puede jugar porque le falta retirar una compra pagada con dinero? */
+    public boolean gamesNeedPurchase(UUID userId) {
+        return DbCall.of("fn_games_need_purchase").with("p_user_id", userId).one(jdbc, (fila, n) -> fila.getBoolean(1));
+    }
+
     public GameSessionRow startGame(UUID userId, String gameCode, GameDifficulty level) {
         return DbCall.of("fn_game_start").with("p_user_id", userId).with("p_game_code", gameCode)
                 .withOptionalEnum("p_level", "game_level_enum", level).list(jdbc, GameSessionRow.class).getFirst();

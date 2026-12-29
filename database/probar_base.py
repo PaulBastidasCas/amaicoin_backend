@@ -224,9 +224,9 @@ def entregar(tienda, pedido, quien=None):
     return (quien or ADMIN).uno("SELECT status::text FROM fn_dispatch_order(%s)", pedido)
 
 
-def con_compra(tienda):
-    """Un estudiante que ya retiró una compra pagada con dinero: deja de ser una cuenta nueva."""
-    alguien = estudiante()
+def con_compra(tienda, **datos):
+    """Un estudiante que ya retiró una compra pagada con dinero: deja de ser una cuenta nueva y puede jugar."""
+    alguien = estudiante(**datos)
     pedido = pedir(alguien, tienda)
     if not dueno("SELECT count(*) FROM cash_sessions WHERE schedule_id = %s", tienda.turno):
         tienda.caja()
@@ -782,7 +782,8 @@ def _():
 
 @seccion("Juegos, ruleta y códigos (CP-22, CP-25, CP-57, CP-100)")
 def _():
-    ana = estudiante(monedas=1)
+    tienda = Tienda(5)
+    ana, leo = con_compra(tienda, monedas=1), con_compra(tienda, monedas=1)
     rechaza("AP015", lambda: ana.uno("SELECT id FROM fn_game_start(%s, 'parejas')", ana.id), "un juego apagado")
     ADMIN.filas("UPDATE games SET is_active = TRUE WHERE code = 'parejas'")
     empezar = "SELECT id FROM fn_game_start(%s, 'parejas')"
@@ -794,7 +795,7 @@ def _():
     rechaza("AP015", lambda: ana.uno("SELECT won FROM fn_game_finish(%s, %s, TRUE, 100, 1)", partida, ana.id), "ganar en un segundo")
     ana.uno("SELECT id FROM fn_game_abandon(%s, %s)", partida, ana.id)
 
-    leo = estudiante(monedas=1)
+    antes = saldo(leo)
 
     def jugar(puntaje):
         partida = leo.uno(empezar, leo.id)
@@ -802,9 +803,9 @@ def _():
         return leo.fila(terminar, partida, leo.id, puntaje)
     igual(jugar(100), (True, 0.005, False), "ganar en fácil")
     igual(jugar(99_999_999)[0::2], (False, True), "un puntaje imposible no gana y queda marcado")
-    igual(round(saldo(leo), 6), 1.005, "lo que se ganó")
+    igual(round(saldo(leo) - antes, 6), 0.005, "lo que se ganó")
     sin_reglas("UPDATE games SET daily_hearts = 20 WHERE code = 'parejas'")
-    ganado = sum(jugar(100)[1] for _ in range(19) if saldo(leo) < 1.1)
+    ganado = sum(jugar(100)[1] for _ in range(19) if saldo(leo) < antes + 0.1)
     ver(ganado + 0.005 <= 0.100001, f"el tope diario de monedas: {ganado + 0.005:.3f}")
 
     salidas = a_la_vez(10, lambda i, c: ana.uno("SELECT prize_label FROM fn_spin_roulette(%s)", ana.id, con=c[COMUN]))
@@ -816,6 +817,57 @@ def _():
     salidas = a_la_vez(8, lambda i, c: varios[i].fila("SELECT * FROM fn_redeem_code(%s, %s)", varios[i].id, codigo.lower(), con=c[COMUN]) and "sí")
     igual((salidas.count("sí"), salidas.count("AP004")), (1, 7), "un código de un uso, 8 personas a la vez")
     rechaza("AP004", lambda: ana.fila("SELECT * FROM fn_redeem_code(%s, 'NO-EXISTE')", ana.id), "un código inventado")
+
+
+@seccion("La primera compra abre los juegos (CP-179)")
+def _():
+    ADMIN.filas("UPDATE games SET is_active = TRUE WHERE code = 'parejas'")
+    tienda = Tienda(50)
+    tienda.caja()
+    ana = estudiante(monedas=5)
+    falta = lambda q: q.uno("SELECT fn_games_need_purchase(%s)", q.id)
+    empezar = lambda q: q.uno("SELECT status::text FROM fn_game_start(%s, 'parejas')", q.id)
+
+    def cerrado(quien, que):
+        igual(falta(quien), True, f"le falta la compra: {que}")
+        ver("primero retira una compra" in str(rechaza("AP015", lambda: empezar(quien), que)), f"el mensaje no lo explica: {que}")
+    cerrado(ana, "recién registrada")
+    entregar(tienda, pedir(ana, tienda, "STORE_COIN"))
+    cerrado(ana, "con una compra pagada con TiendaCoin")
+    pedido = pedir(ana, tienda)
+    cerrado(ana, "con un pedido en efectivo sin retirar")
+    entregar(tienda, pedido)
+    igual(falta(ana), False, "ya retiró una compra en efectivo")
+    igual(empezar(ana), "STARTED", "y puede jugar")
+
+    leo = estudiante(monedas=1)
+    pedido = pedir(leo, tienda, "DEUNA")
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, "TX" + uuid.uuid4().hex[:12])
+    cerrado(leo, "pagó por transferencia, pero no retiró")
+    entregar(tienda, pedido)
+    igual(empezar(leo), "STARTED", "la transferencia, ya retirada, también vale")
+
+    # Lo digital no se retira: se entrega al validar el comprobante.
+    eva = estudiante(monedas=1)
+    corazones = ADMIN.uno("INSERT INTO products (name, price, unit_cost, points_reward, type, digital_amount, game_code)"
+                          " VALUES ('Corazones de parejas', 1.00, 0, 0, 'DIGITAL_HEART', 3, 'parejas') RETURNING id")
+    captura = (f"https://img.invalid/{uuid.uuid4()}", hashlib.sha256(secrets.token_bytes(16)).hexdigest())
+    pedido = eva.uno("SELECT id FROM fn_create_order('DEUNA', %s::jsonb, %s, NULL, NULL, %s, %s)",
+                     json.dumps([linea(corazones, 1)]), uuid.uuid4().hex, *captura)
+    cerrado(eva, "con el comprobante sin validar")
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, "TX" + uuid.uuid4().hex[:12])
+    igual(empezar(eva), "STARTED", "comprar corazones por transferencia sirve como primera compra")
+
+    nueva = estudiante(monedas=1)
+    rechaza("AP010", lambda: nueva.uno("SELECT fn_games_need_purchase(%s)", ana.id), "preguntar por otra persona")
+    rechaza(("AP010", "42501"), lambda: nueva.uno("SELECT fn_has_money_purchase(%s)", ana.id), "ver las compras de otra persona")
+    antes = parametro("games_require_purchase", "false")
+    igual(falta(nueva), False, "con el parámetro apagado")
+    igual(empezar(nueva), "STARTED", "se juega sin comprar")
+    parametro("games_require_purchase", antes)
+    igual(falta(nueva), True, "al encenderlo otra vez")
+    partida = nueva.uno("SELECT id FROM game_sessions WHERE user_id = %s", nueva.id)
+    igual(nueva.uno("SELECT status::text FROM fn_game_abandon(%s, %s)", partida, nueva.id), "ABANDONED", "la partida en curso se termina igual")
 
 
 @seccion("Referidos (CP-76)")

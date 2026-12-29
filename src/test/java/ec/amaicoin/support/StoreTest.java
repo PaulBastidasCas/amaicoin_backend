@@ -122,6 +122,12 @@ public abstract class StoreTest extends ApiTest {
                 .andExpect(status().isOk());
     }
 
+    /** Una botella de agua en efectivo, ya retirada: con esa primera compra el estudiante puede jugar. */
+    protected void comprarYRetirar(Dispositivo estudiante) throws Exception {
+        Tienda tienda = tiendaAbierta(5);
+        entregarEnElCarrito(tienda, pedirEnEfectivo(estudiante, tienda, 1));
+    }
+
     /** Un pedido de invitado pagado con DeUna, por validar. Devuelve su id. */
     protected String pedirComoInvitado(Tienda tienda) throws Exception {
         String qr = valor(api.perform(conCaptura("/api/guest/orders",
