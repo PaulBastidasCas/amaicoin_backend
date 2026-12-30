@@ -66,11 +66,6 @@ public class AccountService {
         }
         usuario.setFullName(datos.fullName().strip());
         usuario.setDisplayName(PublicName.alias(datos.displayName()));
-        String cedula = textoONada(datos.cedula());
-        if (cedula != null) {
-            Cedula.check(cedula);
-            usuario.setCedula(cedula);
-        }
         usuarios.flush();
         return Profile.of(usuario);
     }
@@ -122,9 +117,5 @@ public class AccountService {
 
     private AppUser buscar(UUID userId) {
         return usuarios.findById(userId).orElseThrow();
-    }
-
-    private static String textoONada(String texto) {
-        return texto == null || texto.isBlank() ? null : texto.strip();
     }
 }

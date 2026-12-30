@@ -34,10 +34,10 @@ public class DispatchService {
         return PageResponse.of(pedidos.findAllByOrderByServiceDateAscStartTimeAscCreatedAtAsc(pagina), VendorOrder::of);
     }
 
-    /** Por el QR o el código secreto del cliente, o por su cédula completa. */
+    /** Por el QR o el código secreto del cliente. */
     @Transactional(readOnly = true)
-    public List<VendorOrder> find(String codigo, String cedula) {
-        List<UUID> encontrados = db.vendorFindOrders(codigo, cedula);
+    public List<VendorOrder> find(String codigo) {
+        List<UUID> encontrados = db.vendorFindOrders(codigo);
         return encontrados.isEmpty() ? List.of()
                 : pedidos.findByOrderIdInOrderByStartTimeAscCreatedAtAsc(encontrados).stream().map(VendorOrder::of).toList();
     }

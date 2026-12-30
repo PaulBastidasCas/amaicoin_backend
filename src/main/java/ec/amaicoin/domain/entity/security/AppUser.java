@@ -15,8 +15,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * Cuenta de un estudiante, un vendedor o un administrador. Desde Java solo cambian el nombre, el alias, la cédula y la
- * pausa de los juegos; lo demás, con las funciones {@code fn_admin_*} y {@code fn_auth_*}.
+ * Cuenta de un estudiante, un vendedor o un administrador. Desde Java solo cambian el nombre, el alias y la pausa
+ * de los juegos; lo demás, con las funciones {@code fn_admin_*} y {@code fn_auth_*}.
  */
 @Entity
 @DynamicUpdate
@@ -47,9 +47,6 @@ public class AppUser {
 
     @Column(name = "display_name", insertable = false)
     private String displayName;
-
-    @Column(name = "cedula", insertable = false)
-    private String cedula;
 
     @Column(name = "is_active", insertable = false, updatable = false)
     private boolean isActive;
@@ -123,10 +120,6 @@ public class AppUser {
     }
 
     /** El usuario la registra una vez; corregirla es del administrador (AP010). */
-    public void setCedula(String cedula) {
-        this.cedula = cedula;
-    }
-
     /** El usuario solo alarga su pausa; acortarla es del administrador (AP010). */
     public void setGamificationPausedUntil(OffsetDateTime gamificationPausedUntil) {
         this.gamificationPausedUntil = gamificationPausedUntil;
@@ -158,10 +151,6 @@ public class AppUser {
 
     public String getDisplayName() {
         return displayName;
-    }
-
-    public String getCedula() {
-        return cedula;
     }
 
     public boolean isActive() {

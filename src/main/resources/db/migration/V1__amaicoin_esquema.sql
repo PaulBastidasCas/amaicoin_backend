@@ -29,7 +29,7 @@
 --    · Con TC se paga cualquier producto. Las promociones y los productos especiales se
 --      pagan solo con TC y tienen su propio precio en TC.
 --    · Lo pagado con dinero se devuelve en dinero; lo pagado con TC vuelve en TC.
---    · Invitado: solo transferencia DeUna, sin cédula ni otro dato personal. Retira con
+--    · Invitado: solo transferencia DeUna, sin ningún dato personal. Retira con
 --      el QR o con un código secreto que la base genera. Ve las promociones y los productos especiales; para
 --      comprarlos crea una cuenta.
 --    · Con cuenta: efectivo, transferencia DeUna o TiendaCoin.
@@ -218,26 +218,6 @@ LANGUAGE sql STABLE PARALLEL SAFE RETURN NULLIF(current_setting('app.user_id', t
 -- o con un ingreso reciente vale solo para ella.
 CREATE FUNCTION fn_app_session_id() RETURNS uuid
 LANGUAGE sql STABLE PARALLEL SAFE RETURN NULLIF(current_setting('app.session_id', true), '')::uuid;
-
--- Cédula ecuatoriana: 10 dígitos, provincia 01-24 o 30, tercer dígito < 6, módulo 10.
-CREATE FUNCTION fn_cedula_ec_valida(p text) RETURNS boolean
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT CASE
-    WHEN p IS NULL OR p !~ '^\d{10}$' THEN FALSE
-    WHEN NOT (substr(p,1,2)::int BETWEEN 1 AND 24 OR substr(p,1,2) = '30') THEN FALSE
-    WHEN substr(p,3,1)::int >= 6 THEN FALSE
-    ELSE (SELECT (10 - SUM(CASE WHEN d > 9 THEN d - 9 ELSE d END) % 10) % 10 = substr(p,10,1)::int
-          FROM (SELECT substr(p,i,1)::int * CASE WHEN i % 2 = 1 THEN 2 ELSE 1 END AS d
-                FROM generate_series(1,9) AS i) x)
-  END
-$$;
-
--- Enmascara un texto dejando visibles sus últimos p_keep caracteres.
-CREATE FUNCTION fn_mask_tail(p text, p_keep int DEFAULT 4) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN repeat('*', greatest(length(p) - p_keep, 0)) || right(p, p_keep);
-
-CREATE FUNCTION fn_mask_cedula(p text) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN fn_mask_tail(p, 4);
 
 -- Nombre público para rankings: alias o "Nombre I." (no expone el nombre completo).
 CREATE FUNCTION fn_public_name(p_full_name text, p_display_name text) RETURNS text
@@ -697,7 +677,6 @@ CREATE TABLE users (
     google_sub             VARCHAR(255) UNIQUE,
     full_name              VARCHAR(120) NOT NULL CHECK (trim(full_name) <> ''),
     display_name           VARCHAR(40),          -- alias público para rankings
-    cedula                 VARCHAR(10) UNIQUE CHECK (cedula IS NULL OR fn_cedula_ec_valida(cedula)),
     is_active              BOOLEAN NOT NULL DEFAULT TRUE,
     is_blocked             BOOLEAN NOT NULL DEFAULT FALSE,
     blocked_at             TIMESTAMPTZ,
@@ -1165,7 +1144,7 @@ DECLARE
     v_new  jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
     v_skip text[] := ARRAY['updated_at', 'updated_by', 'version', 'password_hash', 'pin_hash', 'token_hash', 'refresh_hash',
                            'step_up_until', 'step_up_session', 'last_login_at', 'redemptions_count', 'stock', 'email_key'];
-    v_pii  text[] := ARRAY['email', 'google_sub', 'full_name', 'display_name', 'cedula'];
+    v_pii  text[] := ARRAY['email', 'google_sub', 'full_name', 'display_name'];
     v_chg  jsonb;
     v_row  jsonb := COALESCE(v_new, v_old);
 BEGIN
@@ -1194,8 +1173,8 @@ CREATE TRIGGER trg_app_settings_audit
     FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 
 -- 4.2.2 Guarda de la cuenta (contra asignación masiva y escalada de privilegios)
--- Fuera del contexto privilegiado solo cambian nombre, alias, cédula (bajo
--- reglas) y la autoexclusión (solo se alarga); lo demás pasa por su función.
+-- Fuera del contexto privilegiado solo cambian nombre, alias y la autoexclusión
+-- (solo se alarga); lo demás pasa por su función.
 CREATE FUNCTION fn_users_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -1216,8 +1195,8 @@ BEGIN
     END IF;
     -- Tampoco vuelve a guardar datos personales, ni con el JWT que tenía abierto (LOPDP).
     IF OLD.anonymized_at IS NOT NULL
-       AND (NEW.full_name, NEW.display_name, NEW.email, NEW.google_sub, NEW.cedula)
-           IS DISTINCT FROM (OLD.full_name, OLD.display_name, OLD.email, OLD.google_sub, OLD.cedula) THEN
+       AND (NEW.full_name, NEW.display_name, NEW.email, NEW.google_sub)
+           IS DISTINCT FROM (OLD.full_name, OLD.display_name, OLD.email, OLD.google_sub) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP002', MESSAGE = 'Una cuenta eliminada no vuelve a tener datos personales';
     END IF;
     IF fn_is_privileged() THEN
@@ -1245,12 +1224,6 @@ BEGIN
     v_admin := fn_user_has_role(v_actor, 'ADMIN');
     IF NOT v_admin AND (v_actor IS DISTINCT FROM OLD.id OR NOT OLD.is_active) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'No puedes modificar la cuenta de otro usuario ni una inactiva';
-    END IF;
-
-    IF NEW.cedula IS DISTINCT FROM OLD.cedula THEN
-        IF OLD.cedula IS NOT NULL AND NOT v_admin THEN
-            RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Solo un administrador corrige una cédula ya registrada';
-        END IF;
     END IF;
 
     IF NEW.gamification_paused_until IS DISTINCT FROM OLD.gamification_paused_until
@@ -5553,8 +5526,7 @@ BEGIN
 END $$;
 
 -- Despacho por id (desde el panel) o por el código que muestra el cliente: su QR o su código secreto. Toda compra se entrega con su
--- código, también en efectivo (RF-DSP-01.11, RN-71): así nadie recibe, ni suma puntos y monedas, por el pedido de otro. La cédula solo
--- sirve para encontrarlo.
+-- código, también en efectivo (RF-DSP-01.11, RN-71): así nadie recibe, ni suma puntos y monedas, por el pedido de otro.
 --   · Efectivo: en su carrito, el día del retiro y con la caja abierta.
 --   · Pagado: en cualquier carrito de la escuela, desde su turno hasta pickup_until. Si lo
 --     entrega otro carrito, el stock reservado vuelve al original y sale del que entrega.
@@ -8239,7 +8211,6 @@ BEGIN
            display_name       = NULL,
            email              = 'anon+' || id || '@invalid.local',
            google_sub         = NULL,
-           cedula             = NULL,
            email_verified_at  = NULL,
            is_active          = FALSE,
            anonymized_at      = now()
@@ -8301,7 +8272,7 @@ BEGIN
                      AND NOT EXISTS (SELECT 1 FROM coin_balances b WHERE b.user_id = u.id AND b.balance > 0)
                    ORDER BY u.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED LOOP
         UPDATE users SET full_name = 'Usuario eliminado', display_name = NULL, email = 'anon+' || id || '@invalid.local',
-                         cedula = NULL, is_active = FALSE, anonymized_at = now()
+                         is_active = FALSE, anonymized_at = now()
          WHERE id = v_user;
         UPDATE auth_tokens SET created_ip = NULL WHERE user_id = v_user;
         DELETE FROM user_avatar_equipped WHERE user_id = v_user;
@@ -8678,7 +8649,6 @@ SELECT s.rank_position, s.user_id,
 CREATE VIEW vw_vendor_active_orders AS
 SELECT o.id AS order_id, o.order_code, o.cart_id, o.schedule_id, o.service_date,
        COALESCE(u.full_name, 'Invitado') AS customer_name,
-       fn_mask_cedula(u.cedula) AS customer_cedula_masked,
        CASE WHEN o.user_id IS NOT NULL THEN 'REGISTRADO' ELSE 'INVITADO' END AS customer_type,
        o.payment_method,
        CASE o.payment_method WHEN 'CASH' THEN 'Cobrar en efectivo'
@@ -8712,21 +8682,19 @@ SELECT o.id AS order_id, o.order_code, o.cart_id, o.schedule_id, o.service_date,
                                             WHERE cs.user_id = (SELECT fn_app_user_id())
                                               AND fn_schedule_serves(s2.id, fn_local_today()))))));
 
--- 15.8.1 Búsqueda del vendedor por el código del cliente (QR o código secreto) o por la
--- cédula completa de un registrado (RF-DSP-01.3). Recibe solo pedidos de su panel.
-CREATE FUNCTION fn_vendor_find_orders(p_cedula text DEFAULT NULL, p_code text DEFAULT NULL)
+-- 15.8.1 Búsqueda del vendedor por el código del cliente: su QR o su código secreto (RF-DSP-01.3).
+-- Recibe solo pedidos de su panel.
+CREATE FUNCTION fn_vendor_find_orders(p_code text)
 RETURNS SETOF vw_vendor_active_orders
 LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
 DECLARE v_ids uuid[];
 BEGIN
     PERFORM fn_assert_actor_role('VENDOR', 'ADMIN');
-    IF NULLIF(trim(p_cedula), '') IS NULL AND NULLIF(trim(p_code), '') IS NULL THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escanea el QR o escribe el código o la cédula completa';
+    IF NULLIF(trim(p_code), '') IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escanea el QR o escribe el código';
     END IF;
     -- Primero los pocos pedidos que coinciden, por índice; después, cuáles son de su panel.
-    v_ids := ARRAY(SELECT fn_order_by_code(p_code)
-                   UNION SELECT o.id FROM users u JOIN orders o ON o.user_id = u.id
-                          WHERE u.cedula = NULLIF(trim(p_cedula), '') AND o.status IN ('PENDING_CASH', 'VERIFIED'));
+    v_ids := ARRAY(SELECT fn_order_by_code(p_code));
     RETURN QUERY
     SELECT v.* FROM vw_vendor_active_orders v WHERE v.order_id = ANY (v_ids) ORDER BY v.start_time, v.created_at;
 END $$;
@@ -8737,7 +8705,6 @@ CREATE VIEW vw_admin_orders_audit AS
 SELECT o.id AS order_id, o.order_code, o.created_at, o.service_date,
        CASE WHEN o.user_id IS NOT NULL THEN 'REGISTRADO' ELSE 'INVITADO' END AS customer_type,
        COALESCE(u.full_name, 'Invitado') AS customer_name,
-       u.cedula AS customer_cedula,
        c.name AS cart_name, l.name AS location_name, s.slot_name,
        o.total_amount, o.payment_method,
        (SELECT -SUM(cl.amount) FROM coin_ledger cl
@@ -8980,7 +8947,7 @@ SELECT rp.id AS prize_id, rp.label, rp.tier, rp.product_id, rp.quantity,
 
 -- 15.22 Perfiles públicos (rankings, concurso, referidos): solo alias o
 --       "Nombre I."; el avatar se lee de user_avatar_equipped, que es público. security_invoker = false a propósito: muestra a
---       otros estudiantes sin exponer su correo, cédula ni saldos. Sin los bloqueados, igual que los rankings: tampoco
+--       otros estudiantes sin exponer su correo ni sus saldos. Sin los bloqueados, igual que los rankings: tampoco
 --       se puede votar por ellos.
 --       Sale quien confirmó su correo: registrarse no exige abrirlo, y cualquiera pondría un nombre en el concurso.
 CREATE VIEW vw_public_profiles AS
@@ -9512,7 +9479,7 @@ COMMENT ON TABLE user_pass_missions IS 'Avance de cada estudiante en cada misió
 COMMENT ON TABLE user_pass_rewards IS 'Premios del Pase ya entregados, una sola vez cada uno. Solo inserción; la escriben solo funciones.';
 COMMENT ON TABLE user_rewards IS 'Premios físicos ganados, por retirar en un pedido, con máquina de estados. Lo escriben solo funciones y triggers; el ADMIN amplía su plazo con fn_admin_extend_reward.';
 COMMENT ON TABLE user_sessions IS 'Sesiones con refresh token rotativo (solo su hash), familia para detectar reuso, revocación y dispositivo. Escritura: JPA por el canal de administración (alta, rotación y revocación); un trigger impide fabricarlas y recorta su vencimiento.';
-COMMENT ON TABLE users IS 'Cuentas (estudiantes y personal): identidad, rol, bloqueo, autoexclusión y referidos. JPA solo full_name, display_name, cedula y gamification_paused_until; lo demás por funciones.';
+COMMENT ON TABLE users IS 'Cuentas (estudiantes y personal): identidad, rol, bloqueo, autoexclusión y referidos. JPA solo full_name, display_name y gamification_paused_until; lo demás por funciones.';
 COMMENT ON TABLE wallet_ledger IS 'Ledger de puntos, corazones extra de cada juego, giros y cambios de personaje (idempotente). Solo inserción; lo escriben solo funciones. Los puntos de la semana salen de aquí.';
 
 COMMENT ON COLUMN users.role IS 'Rol. Solo cambia con fn_admin_set_user_role; el cambio cierra las sesiones.';
@@ -9585,10 +9552,10 @@ COMMENT ON VIEW vw_inventory_status IS 'Personal: stock por carrito con alerta d
 COMMENT ON VIEW vw_ledger_mismatches IS 'Monitoreo: saldos que no coinciden con su ledger (debe estar vacía).';
 COMMENT ON VIEW vw_game_leaderboard IS 'Público: los 100 primeros del ranking semanal en vivo de cada juego encendido, con alias.';
 COMMENT ON VIEW vw_monthly_avatar_leaderboard IS 'Público: concurso de avatares del mes en vivo.';
-COMMENT ON VIEW vw_public_profiles IS 'Público: alias o "Nombre I." y avatar de los estudiantes activos y no bloqueados (sin correo, cédula ni saldos).';
+COMMENT ON VIEW vw_public_profiles IS 'Público: alias o "Nombre I." y avatar de los estudiantes activos y no bloqueados (sin correo ni saldos).';
 COMMENT ON VIEW vw_roulette_odds IS 'Público: probabilidad vigente de cada premio de la ruleta.';
 COMMENT ON VIEW vw_user_coin_history IS 'Estudiante: su historial de monedas, fragmento por fragmento. Filtra por user_id: así usa su índice.';
 COMMENT ON VIEW vw_user_game_profile IS 'Estudiante: su perfil (giros, racha, puntos, saldo, Pase, faltas y suspensiones, cambios de personaje, código de invitación). Sus corazones y niveles, en fn_get_games; su Pase, en fn_get_pass.';
 COMMENT ON VIEW vw_user_wallet IS 'Estudiante: su saldo de TiendaCoin, tope diario de los juegos, vencimiento, Pase, estado del PIN y reglamento.';
-COMMENT ON VIEW vw_vendor_active_orders IS 'Vendedor: lo que hoy se retira en sus carritos y lo pagado de otros turnos de la escuela, con la cédula enmascarada.';
+COMMENT ON VIEW vw_vendor_active_orders IS 'Vendedor: lo que hoy se retira en sus carritos y lo pagado de otros turnos de la escuela.';
 COMMENT ON VIEW vw_weekly_leaderboard IS 'Público: ranking semanal en vivo con alias y avatar.';

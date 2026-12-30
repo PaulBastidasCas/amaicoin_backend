@@ -1,6 +1,6 @@
 package ec.amaicoin.security;
 
-import static org.hamcrest.Matchers.containsString;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -11,7 +11,6 @@ import ec.amaicoin.support.CorreosDePrueba;
 import ec.amaicoin.support.FakeGoogle;
 import ec.amaicoin.support.StoreTest;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.ResultActions;
@@ -27,26 +26,23 @@ class AccountTest extends StoreTest {
 
     private final String email = "ana." + UUID.randomUUID() + "@example.com";
 
+    /** RNF-PRV-03: la cédula de otra persona se podía registrar, así que la aplicación ya no la pide ni la guarda. */
     @Test
-    void laCedulaSeRegistraUnaVezYSoloLaCorrigeElAdministrador() throws Exception {
+    void laCuentaNoTieneCedula() throws Exception {
         Dispositivo ana = nuevoEstudiante();
-        String cedula = nuevaCedula();
         api.perform(con(ana, get("/api/account/profile"))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.googleLinked").value(true)).andExpect(jsonPath("$.cedula").isEmpty());
-        for (String mala : new String[] {"1234567890", "9910034065", "17100340"}) {
-            perfil(ana, "Anita", mala).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CEDULA"));
-        }
-        perfil(ana, "Anita", cedula).andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Anita"))
-                .andExpect(jsonPath("$.cedula").value(cedula));
-        perfil(ana, " ", "").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").isEmpty())
-                .andExpect(jsonPath("$.cedula").value(cedula));
-        perfil(ana, "", nuevaCedula()).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AP010"));
-        perfil(nuevoEstudiante(), "", cedula).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value(containsString("cédula ya está registrada")));
+                .andExpect(jsonPath("$.googleLinked").value(true)).andExpect(jsonPath("$.cedula").doesNotHaveJsonPath());
+        perfil(ana, "Anita").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Anita"))
+                .andExpect(jsonPath("$.cedula").doesNotHaveJsonPath());
+        perfil(ana, " ").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").isEmpty());
 
-        api.perform(con(administrador(), conJson(put("/api/admin/users/{id}/cedula", ana.usuario()), "{\"cedula\":null}")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.cedula").isEmpty());
-        perfil(ana, "", nuevaCedula()).andExpect(status().isOk());
+        Dispositivo admin = administrador();
+        api.perform(con(admin, get("/api/admin/users/{id}", ana.usuario()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.cedula").doesNotHaveJsonPath());
+        api.perform(con(admin, conJson(put("/api/admin/users/{id}/cedula", ana.usuario()), "{\"cedula\":null}")))
+                .andExpect(status().isNotFound());
+        assertThat(consultaComoPropietario("SELECT string_agg(table_name || '.' || column_name, ', ') FROM information_schema.columns"
+                + " WHERE table_schema = 'public' AND column_name ~ 'cedula'")).isNull();
     }
 
     /** Abreviado, lo ven los demás estudiantes: vale la misma regla que al registrarse. */
@@ -61,9 +57,9 @@ class AccountTest extends StoreTest {
     void elAliasNoPuedeTraerUnEnlaceNiParecerDeLaTienda() throws Exception {
         Dispositivo ana = nuevoEstudiante();
         for (String alias : new String[] {"https://bit.ly/regalo", "0991234567", "Admin AmaiCoin"}) {
-            perfil(ana, alias, "").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_ALIAS"));
+            perfil(ana, alias).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_ALIAS"));
         }
-        perfil(ana, "Anita 2010", "").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Anita 2010"));
+        perfil(ana, "Anita 2010").andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Anita 2010"));
         api.perform(con(ana, conJson(put("/api/account/profile"), "{\"fullName\":\"Soporte AmaiCoin\"}")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_NAME"));
     }
@@ -121,9 +117,9 @@ class AccountTest extends StoreTest {
                 "{\"email\":\"" + email + "\",\"password\":\"" + clave + "\"}"));
     }
 
-    private ResultActions perfil(Dispositivo quien, String alias, String cedula) throws Exception {
+    private ResultActions perfil(Dispositivo quien, String alias) throws Exception {
         return api.perform(con(quien, conJson(put("/api/account/profile"),
-                "{\"fullName\":\"Ana Prueba\",\"displayName\":\"" + alias + "\",\"cedula\":\"" + cedula + "\"}")));
+                "{\"fullName\":\"Ana Prueba\",\"displayName\":\"" + alias + "\"}")));
     }
 
     private ResultActions cambiarClave(Dispositivo quien, String actual, String nueva) throws Exception {
@@ -134,17 +130,5 @@ class AccountTest extends StoreTest {
     private ResultActions unir(Dispositivo quien, String idToken, String clave) throws Exception {
         return api.perform(con(quien, conJson(put("/api/account/google"), "{\"idToken\":\"" + idToken + "\",\"password\":"
                 + (clave == null ? "null" : "\"" + clave + "\"") + "}")));
-    }
-
-    /** Una cédula de Imbabura que cumple el módulo 10. */
-    private static String nuevaCedula() {
-        String inicio = "10" + ThreadLocalRandom.current().nextInt(6)
-                + "%06d".formatted(ThreadLocalRandom.current().nextInt(1_000_000));
-        int suma = 0;
-        for (int i = 0; i < 9; i++) {
-            int valor = (inicio.charAt(i) - '0') * (i % 2 == 0 ? 2 : 1);
-            suma += valor > 9 ? valor - 9 : valor;
-        }
-        return inicio + (10 - suma % 10) % 10;
     }
 }

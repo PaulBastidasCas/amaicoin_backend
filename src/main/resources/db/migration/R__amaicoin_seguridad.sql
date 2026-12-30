@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: f5ebd50bc04ff37c69fb8c693567ff166bf65375caae9a0eb523a277b6711fd2
+--  Huella de las migraciones V: 99cc7b585e57a6339623b2f62985ef347a62501f09401b00265546ce5e6a7f48
 -- ============================================================================
 
 -- ============================================================================
@@ -67,7 +67,7 @@ END $$;
 -- libros, saldos, premios, autorizaciones ni credenciales: eso solo por funciones.
 GRANT INSERT ON avatar_votes, user_avatar_equipped TO amaicoin_app;
 GRANT DELETE ON user_avatar_equipped TO amaicoin_app;
-GRANT UPDATE (full_name, display_name, cedula, gamification_paused_until, version) ON users TO amaicoin_app;
+GRANT UPDATE (full_name, display_name, gamification_paused_until, version) ON users TO amaicoin_app;
 -- Por el canal de administración: además, el catálogo del ADMIN (lo verifica trg_00_*_admin_only) y las sesiones.
 GRANT INSERT ON locations, carts, cart_staff, schedules, service_exceptions, avatar_slots, products, cart_inventory,
                 roulette_prizes, games, promotions, promotion_products, user_sessions
@@ -98,7 +98,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO amaicoin_app;
 -- funciones SECURITY DEFINER no están sujetos a RLS; por eso las funciones que
 -- deben ver a otros usuarios (rankings, cupos, ediciones limitadas) lo son.
 -- El vendedor no lee pedidos ni usuarios: trabaja con su panel (vista del
--- propietario, filtrada por sus carritos y con la cédula enmascarada).
+-- propietario, filtrada por sus carritos).
 DO $$
 DECLARE
     r       record;
@@ -174,7 +174,7 @@ END $$;
 -- 19.3 Vistas con los permisos de quien consulta (PostgreSQL 15 o superior) -----
 -- Excepción deliberada: las vistas públicas (rankings y perfiles), el panel de
 -- seguridad (filtra por fn_app_is_admin() dentro de la vista), el panel del vendedor
--- (filtra por sus carritos y enmascara la cédula) y las cajas (filtra por sus carritos).
+-- y las cajas (filtran por sus carritos).
 DO $$
 DECLARE r record;
 BEGIN

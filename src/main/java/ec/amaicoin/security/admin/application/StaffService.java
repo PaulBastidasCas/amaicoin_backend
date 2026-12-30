@@ -7,7 +7,6 @@ import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.enums.UserRole;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
 import ec.amaicoin.mail.event.NewAdminMail;
-import ec.amaicoin.security.account.application.Cedula;
 import ec.amaicoin.security.admin.infrastructure.StaffAccount;
 import ec.amaicoin.security.admin.infrastructure.UserFilter;
 import ec.amaicoin.security.admin.infrastructure.UserReader;
@@ -102,19 +101,6 @@ public class StaffService {
             db.setUserActive(id, activa);
             return id;
         });
-    }
-
-    /** Corrige una cédula ya registrada. Vacía, la quita. */
-    @DbRetry
-    @Transactional
-    public UserDetail setCedula(UUID id, String cedula) {
-        AppUser usuario = buscar(id);
-        if (cedula != null) {
-            Cedula.check(cedula);
-        }
-        usuario.setCedula(cedula);
-        usuarios.flush();
-        return UserDetail.of(usuario);
     }
 
     /** Sin alias, los rankings muestran este nombre abreviado: quitar un alias no basta si el nombre también es ofensivo. */

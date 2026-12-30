@@ -17,10 +17,7 @@ import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/**
- * Vendedor: lo que hoy se retira en sus carritos y lo pagado de otros turnos de la escuela, con la cédula
- * enmascarada.
- */
+/** Vendedor: lo que hoy se retira en sus carritos y lo pagado de otros turnos de la escuela. */
 @Entity
 @Immutable
 @Table(name = "vw_vendor_active_orders")
@@ -44,9 +41,6 @@ public class VendorActiveOrdersView {
 
     @Column(name = "customer_name")
     private String customerName;
-
-    @Column(name = "customer_cedula_masked")
-    private String customerCedulaMasked;
 
     @Column(name = "customer_type")
     private String customerType;
@@ -129,10 +123,6 @@ public class VendorActiveOrdersView {
 
     public String getCustomerName() {
         return customerName;
-    }
-
-    public String getCustomerCedulaMasked() {
-        return customerCedulaMasked;
     }
 
     public String getCustomerType() {

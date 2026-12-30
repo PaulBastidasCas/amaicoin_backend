@@ -20,8 +20,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/vendor/orders")
 public class VendorOrderController {
 
-    /** Uno de los dos: el QR o código secreto, o la cédula completa. */
-    public record Search(@Size(max = 100) String code, @Size(max = 20) String cedula) {
+    /** El QR o el código secreto. */
+    public record Search(@Size(max = 100) String code) {
     }
 
     public record Dispatch(@Size(max = 100) String code, UUID cartId) {
@@ -39,10 +39,10 @@ public class VendorOrderController {
         return despacho.pending(PageResponse.request(page, size));
     }
 
-    /** Es un POST para que la cédula y el código no queden escritos en la dirección ni en los registros. */
+    /** Es un POST para que el código no quede escrito en la dirección ni en los registros. */
     @PostMapping("/search")
     public List<VendorOrder> search(@Valid @RequestBody Search datos) {
-        return despacho.find(datos.code(), datos.cedula());
+        return despacho.find(datos.code());
     }
 
     @PostMapping("/{id}/dispatch")

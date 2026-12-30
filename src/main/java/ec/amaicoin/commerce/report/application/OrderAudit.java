@@ -12,11 +12,11 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * Todo lo que pasó con un pedido y quién lo hizo. Lleva la cédula completa: es solo para el administrador. {@code lateCancelledAt}:
+ * Todo lo que pasó con un pedido y quién lo hizo. Es solo para el administrador. {@code lateCancelledAt}:
  * el estudiante lo anuló con el turno empezado, que cuenta como una falta.
  */
 public record OrderAudit(UUID orderId, String orderCode, OffsetDateTime createdAt, LocalDate serviceDate,
-        String customerType, String customerName, String customerCedula, String cartName, String locationName,
+        String customerType, String customerName, String cartName, String locationName,
         String slotName, BigDecimal totalAmount, PaymentMethod paymentMethod, BigDecimal storeCoinPaid,
         OrderStatus status, String itemsDetail, OffsetDateTime pickupUntil, boolean hasReceipt, String deunaReference,
         String validatedByName, OffsetDateTime validatedAt, String dispatchedByName, OffsetDateTime dispatchedAt,
@@ -27,7 +27,7 @@ public record OrderAudit(UUID orderId, String orderCode, OffsetDateTime createdA
 
     static OrderAudit of(AdminOrdersAuditView v) {
         return new OrderAudit(v.getOrderId(), v.getOrderCode(), v.getCreatedAt(), v.getServiceDate(),
-                v.getCustomerType(), v.getCustomerName(), v.getCustomerCedula(), v.getCartName(), v.getLocationName(),
+                v.getCustomerType(), v.getCustomerName(), v.getCartName(), v.getLocationName(),
                 v.getSlotName(), v.getTotalAmount(), v.getPaymentMethod(), v.getStoreCoinPaid(), v.getStatus(),
                 v.getItemsDetail(), v.getPickupUntil(), v.getReceiptImageUrl() != null, v.getDeunaReference(),
                 v.getValidatedByName(), v.getValidatedAt(), v.getDispatchedByName(), v.getDispatchedAt(),

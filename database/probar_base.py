@@ -1102,13 +1102,6 @@ def habilitar(quien):
                " VALUES (%s, %s, now(), now() + interval '5 minutes', %s)", quien.id, HASH, quien.sesion)
 
 
-def cedula():
-    """Una cédula inventada que cumple el dígito verificador."""
-    inicio = "100" + f"{secrets.randbelow(1_000_000):06d}"
-    suma = sum(v - 9 if v > 9 else v for v in (int(c) * (2 if i % 2 == 0 else 1) for i, c in enumerate(inicio)))
-    return inicio + str(-suma % 10)
-
-
 CONSULTAS = MIGRACIONES.parent.parent / "reports/consultas_reportes.sql"
 
 
@@ -1249,7 +1242,7 @@ def dar_corazones(quien, cuantos, juego="parejas", clave=None, con=None):
 # ------------------------------------------------------------------------------------------------ cuentas y sesiones
 
 
-@seccion("Cuentas, cédula y PIN (CP-02, CP-04, CP-118, CP-147, CP-149, CP-151)")
+@seccion("Cuentas y PIN (CP-02, CP-04, CP-118, CP-147, CP-149, CP-151)")
 def _():
     correo, sub = unico(), uuid.uuid4().hex
     entrar = "SELECT status, user_id FROM fn_auth_google_login(%s, %s, TRUE, 'Ana Prueba')"
@@ -1261,14 +1254,6 @@ def _():
     salidas = a_la_vez(6, lambda i, c: PUERTA.fila(entrar, sub, correo, con=c[PANEL]))
     igual((len({s[1] for s in salidas}), {s[0] for s in salidas}), (1, {"OK"}), f"el primer ingreso, 6 veces a la vez ({salidas})")
 
-    ana = Quien(primero[1])
-    poner = "UPDATE users SET cedula = %s WHERE id = %s RETURNING cedula"
-    buena = cedula()
-    for mala in (buena[:9] + str((int(buena[9]) + 1) % 10), "99" + buena[2:], buena[:9], buena[:8] + "AB"):
-        rechaza("23514", lambda: ana.uno(poner, mala, ana.id), f"la cédula {mala}")
-    igual(ana.uno(poner, buena, ana.id), buena, "una cédula correcta")
-    otra = estudiante()
-    rechaza("23505", lambda: otra.uno(poner, buena, otra.id), "la cédula de otra persona")
     for malo in ("sin-arroba", "a@b", "dos @espacios.com"):
         rechaza(("AP007", "23514"), lambda: registrar(malo), f"el correo {malo}")
 
@@ -1448,8 +1433,6 @@ def _():
     rechaza("23P01", lambda: tienda.franja(tienda.dia, inicio="10:00", fin="11:00"), "una franja que se cruza con otra del mismo carrito")
     tienda.caja()
     ana, vende = estudiante(monedas=5), vendedor(tienda.carrito)
-    numero = cedula()
-    ana.filas("UPDATE users SET cedula = %s WHERE id = %s", numero, ana.id)
     corazones = digital("Corazones", "DIGITAL_HEART", digital_amount=3, game_code="parejas")
     pedido = comprar_digital(ana, corazones, "DEUNA")
     validar(pedido)
@@ -1457,10 +1440,8 @@ def _():
     igual(dueno("SELECT hearts FROM user_game_progress WHERE user_id = %s AND game_code = 'parejas'", ana.id), 3, "y llegan sus corazones")
 
     pedido = pedir(ana, tienda)
-    vista = vende.fila("SELECT customer_cedula_masked, amount_to_collect FROM vw_vendor_active_orders WHERE order_id = %s", pedido)
-    ver(vista and vista[0].endswith(numero[-4:]) and numero not in vista[0] and numero[:6] not in vista[0], f"el vendedor ve la cédula enmascarada ({vista})")
-    igual(vende.uno("SELECT order_id FROM fn_vendor_find_orders(%s)", numero), pedido, "y encuentra el pedido con ella")
-    igual(ADMIN.uno("SELECT customer_cedula FROM vw_admin_orders_audit WHERE order_id = %s", pedido), numero, "el administrador ve la cédula completa")
+    igual(vende.uno("SELECT order_id FROM fn_vendor_find_orders(%s)", codigo_de(pedido)), pedido, "el vendedor encuentra el pedido con su código")
+    igual(ADMIN.uno("SELECT order_id FROM vw_admin_orders_audit WHERE order_id = %s", pedido), pedido, "el administrador lo ve en la auditoría")
     igual([Quien(vende.id, canal).uno("SELECT count(*) FROM vw_admin_orders_audit") for canal in (COMUN, PANEL)], [0, 0], "un vendedor no ve filas en la auditoría")
 
     invitado = Quien()
@@ -1590,19 +1571,15 @@ def _():
     tienda = Tienda(100)
     tienda.caja()
     vende, ana = vendedor(tienda.carrito), estudiante(monedas=5)
-    numero = cedula()
-    ana.filas("UPDATE users SET cedula = %s WHERE id = %s", numero, ana.id)
     sin_codigo = lambda cual: vende.uno("SELECT status::text FROM fn_dispatch_order(%s)", cual)
     con_codigo = lambda cual, cod: vende.uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", cual, cod)
 
     transferencia, monedas = pedir(ana, tienda, "DEUNA"), pedir(ana, tienda, "STORE_COIN")
     validar(transferencia)
-    igual(vende.uno("SELECT count(*) FROM fn_vendor_find_orders(%s)", numero), 2, "la cédula encuentra sus pedidos")
     for cual, nombre in ((transferencia, "DeUna"), (monedas, "TiendaCoin")):
         texto = rechaza("AP007", lambda: sin_codigo(cual), f"entregar sin código lo pagado con {nombre}")
         ver("código" in texto, "el mensaje dice qué pedir")
         rechaza(("AP007", "AP010"), lambda: con_codigo(cual, "ZZZZZZZZ"), f"con un código inventado ({nombre})")
-        rechaza(("AP007", "AP010"), lambda: con_codigo(cual, numero), f"con la cédula en lugar del código ({nombre})")
     rechaza(("AP007", "AP010"), lambda: con_codigo(transferencia, codigo_de(monedas)), "con el código de otro pedido")
     igual(con_codigo(transferencia, codigo_de(transferencia)), "DELIVERED", "con su código secreto")
     igual(
@@ -1619,7 +1596,6 @@ def _():
     texto = rechaza("AP007", lambda: sin_codigo(efectivo), "lo que se cobra en la entrega, sin código")
     ver("código" in texto, "el mensaje dice qué pedir")
     rechaza(("AP007", "AP010"), lambda: con_codigo(efectivo, codigo_de(otro)), "cobrarle a uno el pedido de otro")
-    rechaza(("AP007", "AP010"), lambda: con_codigo(efectivo, numero), "en efectivo, con la cédula en lugar del código")
     igual(con_codigo(efectivo, codigo_de(efectivo)), "DELIVERED", "en efectivo, con su código")
     ADMIN.uno("SELECT fn_admin_grant_reward(%s, %s, 1, 'Prueba')", ana.id, tienda.producto)
     premio = dueno("SELECT id FROM user_rewards WHERE user_id = %s AND status = 'AVAILABLE'", ana.id)
@@ -3477,7 +3453,7 @@ def _():
     igual(dueno("SELECT status::text FROM user_rewards WHERE user_id = %s", leo.id), "EXPIRED", "sus premios sin retirar vencen")
     rechaza(
         ("AP002", "AP003", "AP010"),
-        lambda: leo.filas("UPDATE users SET full_name = 'Leo', cedula = NULL, display_name = 'Leo' WHERE id = %s", leo.id),
+        lambda: leo.filas("UPDATE users SET full_name = 'Leo', display_name = 'Leo' WHERE id = %s", leo.id),
         "escribir sus datos con el JWT que tenía abierto",
     )
     rechaza("AP002", lambda: dueno("UPDATE users SET full_name = 'Leo' WHERE id = %s", leo.id), "ni el propietario de la base")
@@ -3596,7 +3572,7 @@ def _():
     # Invitados: lo que se guarda de ellos y lo que ve el carrito.
     igual(
         dueno(
-            "SELECT string_agg(column_name, ', ') FROM information_schema.columns WHERE table_name = 'orders' AND column_name ~ '(guest|customer|name|phone|email|cedula|address)'"
+            "SELECT string_agg(column_name, ', ') FROM information_schema.columns WHERE table_name = 'orders' AND column_name ~ '(guest|customer|name|phone|email|address)'"
         ),
         None,
         "columnas con datos de un invitado",
@@ -3606,10 +3582,10 @@ def _():
     rechaza("AP007", lambda: vende.uno("SELECT fn_dispatch_order(%s, %s)", invitado, codigos[0]), "entregar lo de un invitado con el código de otro")
     igual(
         dueno(
-            "SELECT string_agg(column_name, ', ') FROM information_schema.columns WHERE table_name = 'vw_vendor_active_orders' AND column_name IN ('pickup_code', 'qr_token', 'customer_cedula')"
+            "SELECT string_agg(column_name, ', ') FROM information_schema.columns WHERE table_name = 'vw_vendor_active_orders' AND column_name IN ('pickup_code', 'qr_token')"
         ),
         None,
-        "el panel del carrito no muestra el código ni la cédula",
+        "el panel del carrito no muestra el código",
     )
     rechaza(
         "23514",
@@ -5593,6 +5569,33 @@ def _():
     vacia = ADMIN.uno("INSERT INTO carts (name) VALUES ('Sin productos') RETURNING id")
     sin_nada = ADMIN.uno("SELECT id FROM fn_open_cash_session(%s, 0)", tienda.franja(HOY, vacia))
     ver(cerrar(sin_nada, 0, productos="[]") == sin_nada, "un carrito sin productos se cierra sin contar nada")
+
+
+@seccion("Sin cédula (CP-222)")
+def _():
+    igual(
+        dueno(
+            "SELECT string_agg(table_name || '.' || column_name, ', ') FROM information_schema.columns WHERE table_schema = 'public' AND column_name ~* 'c[eé]dula'"
+        ),
+        None,
+        "ninguna tabla ni vista la guarda o la muestra",
+    )
+    igual(
+        dueno("SELECT string_agg(proname, ', ') FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND (proname || prosrc) ~* 'c[eé]dula'"),
+        None,
+        "ninguna función la usa",
+    )
+    tienda = Tienda(100)
+    tienda.caja()
+    vende, ana = vendedor(tienda.carrito), estudiante()
+    pedido = pedir(ana, tienda)
+    codigo = codigo_de(pedido)
+    igual(vende.uno("SELECT order_id FROM fn_vendor_find_orders(%s)", codigo), pedido, "el vendedor encuentra el pedido con el código")
+    for vacio in (None, "", "  "):
+        rechaza("AP013", lambda: vende.filas("SELECT * FROM fn_vendor_find_orders(%s)", vacio), f"buscar sin código ({vacio!r})")
+    igual(vende.uno("SELECT count(*) FROM fn_vendor_find_orders('1003456789')"), 0, "con un número de cédula no encuentra nada")
+    rechaza("42703", lambda: ana.filas("UPDATE users SET cedula = '1003456789' WHERE id = %s", ana.id), "guardar una cédula")
+    igual(ana.uno("UPDATE users SET display_name = 'Anita' WHERE id = %s RETURNING display_name", ana.id), "Anita", "el alias sigue siendo suyo")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

@@ -44,9 +44,6 @@ public class AdminOrdersAuditView {
     @Column(name = "customer_name")
     private String customerName;
 
-    @Column(name = "customer_cedula")
-    private String customerCedula;
-
     @Column(name = "cart_name")
     private String cartName;
 
@@ -173,10 +170,6 @@ public class AdminOrdersAuditView {
 
     public String getCustomerName() {
         return customerName;
-    }
-
-    public String getCustomerCedula() {
-        return customerCedula;
     }
 
     public String getCartName() {

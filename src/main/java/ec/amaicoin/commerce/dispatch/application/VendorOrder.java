@@ -15,7 +15,7 @@ import java.util.UUID;
  */
 public record VendorOrder(UUID orderId, String orderCode, UUID cartId, String cartName, String locationName,
         LocalDate serviceDate, String slotName, LocalTime startTime, LocalTime endTime, String customerName,
-        String customerCedulaMasked, String customerType, PaymentMethod paymentMethod, String paymentLabel,
+        String customerType, PaymentMethod paymentMethod, String paymentLabel,
         OrderStatus status, BigDecimal totalAmount, BigDecimal totalCoins, BigDecimal amountToCollect,
         String itemsSummary, OffsetDateTime createdAt, OffsetDateTime pickupUntil, Boolean carriedOver,
         Boolean digitalOnly) {
@@ -23,7 +23,7 @@ public record VendorOrder(UUID orderId, String orderCode, UUID cartId, String ca
     static VendorOrder of(VendorActiveOrdersView v) {
         return new VendorOrder(v.getOrderId(), v.getOrderCode(), v.getCartId(), v.getCartName(), v.getLocationName(),
                 v.getServiceDate(), v.getSlotName(), v.getStartTime(), v.getEndTime(), v.getCustomerName(),
-                v.getCustomerCedulaMasked(), v.getCustomerType(), v.getPaymentMethod(), v.getPaymentLabel(),
+                v.getCustomerType(), v.getPaymentMethod(), v.getPaymentLabel(),
                 v.getStatus(), v.getTotalAmount(), v.getTotalCoins(), v.getAmountToCollect(), v.getItemsSummary(),
                 v.getCreatedAt(), v.getPickupUntil(), v.isCarriedOver(), v.isDigitalOnly());
     }

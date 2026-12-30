@@ -27,7 +27,7 @@ public class UserReader {
                AND (CAST(:rol AS user_role_enum) IS NULL OR u.role = CAST(:rol AS user_role_enum))
                AND (CAST(:activa AS boolean) IS NULL OR u.is_active = CAST(:activa AS boolean))
                AND (CAST(:bloqueada AS boolean) IS NULL OR u.is_blocked = CAST(:bloqueada AS boolean))
-               AND (CAST(:texto AS text) IS NULL OR u.cedula = CAST(:texto AS text)
+               AND (CAST(:texto AS text) IS NULL
                     OR u.full_name || ' ' || COALESCE(u.display_name, '') || ' ' || u.email ILIKE CAST(:patron AS text))
              ORDER BY u.full_name, u.id
              LIMIT :filas OFFSET :desde""";

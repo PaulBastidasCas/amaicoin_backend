@@ -230,8 +230,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   administrador con `POST /api/admin/orders/{id}/cancel` y `{"reason"}`. Si el producto no está en el carrito, el vendedor le avisa a un
   administrador para que lo anule con `OUT_OF_STOCK` **antes de que venza el plazo**: después, al estudiante le cuenta como una falta.
 - Para entregar **cualquier compra**, también en efectivo, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código
-  secreto que el cliente ve en su teléfono: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. Si perdió su
-  teléfono, lo entrega un administrador, y queda en la bitácora.
+  secreto que el cliente ve en su teléfono: sin él responde `AP007`. Si perdió su teléfono, lo
+  entrega un administrador, y queda en la bitácora.
 - Un estudiante anula su pedido en efectivo o con TiendaCoin sin consecuencias hasta que empieza el turno, o hasta 2 minutos después de
   pedir si ya había empezado (`cancel_grace_minutes`): el pedido lo dice en `freeCancelUntil`. Después:
   - **En efectivo**, puede anular, pero cuenta como una falta, igual que no retirarlo: **la PWA debe avisarle antes**.

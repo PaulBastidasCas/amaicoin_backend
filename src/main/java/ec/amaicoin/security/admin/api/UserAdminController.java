@@ -37,10 +37,6 @@ public class UserAdminController {
     public record Active(@NotNull Boolean active) {
     }
 
-    /** Vacía, la quita. */
-    public record NewCedula(String cedula) {
-    }
-
     public record NewFullName(
             @NotBlank @Size(max = 120) @Pattern(regexp = PersonName.PATTERN, message = PersonName.MESSAGE) String fullName) {
     }
@@ -51,7 +47,7 @@ public class UserAdminController {
         this.cuentas = cuentas;
     }
 
-    /** Es un POST para que los correos y las cédulas no queden en la dirección. */
+    /** Es un POST para que los correos no queden en la dirección. */
     @PostMapping("/search")
     public PageResponse<UserSummary> search(@Valid @RequestBody UserFilter filtro,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
@@ -73,11 +69,6 @@ public class UserAdminController {
     public UserDetail setActive(@PathVariable UUID id, @Valid @RequestBody Active datos,
             JwtAuthenticationToken sesion) {
         return cuentas.setActive(CurrentSession.of(sesion).userId(), id, datos.active());
-    }
-
-    @PutMapping("/{id}/cedula")
-    public UserDetail setCedula(@PathVariable UUID id, @RequestBody NewCedula datos) {
-        return cuentas.setCedula(id, datos.cedula() == null || datos.cedula().isBlank() ? null : datos.cedula().strip());
     }
 
     /** Corrige un nombre ofensivo o falso: abreviado, lo ven los demás estudiantes cuando no hay alias. */

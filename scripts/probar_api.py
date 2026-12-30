@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 208 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 207 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -171,7 +171,6 @@ POST /api/admin/unclaimed-orders/{orderId}/extend
 POST /api/admin/users/search
 GET /api/admin/users/{id}
 PUT /api/admin/users/{id}/active
-PUT /api/admin/users/{id}/cedula
 PUT /api/admin/users/{id}/full-name
 DELETE /api/admin/users/{id}/display-name
 PUT /api/admin/users/{id}/role
@@ -392,16 +391,6 @@ def imagen():
             + trozo(b"IDAT", zlib.compress(filas)) + trozo(b"IEND", b""))
 
 
-def cedula():
-    """Una cédula de Imbabura inventada que cumple el dígito verificador."""
-    inicio = "100" + "%06d" % secrets.randbelow(1_000_000)
-    suma = 0
-    for i, cifra in enumerate(inicio):
-        valor = int(cifra) * (2 if i % 2 == 0 else 1)
-        suma += valor - 9 if valor > 9 else valor
-    return inicio + str((10 - suma % 10) % 10)
-
-
 def referencia():
     return "TX" + secrets.token_hex(6).upper()
 
@@ -517,11 +506,9 @@ def _():
     llamar("POST /api/auth/refresh", cookie=renovada.cookie, espera=401, codigo="SESSION_EXPIRED")
     llamar("DELETE /api/account/sessions", d.ana, espera=204)
     d.ana = entrar(d.ana.correo, CLAVE)
-    d.cedula = cedula()
     ver(llamar("GET /api/account/profile", d.ana)["email"] == d.ana.correo, "el perfil trae otro correo")
-    perfil = llamar("PUT /api/account/profile", d.ana,
-                    {"fullName": "Ana Prueba", "displayName": "Anita", "cedula": d.cedula})
-    ver(perfil["cedula"] == d.cedula, "no se guardó la cédula")
+    perfil = llamar("PUT /api/account/profile", d.ana, {"fullName": "Ana Prueba", "displayName": "Anita"})
+    ver(perfil["displayName"] == "Anita" and "cedula" not in perfil, "no se guardó el alias, o el perfil trae una cédula")
 
 
 @seccion("PIN de los pagos")
@@ -620,7 +607,6 @@ def _():
         ver(llamar("PUT /api/admin/users/{id}/role", d.admin, {"role": rol}, id=caro)["role"] == rol, "no cambió el rol")
     for activa in (False, True):
         llamar("PUT /api/admin/users/{id}/active", d.admin, {"active": activa}, id=caro)
-    llamar("PUT /api/admin/users/{id}/cedula", d.admin, {"cedula": cedula()}, id=caro)
     corregida = llamar("PUT /api/admin/users/{id}/full-name", d.admin, {"fullName": "Caro Corregida"}, id=caro)
     ver(corregida["fullName"] == "Caro Corregida", "no se corrigió el nombre")
     psql(f"UPDATE users SET display_name = 'Ofensivo' WHERE id = '{caro}'", sin_reglas=True)
@@ -777,7 +763,6 @@ def _():
     llamar("POST /api/vendor/orders/{id}/dispatch", d.vera, entrega, id=d.entregado["id"], espera=409, codigo="AP012")
     d.caja = llamar("POST /api/vendor/cash-sessions", d.vera, {"scheduleId": d.turno, "openingAmount": 10}, espera=201)["id"]
     ver(fila(llamar("GET /api/vendor/orders", d.vera)["items"], "orderId", d.entregado["id"]), "falta en el panel")
-    ver(llamar("POST /api/vendor/orders/search", d.vera, {"cedula": d.cedula}), "la cédula no encontró sus pedidos")
     hallado = llamar("POST /api/vendor/orders/search", d.vera, entrega)
     ver(hallado and hallado[0]["amountToCollect"] == 1.5, "debería cobrar 1,50")
     ver(llamar("POST /api/vendor/orders/{id}/dispatch", d.vera, entrega, id=d.entregado["id"])["status"] == "DELIVERED",

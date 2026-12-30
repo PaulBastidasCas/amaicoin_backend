@@ -414,9 +414,9 @@ public class DbApi {
                 .withEnum("p_reason", "cancel_reason_enum", reason).list(jdbc, OrderTicketRow.class).getFirst();
     }
 
-    /** Los pedidos del panel del vendedor que coinciden con un código o una cédula. */
-    public List<UUID> vendorFindOrders(String code, String cedula) {
-        return DbCall.of("fn_vendor_find_orders").withOptional("p_code", code).withOptional("p_cedula", cedula)
+    /** Los pedidos del panel del vendedor que coinciden con ese código. */
+    public List<UUID> vendorFindOrders(String code) {
+        return DbCall.of("fn_vendor_find_orders").with("p_code", code)
                 .list(jdbc, (fila, n) -> fila.getObject("order_id", UUID.class));
     }
 

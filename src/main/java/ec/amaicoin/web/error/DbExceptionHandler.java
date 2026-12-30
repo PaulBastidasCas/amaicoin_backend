@@ -39,8 +39,7 @@ public class DbExceptionHandler {
             "uq_vote_target_month", "Ya votaste por ese avatar este mes",
             "uq_avatar_equipped", "Ya llevas puesta esa prenda",
             "uq_users_email_lower", "Ya hay una cuenta con ese correo: búscala y cámbiale el rol",
-            "uq_users_email_key", "Ya hay una cuenta con ese correo escrito de otra forma: búscala y cámbiale el rol",
-            "users_cedula_key", "Esa cédula ya está registrada en otra cuenta: habla con el administrador");
+            "uq_users_email_key", "Ya hay una cuenta con ese correo escrito de otra forma: búscala y cámbiale el rol");
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, PersistenceException.class, SQLException.class})
     public ResponseEntity<ProblemDetail> handle(Exception error) {
@@ -69,7 +68,7 @@ public class DbExceptionHandler {
         return codigo.genericMessage();
     }
 
-    /** De los datos repetidos o inválidos no se guarda el detalle: puede traer un correo o una cédula. */
+    /** De los datos repetidos o inválidos no se guarda el detalle: puede traer un correo. */
     private static void registrar(DbErrorCode codigo, Exception error) {
         switch (codigo) {
             case PERMISSION_DENIED -> log.error("ALERTA: el backend intentó algo que su rol en la base no permite", error);
