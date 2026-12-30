@@ -26,7 +26,7 @@ public class JobRunner {
 
     /** El error sigue su camino: Spring lo anota en el registro y vuelve a ejecutar la tarea en su siguiente horario. */
     public void run(String tarea, Runnable accion) {
-        try (DbChannel.Scope canal = DbChannel.ADMIN.open()) {
+        try (DbChannel.Scope _ = DbChannel.ADMIN.open()) {
             repetirSiChoca(tarea, accion);
         } catch (RuntimeException ex) {
             // Solo el tipo de error: su mensaje puede nombrar a alguien.

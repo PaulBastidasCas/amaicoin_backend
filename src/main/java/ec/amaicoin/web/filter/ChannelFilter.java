@@ -31,7 +31,7 @@ public class ChannelFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         DbChannel canal = rutasDeAdministracion.matches(request) || esAdministrador() ? DbChannel.ADMIN : DbChannel.COMMON;
-        try (DbChannel.Scope abierto = canal.open()) {
+        try (DbChannel.Scope _ = canal.open()) {
             chain.doFilter(request, response);
         }
     }

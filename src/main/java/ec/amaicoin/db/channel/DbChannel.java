@@ -52,7 +52,7 @@ public enum DbChannel {
 
     /** Ejecuta la acción por este canal y devuelve su resultado. */
     public <T> T call(Supplier<T> accion) {
-        try (Scope canal = open()) {
+        try (Scope _ = open()) {
             return accion.get();
         }
     }
