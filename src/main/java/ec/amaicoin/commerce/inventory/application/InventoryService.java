@@ -1,6 +1,6 @@
 package ec.amaicoin.commerce.inventory.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.commerce.CommerceDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.CartInventory;
 import ec.amaicoin.domain.entity.commerce.InventoryMovement;
@@ -22,12 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class InventoryService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final InventoryStatusRepository existencias;
     private final CartInventoryRepository inventario;
     private final InventoryMovementRepository movimientos;
 
-    public InventoryService(DbApi db, InventoryStatusRepository existencias, CartInventoryRepository inventario,
+    public InventoryService(CommerceDb db, InventoryStatusRepository existencias, CartInventoryRepository inventario,
             InventoryMovementRepository movimientos) {
         this.db = db;
         this.existencias = existencias;

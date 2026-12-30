@@ -11,7 +11,7 @@ import ec.amaicoin.commerce.shift.application.ServiceExceptionService;
 import ec.amaicoin.commerce.shift.application.ServiceExceptionService.DayOff;
 import ec.amaicoin.commerce.shift.application.ServiceExceptionService.DayOffDetail;
 import ec.amaicoin.commerce.shift.application.UnclaimedOrder;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;

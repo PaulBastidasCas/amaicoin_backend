@@ -1,7 +1,7 @@
 package ec.amaicoin.security.auth.application;
 
 import ec.amaicoin.db.actor.TransactionActor;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.security.auth.infrastructure.GoogleIdTokenVerifier;
@@ -36,12 +36,12 @@ public class AuthService {
     private final GoogleIdTokenVerifier google;
     private final PasswordHasher hasher;
     private final LinkMailer correos;
-    private final DbApi db;
+    private final SecurityDb db;
     private final TransactionActor actor;
     private final SessionService sesiones;
     private final TransactionTemplate transaccion;
 
-    public AuthService(GoogleIdTokenVerifier google, PasswordHasher hasher, LinkMailer correos, DbApi db,
+    public AuthService(GoogleIdTokenVerifier google, PasswordHasher hasher, LinkMailer correos, SecurityDb db,
             TransactionActor actor, SessionService sesiones, TransactionTemplate transaccion) {
         this.google = google;
         this.hasher = hasher;
@@ -66,7 +66,7 @@ public class AuthService {
      * que no existe. Así nadie averigua qué correos están registrados.
      */
     public OpenedSession loginWithPassword(String email, String clave, ClientInfo cliente) {
-        DbApi.PasswordMaterial cuenta = transaccion.execute(estado -> db.authPasswordLoginMaterial(email));
+        SecurityDb.PasswordMaterial cuenta = transaccion.execute(estado -> db.authPasswordLoginMaterial(email));
         if (hasher.matches(clave, cuenta.hash())) {
             try {
                 return transaccion.execute(estado -> abrir(cuenta.userId(), cliente));
@@ -92,7 +92,7 @@ public class AuthService {
     }
 
     private Resultado registrar(GoogleIdentity cuenta, ClientInfo cliente) {
-        DbApi.GoogleLogin ingreso = db.authGoogleLogin(cuenta.sub(), cuenta.email(), cuenta.emailVerified(),
+        SecurityDb.GoogleLogin ingreso = db.authGoogleLogin(cuenta.sub(), cuenta.email(), cuenta.emailVerified(),
                 PublicName.fromGoogle(cuenta.name()), cuenta.hostedDomain(), cliente.ip(), cliente.userAgent());
         if (ingreso.userId() == null) {
             return new Resultado(ingreso.status(), null);

@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.promotion.application;
 
-import ec.amaicoin.db.api.PromotionRow;
+import ec.amaicoin.db.api.economy.PromotionRow;
 import ec.amaicoin.domain.enums.ProductType;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;

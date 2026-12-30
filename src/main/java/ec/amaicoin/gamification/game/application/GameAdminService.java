@@ -1,6 +1,7 @@
 package ec.amaicoin.gamification.game.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.gamification.Game;
 import ec.amaicoin.domain.entity.gamification.GameLevel;
@@ -31,13 +32,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class GameAdminService {
 
-    private final DbApi db;
+    private final GamificationDb db;
+    private final CommonDb comun;
     private final GameRepository juegos;
     private final GameLevelRepository niveles;
     private final GameReviewReader revision;
 
-    public GameAdminService(DbApi db, GameRepository juegos, GameLevelRepository niveles, GameReviewReader revision) {
+    public GameAdminService(GamificationDb db, CommonDb comun, GameRepository juegos, GameLevelRepository niveles,
+            GameReviewReader revision) {
         this.db = db;
+        this.comun = comun;
         this.juegos = juegos;
         this.niveles = niveles;
         this.revision = revision;
@@ -76,7 +80,7 @@ public class GameAdminService {
             copiar(datos, nivel);
             niveles.save(nivel);
         }
-        db.checkDeferredRules();
+        comun.checkDeferredRules();
         return detalle(juego);
     }
 

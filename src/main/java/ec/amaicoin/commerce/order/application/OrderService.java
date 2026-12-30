@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.order.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.OrderDetailRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.OrderDetailRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
 import ec.amaicoin.domain.repository.commerce.CustomerOrderRepository;
@@ -29,11 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class OrderService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final CustomerOrderRepository pedidos;
     private final OrderItemRepository lineas;
 
-    public OrderService(DbApi db, CustomerOrderRepository pedidos, OrderItemRepository lineas) {
+    public OrderService(CommerceDb db, CustomerOrderRepository pedidos, OrderItemRepository lineas) {
         this.db = db;
         this.pedidos = pedidos;
         this.lineas = lineas;

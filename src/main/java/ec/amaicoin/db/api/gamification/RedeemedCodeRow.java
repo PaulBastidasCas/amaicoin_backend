@@ -1,4 +1,4 @@
-package ec.amaicoin.db.api;
+package ec.amaicoin.db.api.gamification;
 
 import java.math.BigDecimal;
 import java.util.UUID;

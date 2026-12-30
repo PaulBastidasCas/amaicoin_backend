@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.compliance.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.economy.LegalDocumentRepository;
 import ec.amaicoin.files.Sha256;
@@ -21,10 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class DocumentService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final LegalDocumentRepository documentos;
 
-    public DocumentService(DbApi db, LegalDocumentRepository documentos) {
+    public DocumentService(EconomyDb db, LegalDocumentRepository documentos) {
         this.db = db;
         this.documentos = documentos;
     }

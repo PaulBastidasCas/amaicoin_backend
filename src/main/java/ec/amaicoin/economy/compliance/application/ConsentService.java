@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.compliance.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.UserConsent;
 import ec.amaicoin.domain.repository.economy.LegalDocumentRepository;
@@ -19,11 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ConsentService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final LegalDocumentRepository documentos;
     private final UserConsentRepository aceptaciones;
 
-    public ConsentService(DbApi db, LegalDocumentRepository documentos, UserConsentRepository aceptaciones) {
+    public ConsentService(EconomyDb db, LegalDocumentRepository documentos, UserConsentRepository aceptaciones) {
         this.db = db;
         this.documentos = documentos;
         this.aceptaciones = aceptaciones;

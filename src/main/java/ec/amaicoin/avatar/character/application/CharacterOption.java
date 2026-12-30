@@ -1,6 +1,6 @@
 package ec.amaicoin.avatar.character.application;
 
-import ec.amaicoin.db.api.CharacterRow;
+import ec.amaicoin.db.api.avatar.CharacterRow;
 import java.math.BigDecimal;
 import java.util.UUID;
 

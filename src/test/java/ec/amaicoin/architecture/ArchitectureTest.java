@@ -9,6 +9,7 @@ import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import ec.amaicoin.db.api.DbCall;
 import ec.amaicoin.db.error.DbRetry;
 import java.util.Arrays;
 import java.util.List;
@@ -36,15 +37,30 @@ class ArchitectureTest {
                 .should().dependOnClassesThat().resideInAnyPackage(capa("api")).check(CLASES);
     }
 
-    /** Ni sus clases, ni sus repositorios ni sus entidades: lo que cruza módulos lo hace la base. */
+    /** Ni sus clases, ni sus repositorios, ni sus entidades ni sus funciones de la base: lo que cruza módulos lo hace la base. */
     @Test
     void unModuloNoUsaOtro() {
         for (String modulo : MODULOS) {
             String[] ajenos = MODULOS.stream().filter(otro -> !otro.equals(modulo))
                     .flatMap(otro -> List.of("ec.amaicoin." + otro + "..", "ec.amaicoin.domain.repository." + otro + "..",
-                            "ec.amaicoin.domain.entity." + otro + "..").stream()).toArray(String[]::new);
-            noClasses().that().resideInAPackage("ec.amaicoin." + modulo + "..")
+                            "ec.amaicoin.domain.entity." + otro + "..", "ec.amaicoin.db.api." + otro + "..").stream())
+                    .toArray(String[]::new);
+            noClasses().that().resideInAnyPackage("ec.amaicoin." + modulo + "..", "ec.amaicoin.db.api." + modulo + "..")
                     .should().dependOnClassesThat().resideInAnyPackage(ajenos).check(CLASES);
+        }
+    }
+
+    /** Lo común no depende de un módulo, y nadie más arma una llamada: así cada función se escribe una sola vez. */
+    @Test
+    void lasFuncionesDeLaBaseSeLlamanDesdeLaClaseDeSuModulo() {
+        noClasses().that().resideInAPackage("ec.amaicoin.db.api").should().dependOnClassesThat()
+                .resideInAnyPackage(MODULOS.stream().map(modulo -> "ec.amaicoin.db.api." + modulo + "..").toArray(String[]::new))
+                .check(CLASES);
+        noClasses().that().resideOutsideOfPackage("ec.amaicoin.db.api..")
+                .should().dependOnClassesThat().belongToAnyOf(DbCall.class).check(CLASES);
+        for (String modulo : MODULOS) {
+            assertThat(CLASES.stream().filter(clase -> clase.getPackageName().equals("ec.amaicoin.db.api." + modulo))
+                    .filter(clase -> clase.getSimpleName().endsWith("Db"))).as(modulo).hasSize(1);
         }
     }
 

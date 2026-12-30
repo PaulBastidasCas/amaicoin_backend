@@ -1,7 +1,8 @@
 package ec.amaicoin.security.auth.application;
 
 import ec.amaicoin.db.actor.TransactionActor;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
@@ -15,12 +16,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class LinkMailer {
 
-    private final DbApi db;
+    private final CommonDb db;
     private final TransactionActor actor;
     private final AppUserRepository usuarios;
     private final ApplicationEventPublisher eventos;
 
-    public LinkMailer(DbApi db, TransactionActor actor, AppUserRepository usuarios, ApplicationEventPublisher eventos) {
+    public LinkMailer(CommonDb db, TransactionActor actor, AppUserRepository usuarios, ApplicationEventPublisher eventos) {
         this.db = db;
         this.actor = actor;
         this.usuarios = usuarios;
@@ -28,7 +29,7 @@ public class LinkMailer {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void send(AuthTokenPurpose proposito, DbApi.IssuedLink enlace) {
+    public void send(AuthTokenPurpose proposito, SecurityDb.IssuedLink enlace) {
         actor.declare(enlace.userId());
         AppUser usuario = usuarios.findById(enlace.userId()).orElseThrow();
         eventos.publishEvent(new AuthMail(proposito, usuario.getEmail(), usuario.getFullName(), enlace.token(),

@@ -1,7 +1,7 @@
 package ec.amaicoin.gamification.roulette.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.SpinRow;
+import ec.amaicoin.db.api.gamification.GamificationDb;
+import ec.amaicoin.db.api.gamification.SpinRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.gamification.RoulettePrize;
 import ec.amaicoin.domain.repository.gamification.RouletteOddsRepository;
@@ -22,12 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class RouletteService {
 
-    private final DbApi db;
+    private final GamificationDb db;
     private final RouletteOddsRepository probabilidades;
     private final RouletteSpinRepository giros;
     private final RoulettePrizeRepository premios;
 
-    public RouletteService(DbApi db, RouletteOddsRepository probabilidades, RouletteSpinRepository giros,
+    public RouletteService(GamificationDb db, RouletteOddsRepository probabilidades, RouletteSpinRepository giros,
             RoulettePrizeRepository premios) {
         this.db = db;
         this.probabilidades = probabilidades;

@@ -1,7 +1,7 @@
 package ec.amaicoin.avatar.character.application;
 
-import ec.amaicoin.db.api.CharacterChangeRow;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.avatar.AvatarDb;
+import ec.amaicoin.db.api.avatar.CharacterChangeRow;
 import ec.amaicoin.db.error.DbRetry;
 import java.math.BigDecimal;
 import java.util.List;
@@ -15,9 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CharacterService {
 
-    private final DbApi db;
+    private final AvatarDb db;
 
-    public CharacterService(DbApi db) {
+    public CharacterService(AvatarDb db) {
         this.db = db;
     }
 

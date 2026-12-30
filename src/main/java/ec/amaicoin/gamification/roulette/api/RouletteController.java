@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.roulette.api;
 
-import ec.amaicoin.db.api.SpinRow;
+import ec.amaicoin.db.api.gamification.SpinRow;
 import ec.amaicoin.gamification.roulette.application.PastSpin;
 import ec.amaicoin.gamification.roulette.application.PrizeOdds;
 import ec.amaicoin.gamification.roulette.application.RouletteService;

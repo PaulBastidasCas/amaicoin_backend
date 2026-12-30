@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.ranking.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.RankingKind;
 import ec.amaicoin.domain.repository.gamification.GameLeaderboardRepository;
@@ -23,12 +23,12 @@ public class RankingService {
 
     private static final int PUESTOS = 100;
 
-    private final DbApi db;
+    private final GamificationDb db;
     private final WeeklyLeaderboardRepository compras;
     private final GameLeaderboardRepository juegos;
     private final PodiumReader podios;
 
-    public RankingService(DbApi db, WeeklyLeaderboardRepository compras, GameLeaderboardRepository juegos,
+    public RankingService(GamificationDb db, WeeklyLeaderboardRepository compras, GameLeaderboardRepository juegos,
             PodiumReader podios) {
         this.db = db;
         this.compras = compras;

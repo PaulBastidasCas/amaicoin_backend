@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.game.application;
 
-import ec.amaicoin.db.api.GameSessionRow;
+import ec.amaicoin.db.api.gamification.GameSessionRow;
 import ec.amaicoin.domain.entity.gamification.GameSession;
 import ec.amaicoin.domain.enums.GameDifficulty;
 import java.math.BigDecimal;

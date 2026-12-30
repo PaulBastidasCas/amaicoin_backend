@@ -2,7 +2,7 @@ package ec.amaicoin.avatar.character.api;
 
 import ec.amaicoin.avatar.character.application.CharacterOption;
 import ec.amaicoin.avatar.character.application.CharacterService;
-import ec.amaicoin.db.api.CharacterChangeRow;
+import ec.amaicoin.db.api.avatar.CharacterChangeRow;
 import ec.amaicoin.web.support.CurrentSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;

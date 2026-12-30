@@ -1,7 +1,8 @@
 package ec.amaicoin.jobs;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.DbApi.StoredReceipt;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.CommerceDb.StoredReceipt;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.mail.alert.OperationsAlert;
 import java.util.List;
@@ -23,25 +24,27 @@ public class PurgeJobs {
     private static final int LOTE = 200;
 
     private final JobRunner tareas;
-    private final DbApi db;
+    private final SecurityDb seguridad;
+    private final CommerceDb comercio;
     private final FileStorage archivos;
     private final OperationsAlert avisos;
 
-    public PurgeJobs(JobRunner tareas, DbApi db, FileStorage archivos, OperationsAlert avisos) {
+    public PurgeJobs(JobRunner tareas, SecurityDb seguridad, CommerceDb comercio, FileStorage archivos, OperationsAlert avisos) {
         this.tareas = tareas;
-        this.db = db;
+        this.seguridad = seguridad;
+        this.comercio = comercio;
         this.archivos = archivos;
         this.avisos = avisos;
     }
 
     @Scheduled(cron = "0 0 3 * * *", zone = "${amaicoin.scheduler.zone}")
     public void purgeSecurityData() {
-        tareas.run("borrar intentos, enlaces y sesiones viejos", () -> porLotes(FILAS, db::purgeSecurityData));
+        tareas.run("borrar intentos, enlaces y sesiones viejos", () -> porLotes(FILAS, seguridad::purgeSecurityData));
     }
 
     @Scheduled(cron = "0 15 3 * * *", zone = "${amaicoin.scheduler.zone}")
     public void purgeUnverifiedAccounts() {
-        tareas.run("borrar cuentas sin confirmar", () -> porLotes(LOTE, db::purgeUnverifiedAccounts));
+        tareas.run("borrar cuentas sin confirmar", () -> porLotes(LOTE, seguridad::purgeUnverifiedAccounts));
     }
 
     /** Primero las borra del almacenamiento y después lo confirma en la base: si algo falla, se reintenta otro día. */
@@ -62,9 +65,9 @@ public class PurgeJobs {
         List<StoredReceipt> lote;
         List<StoredReceipt> borradas;
         do {
-            lote = db.receiptsToPurge(LOTE);
+            lote = comercio.receiptsToPurge(LOTE);
             borradas = lote.stream().filter(captura -> archivos.deleteReceipt(captura.url())).toList();
-            db.markReceiptsPurged(borradas.stream().map(StoredReceipt::orderId).toList());
+            comercio.markReceiptsPurged(borradas.stream().map(StoredReceipt::orderId).toList());
         } while (lote.size() == LOTE && !borradas.isEmpty());
         int quedan = lote.size() - borradas.size();
         if (quedan > 0) {

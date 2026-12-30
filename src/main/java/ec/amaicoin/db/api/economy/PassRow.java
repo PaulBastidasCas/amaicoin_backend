@@ -1,4 +1,4 @@
-package ec.amaicoin.db.api;
+package ec.amaicoin.db.api.economy;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;

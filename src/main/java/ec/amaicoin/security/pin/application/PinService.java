@@ -1,6 +1,6 @@
 package ec.amaicoin.security.pin.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
@@ -23,13 +23,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class PinService {
 
-    private final DbApi db;
+    private final SecurityDb db;
     private final PasswordHasher hasher;
     private final LinkMailer correos;
     private final AppUserRepository usuarios;
     private final TransactionTemplate transaccion;
 
-    public PinService(DbApi db, PasswordHasher hasher, LinkMailer correos, AppUserRepository usuarios,
+    public PinService(SecurityDb db, PasswordHasher hasher, LinkMailer correos, AppUserRepository usuarios,
             TransactionTemplate transaccion) {
         this.db = db;
         this.hasher = hasher;
@@ -41,7 +41,7 @@ public class PinService {
     @DbRetry
     @Transactional(readOnly = true)
     public PinStatus status(UUID userId) {
-        DbApi.PinSecurity estado = db.walletSecurityStatus(userId);
+        SecurityDb.PinSecurity estado = db.walletSecurityStatus(userId);
         return new PinStatus(estado.hasPin(), estado.pinLocked(), estado.stepUpUntil(), db.recentLogin());
     }
 
@@ -58,7 +58,7 @@ public class PinService {
 
     /** Comprueba el PIN y devuelve hasta cuándo vale la confirmación. */
     public OffsetDateTime confirm(UUID userId, String pin, boolean admin, ClientInfo cliente) {
-        DbApi.PinMaterial guardado = transaccion.execute(estado -> db.authPinMaterial(userId));
+        SecurityDb.PinMaterial guardado = transaccion.execute(estado -> db.authPinMaterial(userId));
         switch (guardado.status()) {
             case "NO_PIN" -> throw new ApiException(HttpStatus.PRECONDITION_REQUIRED, "AP018",
                     admin ? "Primero crea tu PIN de administrador" : "Primero crea el PIN de tu billetera");
@@ -69,7 +69,7 @@ public class PinService {
             return transaccion.execute(estado -> db.authRegisterPinSuccess(userId));
         }
         // Se confirma antes de responder: el intento fallido queda contado.
-        DbApi.PinFailure fallo = transaccion.execute(estado -> registrarFallo(userId, cliente));
+        SecurityDb.PinFailure fallo = transaccion.execute(estado -> registrarFallo(userId, cliente));
         if (fallo.locked()) {
             throw bloqueado(admin);
         }
@@ -93,10 +93,10 @@ public class PinService {
         transaccion.executeWithoutResult(estado -> db.authResetPin(token, hash));
     }
 
-    private DbApi.PinFailure registrarFallo(UUID userId, ClientInfo cliente) {
-        DbApi.PinFailure fallo = db.authRegisterPinFailure(userId, cliente.ip());
+    private SecurityDb.PinFailure registrarFallo(UUID userId, ClientInfo cliente) {
+        SecurityDb.PinFailure fallo = db.authRegisterPinFailure(userId, cliente.ip());
         if (fallo.unlockToken() != null) {
-            correos.send(AuthTokenPurpose.PIN_RESET, new DbApi.IssuedLink(userId, fallo.unlockToken()));
+            correos.send(AuthTokenPurpose.PIN_RESET, new SecurityDb.IssuedLink(userId, fallo.unlockToken()));
         }
         return fallo;
     }

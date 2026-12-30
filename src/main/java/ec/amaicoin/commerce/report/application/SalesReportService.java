@@ -4,7 +4,7 @@ import ec.amaicoin.commerce.report.infrastructure.ProductSales;
 import ec.amaicoin.commerce.report.infrastructure.ProductSalesReader;
 import ec.amaicoin.commerce.report.infrastructure.StatusChange;
 import ec.amaicoin.commerce.report.infrastructure.StatusHistoryReader;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.AdminOrdersAuditRepository;
 import ec.amaicoin.domain.repository.commerce.AdminRealRevenueRepository;
@@ -29,14 +29,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class SalesReportService {
 
-    private final DbApi db;
+    private final CommonDb db;
     private final AdminOrdersAuditRepository auditoria;
     private final AdminRealRevenueRepository ingresos;
     private final StatusHistoryReader historial;
     private final ProductSalesReader productos;
     private final AdminStockCountsRepository conteos;
 
-    public SalesReportService(DbApi db, AdminOrdersAuditRepository auditoria, AdminRealRevenueRepository ingresos,
+    public SalesReportService(CommonDb db, AdminOrdersAuditRepository auditoria, AdminRealRevenueRepository ingresos,
             StatusHistoryReader historial, ProductSalesReader productos,
             AdminStockCountsRepository conteos) {
         this.db = db;

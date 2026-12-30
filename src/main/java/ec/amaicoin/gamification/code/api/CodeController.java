@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.code.api;
 
-import ec.amaicoin.db.api.RedeemedCodeRow;
+import ec.amaicoin.db.api.gamification.RedeemedCodeRow;
 import ec.amaicoin.gamification.code.application.CodeService;
 import ec.amaicoin.web.ratelimit.UserRateLimiter;
 import ec.amaicoin.web.support.CurrentSession;

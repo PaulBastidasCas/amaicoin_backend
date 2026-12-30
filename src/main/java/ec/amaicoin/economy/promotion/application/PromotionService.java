@@ -1,7 +1,7 @@
 package ec.amaicoin.economy.promotion.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.PromotionRow;
+import ec.amaicoin.db.api.economy.EconomyDb;
+import ec.amaicoin.db.api.economy.PromotionRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.Promotion;
 import ec.amaicoin.domain.entity.economy.PromotionProduct;
@@ -31,12 +31,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PromotionService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final PromotionRepository promociones;
     private final PromotionProductRepository precios;
     private final PromotionItemReader productos;
 
-    public PromotionService(DbApi db, PromotionRepository promociones, PromotionProductRepository precios,
+    public PromotionService(EconomyDb db, PromotionRepository promociones, PromotionProductRepository precios,
             PromotionItemReader productos) {
         this.db = db;
         this.promociones = promociones;

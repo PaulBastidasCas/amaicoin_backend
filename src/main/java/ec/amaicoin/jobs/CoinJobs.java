@@ -1,6 +1,6 @@
 package ec.amaicoin.jobs;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,9 +9,9 @@ import org.springframework.stereotype.Component;
 public class CoinJobs {
 
     private final JobRunner tareas;
-    private final DbApi db;
+    private final EconomyDb db;
 
-    public CoinJobs(JobRunner tareas, DbApi db) {
+    public CoinJobs(JobRunner tareas, EconomyDb db) {
         this.tareas = tareas;
         this.db = db;
     }

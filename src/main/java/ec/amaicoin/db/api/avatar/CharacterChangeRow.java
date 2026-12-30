@@ -1,4 +1,4 @@
-package ec.amaicoin.db.api;
+package ec.amaicoin.db.api.avatar;
 
 import java.math.BigDecimal;
 

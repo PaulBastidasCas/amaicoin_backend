@@ -1,6 +1,6 @@
 package ec.amaicoin.security.account.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.entity.security.UserSession;
@@ -30,7 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AccountService {
 
-    private final DbApi db;
+    private final SecurityDb db;
     private final AppUserRepository usuarios;
     private final UserSessionRepository sesiones;
     private final PasswordPolicy politica;
@@ -39,7 +39,7 @@ public class AccountService {
     private final LinkMailer correos;
     private final TransactionTemplate transaccion;
 
-    public AccountService(DbApi db, AppUserRepository usuarios, UserSessionRepository sesiones, PasswordPolicy politica,
+    public AccountService(SecurityDb db, AppUserRepository usuarios, UserSessionRepository sesiones, PasswordPolicy politica,
             PasswordHasher hasher, GoogleIdTokenVerifier google, LinkMailer correos, TransactionTemplate transaccion) {
         this.db = db;
         this.usuarios = usuarios;
@@ -95,7 +95,7 @@ public class AccountService {
     /** Los fallos cuentan igual que al ingresar: al tercero, la contraseña se bloquea unos minutos. */
     private void comprobarClave(UUID userId, String clave, ClientInfo cliente) {
         String email = transaccion.execute(estado -> buscar(userId).getEmail());
-        DbApi.PasswordMaterial guardada = transaccion.execute(estado -> db.authPasswordLoginMaterial(email));
+        SecurityDb.PasswordMaterial guardada = transaccion.execute(estado -> db.authPasswordLoginMaterial(email));
         switch (guardada.status()) {
             case "OK" -> { }
             case "LOCKED" -> throw new ApiException(HttpStatus.LOCKED, "AP019",

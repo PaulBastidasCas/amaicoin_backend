@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.order.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.DbApi.CreatedGuestOrder;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.CommerceDb.CreatedGuestOrder;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.web.error.ApiException;
 import org.springframework.http.HttpStatus;
@@ -17,9 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class GuestOrderService {
 
-    private final DbApi db;
+    private final CommerceDb db;
 
-    public GuestOrderService(DbApi db) {
+    public GuestOrderService(CommerceDb db) {
         this.db = db;
     }
 

@@ -1,7 +1,8 @@
 package ec.amaicoin.gamification.game.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.GameLevelRow;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.gamification.GameLevelRow;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.GameDifficulty;
 import ec.amaicoin.domain.enums.GameSessionStatus;
@@ -21,11 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class GameService {
 
-    private final DbApi db;
+    private final GamificationDb db;
+    private final CommonDb comun;
     private final GameSessionRepository partidas;
 
-    public GameService(DbApi db, GameSessionRepository partidas) {
+    public GameService(GamificationDb db, CommonDb comun, GameSessionRepository partidas) {
         this.db = db;
+        this.comun = comun;
         this.partidas = partidas;
     }
 
@@ -39,7 +42,7 @@ public class GameService {
     /** La partida sin terminar, por si se cerró la PWA a la mitad. */
     @Transactional(readOnly = true)
     public Optional<RunningGame> current(UUID userId) {
-        return partidas.findByUserIdAndStatusAndExpiresAtAfter(userId, GameSessionStatus.STARTED, db.now())
+        return partidas.findByUserIdAndStatusAndExpiresAtAfter(userId, GameSessionStatus.STARTED, comun.now())
                 .map(RunningGame::of);
     }
 

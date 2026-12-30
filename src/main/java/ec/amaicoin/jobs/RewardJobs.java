@@ -1,6 +1,6 @@
 package ec.amaicoin.jobs;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,9 +9,9 @@ import org.springframework.stereotype.Component;
 public class RewardJobs {
 
     private final JobRunner tareas;
-    private final DbApi db;
+    private final GamificationDb db;
 
-    public RewardJobs(JobRunner tareas, DbApi db) {
+    public RewardJobs(JobRunner tareas, GamificationDb db) {
         this.tareas = tareas;
         this.db = db;
     }

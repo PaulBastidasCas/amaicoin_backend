@@ -1,6 +1,6 @@
 package ec.amaicoin.commerce.shift.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.ServiceException;
 import ec.amaicoin.domain.repository.commerce.ServiceExceptionRepository;
@@ -35,10 +35,10 @@ public class ServiceExceptionService {
         }
     }
 
-    private final DbApi db;
+    private final CommonDb db;
     private final ServiceExceptionRepository dias;
 
-    public ServiceExceptionService(DbApi db, ServiceExceptionRepository dias) {
+    public ServiceExceptionService(CommonDb db, ServiceExceptionRepository dias) {
         this.db = db;
         this.dias = dias;
     }

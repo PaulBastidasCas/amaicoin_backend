@@ -1,9 +1,10 @@
 package ec.amaicoin.jobs;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.DbApi.AlertRecipient;
-import ec.amaicoin.db.api.DbApi.ReceiptsWaiting;
-import ec.amaicoin.db.api.DbApi.StoredReceipt;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.CommonDb.AlertRecipient;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.CommerceDb.ReceiptsWaiting;
+import ec.amaicoin.db.api.commerce.CommerceDb.StoredReceipt;
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.mail.MailSendException;
 import ec.amaicoin.mail.MailSender;
@@ -28,16 +29,18 @@ public class ReceiptJobs {
     private static final Duration PAUSA = Duration.ofHours(1);   // el plan gratuito de Brevo da 300 correos al día para todo
 
     private final JobRunner tareas;
-    private final DbApi db;
+    private final CommerceDb db;
+    private final CommonDb comun;
     private final WaitingReceiptsMailTemplate plantilla;
     private final MailSender correos;
     private final FileStorage archivos;
     private volatile Instant ultimoAviso = Instant.EPOCH;
 
-    public ReceiptJobs(JobRunner tareas, DbApi db, WaitingReceiptsMailTemplate plantilla, MailSender correos,
+    public ReceiptJobs(JobRunner tareas, CommerceDb db, CommonDb comun, WaitingReceiptsMailTemplate plantilla, MailSender correos,
             FileStorage archivos) {
         this.tareas = tareas;
         this.db = db;
+        this.comun = comun;
         this.plantilla = plantilla;
         this.correos = correos;
         this.archivos = archivos;
@@ -76,7 +79,7 @@ public class ReceiptJobs {
         if (espera.urgent() == 0) {
             return;
         }
-        for (AlertRecipient admin : db.adminAlertRecipients()) {
+        for (AlertRecipient admin : comun.adminAlertRecipients()) {
             try {
                 correos.send(plantilla.render(admin.email(), admin.fullName(), espera.urgent(), espera.oldestMinutes()));
                 ultimoAviso = Instant.now();

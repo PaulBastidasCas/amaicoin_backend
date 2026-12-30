@@ -1,8 +1,8 @@
 package ec.amaicoin.commerce.catalog.api;
 
 import ec.amaicoin.commerce.catalog.application.CatalogService;
-import ec.amaicoin.db.api.ActiveCatalogRow;
-import ec.amaicoin.db.api.DigitalCatalogRow;
+import ec.amaicoin.db.api.commerce.ActiveCatalogRow;
+import ec.amaicoin.db.api.commerce.DigitalCatalogRow;
 import ec.amaicoin.web.support.PublicCache;
 import java.time.OffsetDateTime;
 import java.util.List;

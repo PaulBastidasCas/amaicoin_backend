@@ -1,6 +1,7 @@
 package ec.amaicoin.security.admin.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
@@ -34,16 +35,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class StaffService {
 
-    private final DbApi db;
+    private final SecurityDb db;
+    private final CommonDb comun;
     private final AppUserRepository usuarios;
     private final UserReader lector;
     private final RegistrationService registro;
     private final ApplicationEventPublisher eventos;
     private final TransactionTemplate transaccion;
 
-    public StaffService(DbApi db, AppUserRepository usuarios, UserReader lector, RegistrationService registro,
+    public StaffService(SecurityDb db, CommonDb comun, AppUserRepository usuarios, UserReader lector, RegistrationService registro,
             ApplicationEventPublisher eventos, TransactionTemplate transaccion) {
         this.db = db;
+        this.comun = comun;
         this.usuarios = usuarios;
         this.lector = lector;
         this.registro = registro;
@@ -147,11 +150,11 @@ public class StaffService {
 
     /** Hace el cambio y, si con él alguien pasó a ser administrador, les avisa a los que ya había, también a quien lo hizo. */
     private UserDetail avisando(Supplier<UUID> cambio) {
-        List<DbApi.AlertRecipient> antes = db.adminAlertRecipients();
+        List<CommonDb.AlertRecipient> antes = comun.adminAlertRecipients();
         UserDetail cuenta = detalle(cambio.get());
         if (cuenta.role() == UserRole.ADMIN && cuenta.active()
                 && antes.stream().noneMatch(admin -> admin.email().equalsIgnoreCase(cuenta.email()))) {
-            String quien = antes.stream().filter(DbApi.AlertRecipient::isActor).map(DbApi.AlertRecipient::fullName)
+            String quien = antes.stream().filter(CommonDb.AlertRecipient::isActor).map(CommonDb.AlertRecipient::fullName)
                     .findFirst().orElse("Alguien");
             antes.forEach(admin -> eventos.publishEvent(
                     new NewAdminMail(admin.email(), admin.fullName(), quien, cuenta.fullName(), cuenta.email())));

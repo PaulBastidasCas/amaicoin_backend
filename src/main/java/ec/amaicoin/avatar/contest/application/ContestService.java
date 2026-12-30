@@ -6,7 +6,7 @@ import ec.amaicoin.avatar.contest.infrastructure.CandidateReader;
 import ec.amaicoin.avatar.contest.infrastructure.CandidateReader.Candidate;
 import ec.amaicoin.avatar.wardrobe.infrastructure.AvatarLayer;
 import ec.amaicoin.avatar.wardrobe.infrastructure.AvatarLayerReader;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.avatar.AvatarVote;
 import ec.amaicoin.domain.repository.avatar.AvatarVoteRepository;
@@ -31,13 +31,13 @@ public class ContestService {
 
     private static final int PUESTOS = 20;
 
-    private final DbApi db;
+    private final CommonDb db;
     private final AvatarVoteRepository votos;
     private final MonthlyAvatarLeaderboardRepository ranking;
     private final CandidateReader candidatos;
     private final AvatarLayerReader capas;
 
-    public ContestService(DbApi db, AvatarVoteRepository votos, MonthlyAvatarLeaderboardRepository ranking,
+    public ContestService(CommonDb db, AvatarVoteRepository votos, MonthlyAvatarLeaderboardRepository ranking,
             CandidateReader candidatos, AvatarLayerReader capas) {
         this.db = db;
         this.votos = votos;

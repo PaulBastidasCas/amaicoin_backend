@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.wallet.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.CoinBalance;
 import ec.amaicoin.domain.repository.economy.CoinBalanceRepository;
@@ -25,12 +25,12 @@ public class WalletService {
     public record AdjustmentResult(boolean applied, BigDecimal balance) {
     }
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final UserWalletRepository billeteras;
     private final UserCoinHistoryRepository historial;
     private final CoinBalanceRepository saldos;
 
-    public WalletService(DbApi db, UserWalletRepository billeteras, UserCoinHistoryRepository historial,
+    public WalletService(EconomyDb db, UserWalletRepository billeteras, UserCoinHistoryRepository historial,
             CoinBalanceRepository saldos) {
         this.db = db;
         this.billeteras = billeteras;

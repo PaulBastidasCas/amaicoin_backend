@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.profitability.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.AppSetting;
 import ec.amaicoin.domain.repository.economy.AppSettingRepository;
@@ -28,10 +28,10 @@ public class SettingsService {
             "deuna_phone", "el celular", "deuna_qr_url", "la imagen del QR", "deuna_account_name", "el nombre");
 
     private final AppSettingRepository parametros;
-    private final DbApi db;
+    private final CommonDb db;
     private final ApplicationEventPublisher eventos;
 
-    public SettingsService(AppSettingRepository parametros, DbApi db, ApplicationEventPublisher eventos) {
+    public SettingsService(AppSettingRepository parametros, CommonDb db, ApplicationEventPublisher eventos) {
         this.parametros = parametros;
         this.db = db;
         this.eventos = eventos;
@@ -67,8 +67,8 @@ public class SettingsService {
 
     /** Los correos salen solo si el cambio se confirma. */
     private void avisar(String dato, String nuevo) {
-        List<DbApi.AlertRecipient> administradores = db.adminAlertRecipients();
-        String quien = administradores.stream().filter(DbApi.AlertRecipient::isActor).map(DbApi.AlertRecipient::fullName)
+        List<CommonDb.AlertRecipient> administradores = db.adminAlertRecipients();
+        String quien = administradores.stream().filter(CommonDb.AlertRecipient::isActor).map(CommonDb.AlertRecipient::fullName)
                 .findFirst().orElse("Alguien");
         administradores.forEach(admin ->
                 eventos.publishEvent(new PaymentAccountMail(admin.email(), admin.fullName(), quien, dato, nuevo)));

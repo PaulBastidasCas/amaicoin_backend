@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.compliance.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.economy.compliance.infrastructure.PauseReader;
 import java.time.OffsetDateTime;
@@ -14,10 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PauseService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final PauseReader pausas;
 
-    public PauseService(DbApi db, PauseReader pausas) {
+    public PauseService(EconomyDb db, PauseReader pausas) {
         this.db = db;
         this.pausas = pausas;
     }

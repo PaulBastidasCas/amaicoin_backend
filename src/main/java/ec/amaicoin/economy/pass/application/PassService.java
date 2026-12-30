@@ -1,9 +1,9 @@
 package ec.amaicoin.economy.pass.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.PassMissionRow;
-import ec.amaicoin.db.api.PassRewardRow;
-import ec.amaicoin.db.api.PassRow;
+import ec.amaicoin.db.api.economy.EconomyDb;
+import ec.amaicoin.db.api.economy.PassMissionRow;
+import ec.amaicoin.db.api.economy.PassRewardRow;
+import ec.amaicoin.db.api.economy.PassRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.PassLevel;
 import ec.amaicoin.domain.enums.PassTrack;
@@ -25,10 +25,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PassService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final PassLevelRepository niveles;
 
-    public PassService(DbApi db, PassLevelRepository niveles) {
+    public PassService(EconomyDb db, PassLevelRepository niveles) {
         this.db = db;
         this.niveles = niveles;
     }

@@ -1,6 +1,6 @@
 package ec.amaicoin.commerce.order.application;
 
-import ec.amaicoin.db.api.OrderDetailRow;
+import ec.amaicoin.db.api.commerce.OrderDetailRow;
 import ec.amaicoin.domain.entity.commerce.CustomerOrder;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
 import ec.amaicoin.domain.enums.CancelReason;

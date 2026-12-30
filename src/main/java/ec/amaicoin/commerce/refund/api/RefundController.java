@@ -2,7 +2,7 @@ package ec.amaicoin.commerce.refund.api;
 
 import ec.amaicoin.commerce.refund.application.PendingRefund;
 import ec.amaicoin.commerce.refund.application.RefundService;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.domain.enums.RefundMethod;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;

@@ -1,8 +1,8 @@
 package ec.amaicoin.commerce.catalog.application;
 
-import ec.amaicoin.db.api.ActiveCatalogRow;
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.DigitalCatalogRow;
+import ec.amaicoin.db.api.commerce.ActiveCatalogRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.DigitalCatalogRow;
 import ec.amaicoin.db.error.DbRetry;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -16,9 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class CatalogService {
 
-    private final DbApi db;
+    private final CommerceDb db;
 
-    public CatalogService(DbApi db) {
+    public CatalogService(CommerceDb db) {
         this.db = db;
     }
 

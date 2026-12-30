@@ -3,7 +3,7 @@ package ec.amaicoin.commerce.cash.application;
 import ec.amaicoin.commerce.cash.infrastructure.DirectSaleReader;
 import ec.amaicoin.commerce.cash.infrastructure.DirectSaleRow;
 import ec.amaicoin.commerce.cash.infrastructure.SellableProduct;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.commerce.CommerceDb;
 import ec.amaicoin.db.error.DbRetry;
 import java.util.List;
 import java.util.UUID;
@@ -16,10 +16,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class DirectSaleService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final DirectSaleReader ventas;
 
-    public DirectSaleService(DbApi db, DirectSaleReader ventas) {
+    public DirectSaleService(CommerceDb db, DirectSaleReader ventas) {
         this.db = db;
         this.ventas = ventas;
     }

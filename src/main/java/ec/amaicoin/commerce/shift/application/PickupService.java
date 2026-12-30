@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.shift.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.AdminUnclaimedOrdersRepository;
 import ec.amaicoin.web.support.PageResponse;
@@ -17,10 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PickupService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final AdminUnclaimedOrdersRepository vencidos;
 
-    public PickupService(DbApi db, AdminUnclaimedOrdersRepository vencidos) {
+    public PickupService(CommerceDb db, AdminUnclaimedOrdersRepository vencidos) {
         this.db = db;
         this.vencidos = vencidos;
     }

@@ -1,8 +1,8 @@
 package ec.amaicoin.economy.pass.application;
 
-import ec.amaicoin.db.api.PassMissionRow;
-import ec.amaicoin.db.api.PassRewardRow;
-import ec.amaicoin.db.api.PassRow;
+import ec.amaicoin.db.api.economy.PassMissionRow;
+import ec.amaicoin.db.api.economy.PassRewardRow;
+import ec.amaicoin.db.api.economy.PassRow;
 import ec.amaicoin.domain.enums.AvatarRarity;
 import ec.amaicoin.domain.enums.GameDifficulty;
 import ec.amaicoin.domain.enums.PassMissionKind;

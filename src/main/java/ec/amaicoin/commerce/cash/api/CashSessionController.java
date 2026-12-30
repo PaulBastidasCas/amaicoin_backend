@@ -4,7 +4,7 @@ import ec.amaicoin.commerce.cash.application.CashSessionService;
 import ec.amaicoin.commerce.cash.application.CashSessionSummary;
 import ec.amaicoin.commerce.cash.application.CountedProduct;
 import ec.amaicoin.commerce.cash.infrastructure.CartTurn;
-import ec.amaicoin.db.api.ProductToCountRow;
+import ec.amaicoin.db.api.commerce.ProductToCountRow;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;

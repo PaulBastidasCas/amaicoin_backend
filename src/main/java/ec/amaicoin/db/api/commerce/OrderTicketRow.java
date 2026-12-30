@@ -1,4 +1,4 @@
-package ec.amaicoin.db.api;
+package ec.amaicoin.db.api.commerce;
 
 import ec.amaicoin.domain.enums.OrderStatus;
 import ec.amaicoin.domain.enums.PaymentMethod;

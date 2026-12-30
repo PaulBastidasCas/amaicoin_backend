@@ -1,4 +1,4 @@
-package ec.amaicoin.db.api;
+package ec.amaicoin.db.api.gamification;
 
 import ec.amaicoin.domain.enums.GameDifficulty;
 import java.math.BigDecimal;

@@ -1,8 +1,8 @@
 package ec.amaicoin.gamification.game.application;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
-import ec.amaicoin.db.api.GameLevelRow;
-import ec.amaicoin.db.api.GameRow;
+import ec.amaicoin.db.api.gamification.GameLevelRow;
+import ec.amaicoin.db.api.gamification.GameRow;
 import ec.amaicoin.domain.enums.GameDifficulty;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;

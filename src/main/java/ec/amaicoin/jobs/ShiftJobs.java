@@ -1,7 +1,7 @@
 package ec.amaicoin.jobs;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.DbApi.ForgottenCashSession;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.CommerceDb.ForgottenCashSession;
 import ec.amaicoin.mail.alert.OperationsAlert;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -19,10 +19,10 @@ public class ShiftJobs {
     private static final DateTimeFormatter DIA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final JobRunner tareas;
-    private final DbApi db;
+    private final CommerceDb db;
     private final OperationsAlert avisos;
 
-    public ShiftJobs(JobRunner tareas, DbApi db, OperationsAlert avisos) {
+    public ShiftJobs(JobRunner tareas, CommerceDb db, OperationsAlert avisos) {
         this.tareas = tareas;
         this.db = db;
         this.avisos = avisos;

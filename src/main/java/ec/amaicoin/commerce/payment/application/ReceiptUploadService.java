@@ -1,6 +1,6 @@
 package ec.amaicoin.commerce.payment.application;
 
-import ec.amaicoin.db.api.DbApi.SubmittedReceipt;
+import ec.amaicoin.db.api.commerce.CommerceDb.SubmittedReceipt;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.files.FileStorage;
 import ec.amaicoin.files.ImageFile;

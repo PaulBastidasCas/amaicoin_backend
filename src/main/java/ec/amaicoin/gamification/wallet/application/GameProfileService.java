@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.wallet.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.gamification.RewardHistoryRepository;
 import ec.amaicoin.domain.repository.gamification.UserGameProfileRepository;
@@ -18,11 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class GameProfileService {
 
-    private final DbApi db;
+    private final GamificationDb db;
     private final UserGameProfileRepository perfiles;
     private final RewardHistoryRepository premios;
 
-    public GameProfileService(DbApi db, UserGameProfileRepository perfiles, RewardHistoryRepository premios) {
+    public GameProfileService(GamificationDb db, UserGameProfileRepository perfiles, RewardHistoryRepository premios) {
         this.db = db;
         this.perfiles = perfiles;
         this.premios = premios;

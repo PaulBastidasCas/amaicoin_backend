@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.refund.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.RefundMethod;
 import ec.amaicoin.domain.repository.commerce.AdminPendingRefundsRepository;
@@ -20,10 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class RefundService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final AdminPendingRefundsRepository pendientes;
 
-    public RefundService(DbApi db, AdminPendingRefundsRepository pendientes) {
+    public RefundService(CommerceDb db, AdminPendingRefundsRepository pendientes) {
         this.db = db;
         this.pendientes = pendientes;
     }

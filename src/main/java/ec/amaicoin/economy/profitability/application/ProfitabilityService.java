@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.profitability.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.economy.profitability.infrastructure.Guardrail;
 import ec.amaicoin.economy.profitability.infrastructure.MonthlyIndicators;
@@ -19,10 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ProfitabilityService {
 
-    private final DbApi db;
+    private final CommonDb db;
     private final ProfitabilityReader lector;
 
-    public ProfitabilityService(DbApi db, ProfitabilityReader lector) {
+    public ProfitabilityService(CommonDb db, ProfitabilityReader lector) {
         this.db = db;
         this.lector = lector;
     }

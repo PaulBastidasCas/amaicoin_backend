@@ -1,7 +1,7 @@
 package ec.amaicoin.gamification.code.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.RedeemedCodeRow;
+import ec.amaicoin.db.api.gamification.GamificationDb;
+import ec.amaicoin.db.api.gamification.RedeemedCodeRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.gamification.PhysicalCode;
 import ec.amaicoin.domain.repository.gamification.PhysicalCodeRepository;
@@ -21,10 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CodeService {
 
-    private final DbApi db;
+    private final GamificationDb db;
     private final PhysicalCodeRepository codigos;
 
-    public CodeService(DbApi db, PhysicalCodeRepository codigos) {
+    public CodeService(GamificationDb db, PhysicalCodeRepository codigos) {
         this.db = db;
         this.codigos = codigos;
     }

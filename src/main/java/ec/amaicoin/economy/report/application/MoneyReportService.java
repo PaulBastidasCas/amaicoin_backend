@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.report.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.economy.AdminCoinLiabilityRepository;
 import ec.amaicoin.domain.repository.economy.LedgerMismatchesRepository;
@@ -25,12 +25,12 @@ public class MoneyReportService {
     public record CoinLiability(BigDecimal storeCoin, BigDecimal usd) {
     }
 
-    private final DbApi db;
+    private final CommonDb db;
     private final MoneyFlowReader flujo;
     private final AdminCoinLiabilityRepository pasivo;
     private final LedgerMismatchesRepository diferencias;
 
-    public MoneyReportService(DbApi db, MoneyFlowReader flujo, AdminCoinLiabilityRepository pasivo,
+    public MoneyReportService(CommonDb db, MoneyFlowReader flujo, AdminCoinLiabilityRepository pasivo,
             LedgerMismatchesRepository diferencias) {
         this.db = db;
         this.flujo = flujo;

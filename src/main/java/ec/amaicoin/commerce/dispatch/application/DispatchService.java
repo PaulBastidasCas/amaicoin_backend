@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.dispatch.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.CancelReason;
 import ec.amaicoin.domain.repository.commerce.VendorActiveOrdersRepository;
@@ -21,10 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class DispatchService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final VendorActiveOrdersRepository pedidos;
 
-    public DispatchService(DbApi db, VendorActiveOrdersRepository pedidos) {
+    public DispatchService(CommerceDb db, VendorActiveOrdersRepository pedidos) {
         this.db = db;
         this.pedidos = pedidos;
     }

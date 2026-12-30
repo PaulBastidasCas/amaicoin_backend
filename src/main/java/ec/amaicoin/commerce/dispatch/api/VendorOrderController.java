@@ -2,7 +2,7 @@ package ec.amaicoin.commerce.dispatch.api;
 
 import ec.amaicoin.commerce.dispatch.application.DispatchService;
 import ec.amaicoin.commerce.dispatch.application.VendorOrder;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;

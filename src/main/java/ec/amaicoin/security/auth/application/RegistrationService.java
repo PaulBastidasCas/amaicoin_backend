@@ -1,6 +1,6 @@
 package ec.amaicoin.security.auth.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbErrorCode;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.enums.AuthTokenPurpose;
@@ -22,14 +22,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RegistrationService {
 
-    private final DbApi db;
+    private final SecurityDb db;
     private final LinkMailer correos;
     private final OperationsAlert avisos;
     private final PasswordPolicy politica;
     private final PasswordHasher hasher;
     private final TransactionTemplate transaccion;
 
-    public RegistrationService(DbApi db, LinkMailer correos, OperationsAlert avisos, PasswordPolicy politica,
+    public RegistrationService(SecurityDb db, LinkMailer correos, OperationsAlert avisos, PasswordPolicy politica,
             PasswordHasher hasher, TransactionTemplate transaccion) {
         this.db = db;
         this.correos = correos;

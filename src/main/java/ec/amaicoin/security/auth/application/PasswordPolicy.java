@@ -1,6 +1,6 @@
 package ec.amaicoin.security.auth.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
 import ec.amaicoin.security.auth.infrastructure.LeakedPasswords;
 import ec.amaicoin.web.error.ApiException;
 import org.springframework.http.HttpStatus;
@@ -11,10 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class PasswordPolicy {
 
-    private final DbApi db;
+    private final CommonDb db;
     private final LeakedPasswords filtradas;
 
-    public PasswordPolicy(DbApi db, LeakedPasswords filtradas) {
+    public PasswordPolicy(CommonDb db, LeakedPasswords filtradas) {
         this.db = db;
         this.filtradas = filtradas;
     }

@@ -1,6 +1,6 @@
 package ec.amaicoin.economy.referral.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.economy.referral.infrastructure.ReferralInfo;
 import ec.amaicoin.economy.referral.infrastructure.ReferralReader;
@@ -14,10 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ReferralService {
 
-    private final DbApi db;
+    private final EconomyDb db;
     private final ReferralReader lector;
 
-    public ReferralService(DbApi db, ReferralReader lector) {
+    public ReferralService(EconomyDb db, ReferralReader lector) {
         this.db = db;
         this.lector = lector;
     }

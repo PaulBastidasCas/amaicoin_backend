@@ -1,6 +1,6 @@
 package ec.amaicoin.security.privacy.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.repository.security.AppUserRepository;
@@ -21,11 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PrivacyService {
 
-    private final DbApi db;
+    private final SecurityDb db;
     private final AppUserRepository usuarios;
     private final PendingMattersReader pendientes;
 
-    public PrivacyService(DbApi db, AppUserRepository usuarios, PendingMattersReader pendientes) {
+    public PrivacyService(SecurityDb db, AppUserRepository usuarios, PendingMattersReader pendientes) {
         this.db = db;
         this.usuarios = usuarios;
         this.pendientes = pendientes;

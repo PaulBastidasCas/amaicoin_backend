@@ -2,8 +2,8 @@ package ec.amaicoin.commerce.cash.application;
 
 import ec.amaicoin.commerce.cash.infrastructure.CartTurn;
 import ec.amaicoin.commerce.cash.infrastructure.CartTurnReader;
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.ProductToCountRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.ProductToCountRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.CashSessionsRepository;
 import ec.amaicoin.web.error.ApiException;
@@ -22,11 +22,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CashSessionService {
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final CashSessionsRepository cajas;
     private final CartTurnReader turnos;
 
-    public CashSessionService(DbApi db, CashSessionsRepository cajas, CartTurnReader turnos) {
+    public CashSessionService(CommerceDb db, CashSessionsRepository cajas, CartTurnReader turnos) {
         this.db = db;
         this.cajas = cajas;
         this.turnos = turnos;

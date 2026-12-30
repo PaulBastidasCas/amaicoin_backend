@@ -1,6 +1,6 @@
 package ec.amaicoin.gamification.reward.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.gamification.GamificationDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.gamification.reward.infrastructure.PhysicalReward;
 import ec.amaicoin.gamification.reward.infrastructure.RewardReader;
@@ -15,10 +15,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class RewardService {
 
-    private final DbApi db;
+    private final GamificationDb db;
     private final RewardReader premios;
 
-    public RewardService(DbApi db, RewardReader premios) {
+    public RewardService(GamificationDb db, RewardReader premios) {
         this.db = db;
         this.premios = premios;
     }

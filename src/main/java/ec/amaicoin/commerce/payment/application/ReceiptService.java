@@ -1,7 +1,7 @@
 package ec.amaicoin.commerce.payment.application;
 
-import ec.amaicoin.db.api.DbApi;
-import ec.amaicoin.db.api.OrderTicketRow;
+import ec.amaicoin.db.api.commerce.CommerceDb;
+import ec.amaicoin.db.api.commerce.OrderTicketRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.CustomerOrder;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
@@ -31,14 +31,14 @@ public class ReceiptService {
     /** RF-PAG-01.12. */
     private static final Duration VIGENCIA_DEL_ENLACE = Duration.ofSeconds(60);
 
-    private final DbApi db;
+    private final CommerceDb db;
     private final FileStorage archivos;
     private final CustomerOrderRepository pedidos;
     private final AdminPendingVerificationsRepository pendientes;
     private final AdminReceiptClaimsRepository reclamos;
     private final UserRejectedReceiptsRepository rechazados;
 
-    public ReceiptService(DbApi db, FileStorage archivos, CustomerOrderRepository pedidos,
+    public ReceiptService(CommerceDb db, FileStorage archivos, CustomerOrderRepository pedidos,
             AdminPendingVerificationsRepository pendientes, AdminReceiptClaimsRepository reclamos,
             UserRejectedReceiptsRepository rechazados) {
         this.db = db;
@@ -55,7 +55,7 @@ public class ReceiptService {
     }
 
     /** Lo llama {@link ReceiptUploadService}, que antes guarda la imagen. */
-    public DbApi.SubmittedReceipt submit(String receiptUrl, String receiptSha256, String reference, UUID orderId,
+    public CommerceDb.SubmittedReceipt submit(String receiptUrl, String receiptSha256, String reference, UUID orderId,
             String qrToken) {
         return db.submitReceipt(receiptUrl, receiptSha256, reference, orderId, qrToken);
     }
@@ -73,7 +73,7 @@ public class ReceiptService {
 
     /** Cuántos esperan y cuántos urgen, para que el panel lo muestre sin pedir la lista. */
     @Transactional(readOnly = true)
-    public DbApi.ReceiptsWaiting waiting() {
+    public CommerceDb.ReceiptsWaiting waiting() {
         return db.receiptsWaiting();
     }
 

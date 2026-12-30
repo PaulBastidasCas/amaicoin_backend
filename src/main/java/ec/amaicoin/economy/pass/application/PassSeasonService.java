@@ -1,6 +1,7 @@
 package ec.amaicoin.economy.pass.application;
 
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.economy.EconomyDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.economy.PassLevel;
 import ec.amaicoin.domain.entity.economy.PassMission;
@@ -35,16 +36,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class PassSeasonService {
 
-    private final DbApi db;
+    private final EconomyDb db;
+    private final CommonDb comun;
     private final PassSeasonRepository temporadas;
     private final PassLevelRepository niveles;
     private final PassMissionRepository misiones;
     private final PassRewardRepository premios;
     private final PassProgressReader avance;
 
-    public PassSeasonService(DbApi db, PassSeasonRepository temporadas, PassLevelRepository niveles,
+    public PassSeasonService(EconomyDb db, CommonDb comun, PassSeasonRepository temporadas, PassLevelRepository niveles,
             PassMissionRepository misiones, PassRewardRepository premios, PassProgressReader avance) {
         this.db = db;
+        this.comun = comun;
         this.temporadas = temporadas;
         this.niveles = niveles;
         this.misiones = misiones;
@@ -55,7 +58,7 @@ public class PassSeasonService {
     /** De la más nueva a la más antigua. */
     @Transactional(readOnly = true)
     public List<SeasonSummary> list() {
-        LocalDate hoy = db.today();
+        LocalDate hoy = comun.today();
         return temporadas.findAllByOrderByNumberDesc().stream().map(una -> SeasonSummary.of(una, hoy)).toList();
     }
 
@@ -102,7 +105,7 @@ public class PassSeasonService {
         guardarPremio(id, numero, PassTrack.FREE, datos.free());
         guardarPremio(id, numero, PassTrack.PREMIUM, datos.premium());
         niveles.flush();
-        db.checkDeferredRules();
+        comun.checkDeferredRules();
         return detalle(temporada);
     }
 
@@ -163,7 +166,7 @@ public class PassSeasonService {
         UUID id = temporada.getId();
         List<PassMission> susMisiones = misiones.findBySeasonIdOrderByLevelAscSortOrderAscTitleAsc(id);
         List<PassReward> susPremios = premios.findBySeasonId(id);
-        return new SeasonDetail(SeasonSummary.of(temporada, db.today()), niveles.findBySeasonIdOrderByLevel(id).stream()
+        return new SeasonDetail(SeasonSummary.of(temporada, comun.today()), niveles.findBySeasonIdOrderByLevel(id).stream()
                 .map(nivel -> SeasonDetail.level(nivel, susMisiones, susPremios)).toList());
     }
 }

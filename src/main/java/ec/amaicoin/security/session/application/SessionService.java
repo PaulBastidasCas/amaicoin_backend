@@ -1,7 +1,8 @@
 package ec.amaicoin.security.session.application;
 
 import ec.amaicoin.db.actor.TransactionActor;
-import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.CommonDb;
+import ec.amaicoin.db.api.security.SecurityDb;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.security.AppUser;
 import ec.amaicoin.domain.entity.security.UserSession;
@@ -32,15 +33,17 @@ public class SessionService {
     /** Lo que se pide; la base lo recorta a session_refresh_days y a session_absolute_days. */
     private static final Duration SIN_RECORTAR = Duration.ofDays(365);
 
-    private final DbApi db;
+    private final SecurityDb db;
+    private final CommonDb comun;
     private final TransactionActor actor;
     private final UserSessionRepository sesiones;
     private final AppUserRepository usuarios;
     private final JwtService jwt;
 
-    public SessionService(DbApi db, TransactionActor actor, UserSessionRepository sesiones, AppUserRepository usuarios,
+    public SessionService(SecurityDb db, CommonDb comun, TransactionActor actor, UserSessionRepository sesiones, AppUserRepository usuarios,
             JwtService jwt) {
         this.db = db;
+        this.comun = comun;
         this.actor = actor;
         this.sesiones = sesiones;
         this.usuarios = usuarios;
@@ -53,10 +56,10 @@ public class SessionService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OpenedSession open(UUID userId, long loginAttemptId, ClientInfo cliente) {
-        OffsetDateTime ahora = db.now();
+        OffsetDateTime ahora = comun.now();
         AppUser usuario = usuarios.findById(userId).orElseThrow();
         List<UserSession> abiertas = sesiones.findOpen(userId, ahora);
-        int sobran = abiertas.size() - db.intSetting("session_max_per_user") + 1;
+        int sobran = abiertas.size() - comun.intSetting("session_max_per_user") + 1;
         abiertas.stream().limit(Math.max(sobran, 0)).forEach(sesion -> sesion.revoke("SESSION_LIMIT", ahora));
 
         String token = RefreshToken.create();
@@ -74,13 +77,13 @@ public class SessionService {
     @DbRetry
     @Transactional
     public Optional<OpenedSession> refresh(String token, ClientInfo cliente) {
-        Optional<DbApi.SessionOwner> duena = db.sessionLookup(RefreshToken.hash(token));
+        Optional<SecurityDb.SessionOwner> duena = db.sessionLookup(RefreshToken.hash(token));
         if (duena.isEmpty()) {
             return Optional.empty();
         }
         UUID userId = duena.get().userId();
         actor.declare(userId);
-        OffsetDateTime ahora = db.now();
+        OffsetDateTime ahora = comun.now();
         UserSession presentada = sesiones.findById(duena.get().sessionId()).orElseThrow();
         Optional<UserSession> abierta = sesiones.findOpenInFamily(presentada.getFamilyId());
 
@@ -107,7 +110,7 @@ public class SessionService {
     public void close(String token) {
         db.sessionLookup(RefreshToken.hash(token)).ifPresent(duena -> {
             actor.declare(duena.userId());
-            OffsetDateTime ahora = db.now();
+            OffsetDateTime ahora = comun.now();
             UserSession presentada = sesiones.findById(duena.sessionId()).orElseThrow();
             sesiones.findOpenInFamily(presentada.getFamilyId()).ifPresent(sesion -> sesion.revoke("LOGOUT", ahora));
         });
@@ -117,21 +120,21 @@ public class SessionService {
     @DbRetry
     @Transactional
     public void closeAll(UUID userId) {
-        OffsetDateTime ahora = db.now();
+        OffsetDateTime ahora = comun.now();
         sesiones.findOpen(userId, ahora).forEach(sesion -> sesion.revoke("LOGOUT_ALL", ahora));
     }
 
     @DbRetry
     @Transactional(readOnly = true)
     public List<SessionSummary> list(UUID userId, UUID currentFamily) {
-        return sesiones.findOpen(userId, db.now()).stream()
+        return sesiones.findOpen(userId, comun.now()).stream()
                 .map(sesion -> new SessionSummary(sesion.getUserAgent(), sesion.getIp(), sesion.getFamilyStartedAt(),
                         sesion.getCreatedAt(), sesion.getFamilyId().equals(currentFamily)))
                 .toList();
     }
 
     private boolean fueraDelMargen(OffsetDateTime rotada, OffsetDateTime ahora) {
-        return rotada.plusSeconds(db.intSetting("session_rotation_grace_seconds")).isBefore(ahora);
+        return rotada.plusSeconds(comun.intSetting("session_rotation_grace_seconds")).isBefore(ahora);
     }
 
     private OpenedSession entregar(AppUser usuario, UserSession sesion, String token, OffsetDateTime ahora) {
