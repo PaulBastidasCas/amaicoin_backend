@@ -3,6 +3,7 @@ package ec.amaicoin.commerce.cash.application;
 import ec.amaicoin.commerce.cash.infrastructure.CartTurn;
 import ec.amaicoin.commerce.cash.infrastructure.CartTurnReader;
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.ProductToCountRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.CashSessionsRepository;
 import ec.amaicoin.web.error.ApiException;
@@ -47,17 +48,22 @@ public class CashSessionService {
         return leer(id);
     }
 
+    @Transactional(readOnly = true)
+    public List<ProductToCountRow> productsToCount(UUID id) {
+        return db.productsToCount(id);
+    }
+
     public CashSessionSummary open(UUID scheduleId, BigDecimal montoInicial) {
         return leer(db.openCashSession(scheduleId, montoInicial));
     }
 
     /**
      * @param contado el efectivo que hay en la caja
-     * @param sinRegistrar lo vendido sin la app que no se anotó
-     * @param nota obligatoria si lo contado no cuadra
+     * @param productos cuántas unidades hay de cada producto. Una diferencia no impide cerrar: la ve el administrador en su reporte
+     * @param nota obligatoria si el efectivo no cuadra
      */
-    public CashSessionSummary close(UUID id, BigDecimal contado, BigDecimal sinRegistrar, String nota) {
-        db.closeCashSession(id, contado, sinRegistrar, nota);
+    public CashSessionSummary close(UUID id, BigDecimal contado, List<CountedProduct> productos, String nota) {
+        db.closeCashSession(id, contado, CountedProduct.toJson(productos), nota);
         return leer(id);
     }
 

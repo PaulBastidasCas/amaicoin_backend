@@ -3,10 +3,8 @@ package ec.amaicoin.commerce.dispatch.api;
 import ec.amaicoin.commerce.dispatch.application.DispatchService;
 import ec.amaicoin.commerce.dispatch.application.VendorOrder;
 import ec.amaicoin.db.api.OrderTicketRow;
-import ec.amaicoin.domain.enums.CancelReason;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
@@ -27,9 +25,6 @@ public class VendorOrderController {
     }
 
     public record Dispatch(@Size(max = 100) String code, UUID cartId) {
-    }
-
-    public record Cancellation(@NotNull CancelReason reason) {
     }
 
     private final DispatchService despacho;
@@ -53,10 +48,5 @@ public class VendorOrderController {
     @PostMapping("/{id}/dispatch")
     public OrderTicketRow dispatch(@PathVariable UUID id, @Valid @RequestBody Dispatch datos) {
         return despacho.dispatch(id, datos.code(), datos.cartId());
-    }
-
-    @PostMapping("/{id}/cancel")
-    public OrderTicketRow cancel(@PathVariable UUID id, @Valid @RequestBody Cancellation datos) {
-        return despacho.cancel(id, datos.reason());
     }
 }

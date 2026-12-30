@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 205 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 208 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -77,6 +77,7 @@ POST /api/admin/cash-sessions
 GET /api/admin/cash-sessions/turns
 GET /api/admin/cash-sessions/{id}
 POST /api/admin/cash-sessions/{id}/close
+GET /api/admin/cash-sessions/{id}/products-to-count
 GET /api/admin/codes
 POST /api/admin/codes
 PUT /api/admin/codes/{id}
@@ -104,6 +105,7 @@ PUT /api/admin/inventory/{cartId}/{productId}/minimum
 GET /api/admin/locations
 POST /api/admin/locations
 PUT /api/admin/locations/{id}
+POST /api/admin/orders/{id}/cancel
 GET /api/admin/pass-seasons
 POST /api/admin/pass-seasons
 POST /api/admin/pass-seasons/gifts
@@ -149,6 +151,7 @@ GET /api/admin/reports/sales/orders/by-code/{code}
 GET /api/admin/reports/sales/orders/{id}/history
 GET /api/admin/reports/sales/products
 GET /api/admin/reports/sales/revenue
+GET /api/admin/reports/sales/stock-differences
 GET /api/admin/rewards
 POST /api/admin/rewards
 POST /api/admin/rewards/{id}/extend
@@ -249,13 +252,13 @@ POST /api/vendor/cash-sessions
 GET /api/vendor/cash-sessions/turns
 GET /api/vendor/cash-sessions/{id}
 POST /api/vendor/cash-sessions/{id}/close
+GET /api/vendor/cash-sessions/{id}/products-to-count
 GET /api/vendor/direct-sales
 POST /api/vendor/direct-sales
 GET /api/vendor/direct-sales/products
 POST /api/vendor/direct-sales/{id}/void
 GET /api/vendor/orders
 POST /api/vendor/orders/search
-POST /api/vendor/orders/{id}/cancel
 POST /api/vendor/orders/{id}/dispatch
 """.strip().splitlines()
 
@@ -779,8 +782,9 @@ def _():
     ver(hallado and hallado[0]["amountToCollect"] == 1.5, "debería cobrar 1,50")
     ver(llamar("POST /api/vendor/orders/{id}/dispatch", d.vera, entrega, id=d.entregado["id"])["status"] == "DELIVERED",
         "no se entregó")
-    anulado = llamar("POST /api/vendor/orders/{id}/cancel", d.vera, {"reason": "OUT_OF_STOCK"}, id=sin_agua["id"])
-    ver(anulado["status"] == "CANCELLED", "la vendedora no pudo anularlo")
+    anular = "POST /api/admin/orders/{id}/cancel"
+    llamar(anular, d.vera, {"reason": "OUT_OF_STOCK"}, id=sin_agua["id"], espera=403)
+    ver(llamar(anular, d.admin, {"reason": "OUT_OF_STOCK"}, id=sin_agua["id"])["status"] == "CANCELLED", "el administrador no pudo anularlo")
 
 
 @seccion("Ventas sin la app")
@@ -821,7 +825,7 @@ def _():
     otro = psql(f"SELECT id FROM orders WHERE qr_token = '{otro['qrToken']}'")
     validar(otro, numero, espera=409)
     # Se anula desde el panel: queda por devolver, y el dinero nunca llegó.
-    llamar("POST /api/vendor/orders/{id}/cancel", d.admin, {"reason": "ADMIN"}, id=otro)
+    llamar("POST /api/admin/orders/{id}/cancel", d.admin, {"reason": "ADMIN"}, id=otro)
     ver(fila(llamar("GET /api/admin/refunds", d.admin)["items"], "orderId", otro), "falta en devoluciones")
     llamar("POST /api/admin/refunds/{orderId}/missing", d.admin, {"note": "No está en la cuenta", "fake": False}, orderId=otro)
 
@@ -893,16 +897,24 @@ def _():
 def _():
     esperado = llamar("GET /api/vendor/cash-sessions/{id}", d.vera, id=d.caja)["expectedAmount"]
     ver(esperado == 12.25, f"la caja debería esperar 12,25 y espera {esperado}")
-    cierre = {"countedAmount": esperado, "unregisteredSales": 0}
+    por_contar = llamar("GET /api/vendor/cash-sessions/{id}/products-to-count", d.vera, id=d.caja)
+    ver(fila(por_contar, "productId", d.agua) and "stock" not in por_contar[0], "la lista para contar")
+    hay = {f.split("|")[0]: int(f.split("|")[1]) for f in
+           psql(f"SELECT string_agg(product_id || '|' || units, ' ') FROM fn_cart_physical_units('{d.carrito}')").split()}
+    hay[d.agua] -= 1                                    # falta una: nadie registró esa venta
+    cierre = {"countedAmount": esperado, "products": [{"productId": p["productId"], "units": hay[p["productId"]]} for p in por_contar]}
     llamar("POST /api/vendor/cash-sessions/{id}/close", d.vera, cierre, id=d.caja, espera=409, codigo="AP012")
     cerrada = llamar("POST /api/vendor/cash-sessions/{id}/close", d.admin, cierre, id=d.caja)
     ver(cerrada["open"] is False and cerrada["difference"] == 0, "la caja no cuadró")
+    falta = fila(llamar("GET /api/admin/reports/sales/stock-differences", d.admin)["items"], "cashSessionId", d.caja)
+    ver(falta and falta["productId"] == d.agua and falta["difference"] == -1, "el reporte no dice qué producto falta")
     llamar("GET /api/vendor/cash-sessions", d.vera)
     llamar("GET /api/admin/cash-sessions/turns", d.admin)
     caja = llamar("POST /api/admin/cash-sessions", d.admin, {"scheduleId": d.turno2, "openingAmount": 0}, espera=201)["id"]
     llamar("GET /api/admin/cash-sessions", d.admin)
     llamar("GET /api/admin/cash-sessions/{id}", d.admin, id=caja)
-    llamar("POST /api/admin/cash-sessions/{id}/close", d.admin, {"countedAmount": 0, "unregisteredSales": 0}, id=caja)
+    llamar("POST /api/admin/cash-sessions/{id}/close", d.admin, {"countedAmount": 0, "products": [
+        {"productId": p["productId"], "units": 0} for p in llamar("GET /api/admin/cash-sessions/{id}/products-to-count", d.admin, id=caja)]}, id=caja)
 
 
 @seccion("Promociones")

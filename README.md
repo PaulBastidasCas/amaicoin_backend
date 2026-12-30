@@ -220,6 +220,15 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
+- Para cerrar, cuenta el efectivo **y los productos que quedan en el carrito**, también los apartados que nadie ha retirado:
+  `GET /api/vendor/cash-sessions/{id}/products-to-count` da la lista, sin decir cuántos se esperan, y `POST …/{id}/close` los recibe en
+  `products` con sus `units`, y 0 si no queda ninguno. Si falta alguno responde `AP013`. Una diferencia no impide cerrar ni se le dice a
+  quien contó: el administrador la ve en `GET /api/admin/reports/sales/stock-differences`, con cuánto dinero es, y decide si corrige el
+  stock con `POST /api/admin/inventory/movements`. **La PWA no debe mostrarle el stock mientras cuenta.**
+- Toda venta sin la app se registra producto por producto antes de cerrar: ya no se declara un monto «sin registrar».
+- **Un vendedor no anula pedidos**: podía cobrar uno, anularlo y quedarse con el dinero. Lo hace el cliente desde su teléfono, o un
+  administrador con `POST /api/admin/orders/{id}/cancel` y `{"reason"}`. Si el producto no está en el carrito, el vendedor le avisa a un
+  administrador para que lo anule con `OUT_OF_STOCK` **antes de que venza el plazo**: después, al estudiante le cuenta como una falta.
 - Para entregar **cualquier compra**, también en efectivo, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código
   secreto que el cliente ve en su teléfono: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. Si perdió su
   teléfono, lo entrega un administrador, y queda en la bitácora.
@@ -234,7 +243,7 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   pero su pedido nace con `freeCancelUntil` en el pasado: **la PWA debe decírselo antes de confirmar**. Así nadie retiene un producto
   todo el turno pidiendo y anulando.
 
-  Nada de esto rige si lo hace el personal, si nadie abrió la caja de ese turno o si solo es algo digital, salvo una edición limitada.
+  Nada de esto rige si lo anula un administrador, si nadie abrió la caja de ese turno o si solo es algo digital, salvo una edición limitada.
 - Una caja que nadie cerró no vende al día siguiente. A las 20:00 llega un correo a `ALERT_EMAIL` con las que siguen abiertas.
 - Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona
   cambió lo mismo mientras tanto, responde 409 con `VERSION_CONFLICT` y hay que volver a cargar. Sin ella, gana el último.

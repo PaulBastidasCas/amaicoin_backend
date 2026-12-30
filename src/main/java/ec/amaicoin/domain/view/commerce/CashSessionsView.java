@@ -60,9 +60,6 @@ public class CashSessionsView {
     @Column(name = "direct_sales_amount")
     private BigDecimal directSalesAmount;
 
-    @Column(name = "registered_sales_amount")
-    private BigDecimal registeredSalesAmount;
-
     @Column(name = "expected_amount")
     private BigDecimal expectedAmount;
 
@@ -145,10 +142,6 @@ public class CashSessionsView {
 
     public BigDecimal getDirectSalesAmount() {
         return directSalesAmount;
-    }
-
-    public BigDecimal getRegisteredSalesAmount() {
-        return registeredSalesAmount;
     }
 
     public BigDecimal getExpectedAmount() {

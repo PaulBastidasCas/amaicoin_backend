@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: c774ef827b84225238e4e0bcb8aed3cd48fffb8ccc3e33e50c57db33d07d801e
+--  Huella de las migraciones V: f5ebd50bc04ff37c69fb8c693567ff166bf65375caae9a0eb523a277b6711fd2
 -- ============================================================================
 
 -- ============================================================================
@@ -141,6 +141,7 @@ DECLARE
         'user_sessions', format(v_admin, 'user_id'),
         -- solo ADMIN
         'inventory_movements', '(SELECT fn_app_is_admin())',
+        'stock_counts', '(SELECT fn_app_is_admin())',           -- quien contó no ve cuánto se esperaba
         'physical_codes', '(SELECT fn_app_is_admin())',
         'login_attempts', '(SELECT fn_app_is_admin())',
         'audit_log', '(SELECT fn_app_is_admin())'
@@ -214,7 +215,7 @@ DECLARE
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
                                'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_recovery_emails_left', 'fn_assert_recent_login',
-                               'fn_graces_left', 'fn_order_holds_stock',
+                               'fn_graces_left', 'fn_order_holds_stock', 'fn_cart_physical_units', 'fn_record_stock_count',
                                'fn_turn_was_served', 'fn_order_log_status', 'fn_order_release', 'fn_order_count_missed', 'fn_order_claim_rewards',
                                'fn_order_grant_play', 'fn_order_grant_coins', 'fn_order_deliver_digital', 'fn_order_track_pass',
                                'fn_receipt_order', 'fn_receipt_accepted', 'fn_step_up_active', 'fn_pin_locked', 'fn_assert_pin_unlocked', 'fn_is_owner_connection',
@@ -289,7 +290,7 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['users', 'user_game_stats', 'cart_inventory', 'physical_codes', 'user_avatar_items', 'avatar_votes',
-                             'orders', 'order_items', 'cash_sessions', 'direct_sales', 'order_status_history', 'receipt_claims', 'inventory_movements',
+                             'orders', 'order_items', 'cash_sessions', 'direct_sales', 'stock_counts', 'order_status_history', 'receipt_claims', 'inventory_movements',
                              'wallet_ledger', 'roulette_spins', 'user_rewards', 'code_redemptions',
                              'ranking_closures', 'ranking_results',
                              'coin_ledger', 'coin_balances', 'games', 'game_levels', 'user_game_progress', 'game_sessions', 'app_settings',

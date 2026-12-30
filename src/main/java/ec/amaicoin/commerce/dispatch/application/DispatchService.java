@@ -50,6 +50,7 @@ public class DispatchService {
         return db.dispatchOrder(orderId, codigo, cartId);
     }
 
+    /** Solo un administrador: a un vendedor, la base le responde AP010. */
     public OrderTicketRow cancel(UUID orderId, CancelReason motivo) {
         return db.cancelOrder(orderId, motivo);
     }

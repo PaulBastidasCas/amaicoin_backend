@@ -83,11 +83,46 @@ class CartOperationTest extends StoreTest {
         api.perform(con(clienteNuevo(), get("/api/vendor/orders"))).andExpect(status().isForbidden());
     }
 
+    /** RF-PED-03.12: podía cobrar un pedido, anularlo y quedarse con el dinero, y la caja cuadraba. */
     @Test
-    void elVendedorAnulaSoloConSusMotivos() throws Exception {
+    void elVendedorNoAnula() throws Exception {
         String pedido = pedirEnEfectivo(clienteNuevo(), tienda, 1);
-        anular(pedido, "ADMIN").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AP010"));
-        anular(pedido, "OUT_OF_STOCK").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        anular(vendedor, pedido, "CUSTOMER_REQUEST").andExpect(status().isForbidden());
+        api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/cancel", pedido), "{\"reason\":\"CUSTOMER_REQUEST\"}")))
+                .andExpect(status().isNotFound());
+        api.perform(con(vendedor, post("/api/student/orders/{id}/cancel", pedido))).andExpect(status().isForbidden());
+        assertThat(consultaComoPropietario("SELECT status FROM orders WHERE id = '" + pedido + "'")).isEqualTo("PENDING_CASH");
+        anular(administrador(), pedido, "OUT_OF_STOCK").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+    }
+
+    /** RF-TUR-02.10 y RF-TUR-02.11: una venta sin registrar deja la caja cuadrada, pero falta el producto. */
+    @Test
+    void alCerrarSeCuentanLosProductos() throws Exception {
+        String caja = abrirCaja();
+        pagarConMonedas();                              // sigue en el carrito: también se cuenta
+        String lista = api.perform(con(vendedor, get("/api/vendor/cash-sessions/{id}/products-to-count", caja)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productName").value("Agua"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(lista).doesNotContain("nits").doesNotContain("stock");       // no dice cuántas se esperan
+
+        sinReglas("UPDATE cash_sessions SET service_date = service_date - 7 WHERE id = ?::uuid RETURNING id", caja);    // ya terminó
+        cerrarContando(vendedor, caja, "10", "[]").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"))
+                .andExpect(jsonPath("$.detail").value("Falta contar: Agua"));
+        cerrarContando(vendedor, caja, "10", contadas(-1)).andExpect(status().isBadRequest());
+        api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions/{id}/close", caja), "{\"countedAmount\":10}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].field").value("products"));
+        String cierre = cerrarContando(vendedor, caja, "10", contadas(7)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.open").value(false)).andExpect(jsonPath("$.difference").value(0))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(cierre).doesNotContain("expectedUnits");
+
+        String fila = "$.items[?(@.cashSessionId == '" + caja + "')].";
+        api.perform(con(administrador(), get("/api/admin/reports/sales/stock-differences"))).andExpect(status().isOk())
+                .andExpect(jsonPath(fila + "expectedUnits").value(10)).andExpect(jsonPath(fila + "countedUnits").value(7))
+                .andExpect(jsonPath(fila + "difference").value(-3)).andExpect(jsonPath(fila + "differenceAmount").value(-2.25))
+                .andExpect(jsonPath(fila + "stockNow").value(9)).andExpect(jsonPath(fila + "countedByName").isNotEmpty());
+        api.perform(con(vendedor, get("/api/admin/reports/sales/stock-differences"))).andExpect(status().isForbidden());
     }
 
     @Test
@@ -150,8 +185,8 @@ class CartOperationTest extends StoreTest {
                 .andExpect(status().isCreated()).andReturn().getResponse(), "id");
     }
 
-    private ResultActions anular(String pedido, String motivo) throws Exception {
-        return api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/cancel", pedido),
+    private ResultActions anular(Dispositivo quien, String pedido, String motivo) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/admin/orders/{id}/cancel", pedido),
                 "{\"reason\":\"" + motivo + "\"}")));
     }
 
@@ -166,9 +201,19 @@ class CartOperationTest extends StoreTest {
                 "{\"note\":\"Me equivoqué\"}")));
     }
 
+    /** Quedan 7 aguas: las 10 de la tienda menos las 3 que se vendieron. */
     private ResultActions cerrar(Dispositivo quien, String caja, String contado, String nota) throws Exception {
         return api.perform(con(quien, conJson(post("/api/vendor/cash-sessions/{id}/close", caja),
-                "{\"countedAmount\":%s,\"unregisteredSales\":0,\"note\":%s}"
-                        .formatted(contado, nota == null ? "null" : '"' + nota + '"'))));
+                "{\"countedAmount\":%s,\"products\":%s,\"note\":%s}"
+                        .formatted(contado, contadas(7), nota == null ? "null" : '"' + nota + '"'))));
+    }
+
+    private ResultActions cerrarContando(Dispositivo quien, String caja, String contado, String productos) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/vendor/cash-sessions/{id}/close", caja),
+                "{\"countedAmount\":%s,\"products\":%s}".formatted(contado, productos))));
+    }
+
+    private String contadas(int aguas) {
+        return "[{\"productId\":\"%s\",\"units\":%d}]".formatted(tienda.producto(), aguas);
     }
 }

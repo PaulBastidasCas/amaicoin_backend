@@ -2,7 +2,9 @@ package ec.amaicoin.commerce.cash.api;
 
 import ec.amaicoin.commerce.cash.application.CashSessionService;
 import ec.amaicoin.commerce.cash.application.CashSessionSummary;
+import ec.amaicoin.commerce.cash.application.CountedProduct;
 import ec.amaicoin.commerce.cash.infrastructure.CartTurn;
+import ec.amaicoin.db.api.ProductToCountRow;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -31,10 +33,9 @@ public class CashSessionController {
             @NotNull @PositiveOrZero @Digits(integer = 5, fraction = 2) BigDecimal openingAmount) {
     }
 
-    /** Escribe 0 en {@code unregisteredSales} si todo lo vendido sin la app se anotó. */
+    /** El efectivo y cada producto de {@code products-to-count}, con 0 si no queda ninguno. */
     public record Closing(@NotNull @PositiveOrZero @Digits(integer = 5, fraction = 2) BigDecimal countedAmount,
-            @NotNull @PositiveOrZero @Digits(integer = 5, fraction = 2) BigDecimal unregisteredSales,
-            @Size(max = 200) String note) {
+            @NotNull @Size(max = 500) List<@NotNull @Valid CountedProduct> products, @Size(max = 200) String note) {
     }
 
     private final CashSessionService cajas;
@@ -60,6 +61,12 @@ public class CashSessionController {
         return cajas.get(id);
     }
 
+    /** Lo que hay que contar para cerrarla. No dice cuántas unidades se esperan: así se cuentan de verdad. */
+    @GetMapping("/{id}/products-to-count")
+    public List<ProductToCountRow> productsToCount(@PathVariable UUID id) {
+        return cajas.productsToCount(id);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CashSessionSummary open(@Valid @RequestBody Opening datos) {
@@ -68,6 +75,6 @@ public class CashSessionController {
 
     @PostMapping("/{id}/close")
     public CashSessionSummary close(@PathVariable UUID id, @Valid @RequestBody Closing datos) {
-        return cajas.close(id, datos.countedAmount(), datos.unregisteredSales(), datos.note());
+        return cajas.close(id, datos.countedAmount(), datos.products(), datos.note());
     }
 }

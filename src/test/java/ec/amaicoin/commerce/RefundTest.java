@@ -62,7 +62,7 @@ class RefundTest extends StoreTest {
     }
 
     private void anular() throws Exception {
-        enviar("/api/vendor/orders/{id}/cancel", "{\"reason\":\"ADMIN\"}").andExpect(status().isOk());
+        enviar("/api/admin/orders/{id}/cancel", "{\"reason\":\"ADMIN\"}").andExpect(status().isOk());
     }
 
     private ResultActions devolver(String metodo) throws Exception {

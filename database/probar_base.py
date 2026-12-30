@@ -193,6 +193,17 @@ class Tienda:
         return ADMIN.uno("SELECT id FROM fn_open_cash_session(%s, 0)", self.turno)
 
 
+def conteo(caja, **distinto):
+    """Lo que un vendedor honrado escribe al cerrar: cada producto con las unidades que hay. Con {id del producto: unidades}, otra cosa."""
+    unidades = {str(p): n for p, n in conexion(DUENO).execute(
+        "SELECT f.product_id, f.units FROM cash_sessions c CROSS JOIN LATERAL fn_cart_physical_units(c.cart_id) f WHERE c.id = %s", (caja,)).fetchall()}
+    return json.dumps([{"product_id": p, "units": n} for p, n in (unidades | distinto).items()])
+
+
+def cerrar(caja, contado, nota=None, quien=None, con=None, productos=None):
+    return (quien or ADMIN).uno("SELECT id FROM fn_close_cash_session(%s, %s, %s::jsonb, %s)", caja, contado, productos or conteo(caja), nota, con=con)
+
+
 def estudiante(correo=None, nombre="Ana Prueba", casilla=True, monedas=None):
     unico = uuid.uuid4().hex
     nuevo = Quien(PUERTA.uno("SELECT user_id FROM fn_auth_google_login(%s, %s, TRUE, %s)", unico,
@@ -1564,7 +1575,7 @@ def _():
     premio = dueno("SELECT id FROM user_rewards WHERE user_id = %s", eva.id)
     retiro = pedir(eva, corta, lineas=[{"product_id": str(corta.producto), "quantity": 1, "reward_id": str(premio)}])
     for contado in (None, -1):
-        rechaza("AP013", lambda: ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, %s, 0)", caja, contado), f"cerrar la caja con {contado}")
+        rechaza("AP013", lambda: cerrar(caja, contado), f"cerrar la caja con {contado}")
     sin_reglas(
         "UPDATE cash_sessions SET app_cash_amount = 0, direct_sales_amount = 0, counted_amount = 0, closed_by = opened_by, closed_at = now() WHERE id = %s", caja
     )
@@ -1755,11 +1766,12 @@ def _():
     for vuelta in range(8):
         otra, alguien = Tienda(5), estudiante()
         caja = otra.caja()
+        productos = conteo(caja)
 
-        def cierre(i, c, otra=otra, alguien=alguien, caja=caja):
+        def cierre(i, c, otra=otra, alguien=alguien, caja=caja, productos=productos):
             if i:
                 return pedir(alguien, otra, con=c[COMUN])
-            return ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 0, 0)", caja, con=c[PANEL])
+            return cerrar(caja, 0, con=c[PANEL], productos=productos)
 
         salidas = a_la_vez(2, cierre)
         mal = dueno(
@@ -1873,15 +1885,17 @@ def _():
     ADMIN.filas("UPDATE products SET members_only = TRUE WHERE id = %s", especial)
     rechaza("AP007", lambda: vender(1, especial), "vender algo que es solo para miembros")
     rechaza("AP007", lambda: vender(1, digital("Corazones", "DIGITAL_HEART", digital_amount=3, game_code="parejas")), "vender algo digital en el carrito")
-    igual(float(ADMIN.uno("SELECT registered_sales_amount FROM vw_cash_sessions WHERE cash_session_id = %s", caja)), 2.0, "la caja la suma una vez")
+    igual(float(ADMIN.uno("SELECT direct_sales_amount FROM vw_cash_sessions WHERE cash_session_id = %s", caja)), 2.0, "la caja la suma una vez")
     rechaza("AP013", lambda: cobra.uno("SELECT id FROM fn_void_direct_sale(%s, ' ')", ventas[0]), "anularla sin decir por qué")
     cobra.uno("SELECT id FROM fn_void_direct_sale(%s, 'Se equivocó')", ventas[0])
     igual(otra.stock(), antes, "anularla devuelve el producto")
     rechaza("AP001", lambda: cobra.uno("SELECT id FROM fn_void_direct_sale(%s, 'Otra vez')", ventas[0]), "anularla dos veces")
 
+    productos = conteo(caja)
+
     def cerrando(i, c):
         if i == 0:
-            return ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 10, 0, 'Prueba')", caja, con=c[PANEL])
+            return cerrar(caja, 10, "Prueba", con=c[PANEL], productos=productos)
         return vender(1, con=c[COMUN])
 
     salidas = a_la_vez(8, cerrando)
@@ -3048,10 +3062,10 @@ def _():
     directas = lambda: float(sum(f["amount_usd"] for f in reporte("flujo_dinero") if f["concept"] == "VENTA_DIRECTA"))
     habia, costo = directas(), float(reporte("rentabilidad_mensual")[0]["direct_cost_usd"])
     ADMIN.uno("SELECT id FROM fn_register_direct_sale(%s, %s::jsonb, 'una')", caja, json.dumps([{"product_id": str(tienda.producto), "quantity": 2}]))
-    ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 9, 3)", caja)  # 4 del Pase, 2 registradas y 3 declaradas
+    cerrar(caja, 6)                                                      # 4 del Pase y 2 de la venta directa
     igual(
         (directas() - habia, round(float(reporte("rentabilidad_mensual")[0]["direct_cost_usd"]) - costo, 2)),
-        (5.0, 0.8),
+        (2.0, 0.8),
         "ventas sin la app en el flujo y su costo en la rentabilidad",
     )
     caro = digital("Corazones regalados", "DIGITAL_HEART", "0.01", digital_amount=50, game_code="parejas")
@@ -3655,19 +3669,19 @@ def _():
     vencido = pedir(eva, tienda, "DEUNA")
     validar(vencido)
     sin_reglas("UPDATE orders SET pickup_until = now() - interval '1 minute' WHERE id = %s", vencido)
-    rechaza("AP012", lambda: vende.uno("SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", vencido), "anular un pagado vencido")
+    rechaza("AP010", lambda: vende.uno("SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", vencido), "anular un pagado vencido")
     igual(eva.uno("SELECT count(*) FROM user_pass_progress WHERE user_id <> %s", eva.id), 0, "averiguar el Pase de otros")
 
     # Cerrar la caja.
-    rechaza(("AP012", "AP010"), lambda: vende.uno("SELECT id FROM fn_close_cash_session(%s, 0, 0)", caja), "un vendedor la cierra antes de terminar el turno")
+    rechaza(("AP012", "AP010"), lambda: cerrar(caja, 0, quien=vende), "un vendedor la cierra antes de terminar el turno")
     sola = Tienda(5)
     caja = sola.caja()
-    rechaza("AP013", lambda: ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 3, 0)", caja), "cerrar con una diferencia y sin nota")
-    ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 3, 0, 'Sobraron tres')", caja)
+    rechaza("AP013", lambda: cerrar(caja, 3), "cerrar con una diferencia y sin nota")
+    cerrar(caja, 3, "Sobraron tres")
     igual(
         ADMIN.fila("SELECT difference::float, note FROM vw_cash_sessions WHERE cash_session_id = %s", caja), (3.0, "Sobraron tres"), "guarda la diferencia y su nota"
     )
-    rechaza("AP001", lambda: ADMIN.uno("SELECT id FROM fn_close_cash_session(%s, 3, 0)", caja), "cerrarla dos veces")
+    rechaza("AP001", lambda: cerrar(caja, 3), "cerrarla dos veces")
 
 
 @seccion("Lo que faltaba de las monedas y los juegos (CP-25, CP-28, CP-41, CP-42, CP-47, CP-76, CP-100)")
@@ -4690,9 +4704,9 @@ def _():
     igual(dueno("SELECT o.free_cancel_until = (o.service_date + s.start_time) AT TIME ZONE fn_app_tz() FROM orders o JOIN schedules s ON s.id = o.schedule_id"
                 " WHERE o.id = %s", futuro), True, "antes del turno, hasta que empiece")
     anular(ana, futuro)
-    del_vendedor, vende = pedir(ana, tienda), vendedor(tienda.carrito)
-    pasar_gracia(del_vendedor)
-    vende.uno("SELECT status FROM fn_cancel_order(%s, 'OUT_OF_STOCK')", del_vendedor)
+    sin_producto = pedir(ana, tienda)
+    pasar_gracia(sin_producto)
+    ADMIN.uno("SELECT status FROM fn_cancel_order(%s, 'OUT_OF_STOCK')", sin_producto)
     del_admin = pedir(ana, tienda)
     pasar_gracia(del_admin)
     ADMIN.uno("SELECT status FROM fn_cancel_order(%s, 'ADMIN')", del_admin)
@@ -4951,7 +4965,7 @@ def _():
     ver("ciérrala" in rechaza("AP012", lambda: vender("tarde"), "vender hoy en la caja de hace una semana"), "el mensaje dice qué hacer")
     igual(len(vender("hoy")), 1, "reintentar la que ya se registró responde igual")
     igual(TAREAS.uno(abiertas, "Carrito olvidado"), HOY - timedelta(days=7), "la tarea la encuentra")
-    vende.uno("SELECT id FROM fn_close_cash_session(%s, 1, 0)", olvidada)
+    cerrar(olvidada, 1, quien=vende)
     igual(TAREAS.uno(abiertas, "Carrito olvidado"), None, "al cerrarla deja de avisar")
     rechaza("42501", lambda: ana.filas("SELECT * FROM fn_admin_forgotten_cash_sessions()"), "un estudiante")
 
@@ -5247,9 +5261,9 @@ def _():
     enviar_captura(ana, primero)
     igual(estado(apartar(ana, tienda)), "PENDING_VERIFICATION", "al enviar una captura puede apartar otro")
     # Anularlo uno mismo es lo mismo que dejarlo vencer. Si lo anula el personal o llega la captura tarde, no cuenta.
-    eva, vende = con_compra(Tienda(2)), vendedor(tienda.carrito)
+    eva = con_compra(Tienda(2))
     eva.uno("SELECT fn_cancel_order(%s)", apartar(eva, tienda))
-    vende.uno("SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", apartar(eva, tienda))
+    ADMIN.uno("SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", apartar(eva, tienda))
     tarde = apartar(eva, tienda)
     rechaza("AP003", lambda: apartar(eva, tienda), "uno anulado por ella y otro por pagar")
     soltar(tarde)
@@ -5504,6 +5518,81 @@ def _():
     guarda.franja(HOY, vecino)
     igual(vendedor(vecino).uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", pagado, codigo_de(pagado)), "DELIVERED",
           "lo retira en otro carrito y otro turno")
+
+
+@seccion("Un vendedor no anula (CP-220)")
+def _():
+    # Cobraba uno en efectivo, lo anulaba y se quedaba con el dinero: la caja cuadraba y nada lo decía.
+    tienda = Tienda(30)
+    vende = vendedor(tienda.carrito)
+    caja = tienda.caja()
+    ana, eva = estudiante(), con_compra(tienda, monedas=5)
+    pagado = pedir(eva, tienda, "DEUNA")
+    validar(pagado)
+    suyos = [pedir(ana, tienda, cantidad=3), pagado, pedir(eva, tienda, "STORE_COIN"), pedir(Quien(), tienda, "DEUNA")]
+    for pedido in suyos:
+        for motivo_ in ("CUSTOMER_REQUEST", "OUT_OF_STOCK", "ADMIN"):
+            texto = rechaza("AP010", lambda: vende.uno("SELECT fn_cancel_order(%s, %s::cancel_reason_enum)", pedido, motivo_), f"el vendedor anula con {motivo_}")
+    ver("Un vendedor no anula" in texto, "el mensaje dice quién puede")
+    igual([estado(p) for p in suyos], ["PENDING_CASH", "VERIFIED", "VERIFIED", "PENDING_VERIFICATION"], "todos siguen igual")
+    # Si lo cobra y no lo entrega en el sistema, no pasa inadvertido: al estudiante le sale una falta y a la caja le sobra el dinero.
+    rechaza("AP012", lambda: cerrar(caja, 0), "cerrar con ese pedido sin resolver")
+    vencer(suyos[0])
+    igual((estado(suyos[0]), faltas(ana)), ("ABANDONED", 1), "el estudiante recibe una falta que no merece, y reclama")
+    igual(ana.uno("SELECT status::text FROM fn_cancel_order(%s)", pedir(ana, tienda)), "CANCELLED", "el cliente sí anula el suyo")
+    igual(ADMIN.uno("SELECT status::text FROM fn_cancel_order(%s, 'OUT_OF_STOCK')", pagado), "CANCELLED", "y el administrador, si no hay producto")
+
+
+@seccion("Contar los productos al cerrar la caja (CP-221)")
+def _():
+    tienda = Tienda(20)
+    jugo, agotado = tienda.nuevo_producto(10, nombre="Jugo"), tienda.nuevo_producto(0, nombre="Pan")
+    vende, caja = vendedor(tienda.carrito), tienda.caja()
+    agua = str(tienda.producto)
+    # Lo apartado y no entregado ya salió del stock, pero sigue en el carrito: hay que contarlo.
+    eva = estudiante(monedas=5)
+    guardado = pedir(eva, tienda, "STORE_COIN", 2)
+    igual(tienda.stock(), 18, "el pedido bajó el stock")
+    igual({str(p): n for p, n in conexion(DUENO).execute("SELECT product_id, units FROM fn_cart_physical_units(%s)", (tienda.carrito,)).fetchall()},
+          {agua: 20, str(jugo): 10, str(agotado): 0}, "lo que debe haber en el carrito")
+    hoja = vende.filas("SELECT * FROM fn_stock_to_count(%s)", caja)
+    igual([f[1] for f in hoja], ["Agua", "Jugo", "Pan"], "la lista para contar")
+    igual(len(hoja[0]), 3, "no dice cuántos se esperan")
+    rechaza("42501", lambda: vende.filas("SELECT * FROM fn_cart_physical_units(%s)", tienda.carrito), "averiguarlo antes de contar")
+    rechaza("AP010", lambda: vendedor(Tienda(1).carrito).filas("SELECT * FROM fn_stock_to_count(%s)", caja), "la lista de otro carrito")
+    rechaza("AP010", lambda: eva.filas("SELECT * FROM fn_stock_to_count(%s)", caja), "un estudiante")
+
+    todo = lambda **otro: conteo(caja, **otro)
+    for texto, productos in (("sin contar", "null"), ("con otra cosa", "{}"), ("sin las unidades", json.dumps([{"product_id": agua}])),
+                             ("con unidades negativas", todo(**{agua: -1})), ("con demasiadas", todo(**{agua: 10000}))):
+        rechaza("AP013", lambda: cerrar(caja, 0, productos=productos), f"cerrar {texto}")
+    rechaza("AP007", lambda: cerrar(caja, 0, productos=todo(**{str(Tienda(1).producto): 1})), "un producto de otro carrito")
+    rechaza("AP007", lambda: cerrar(caja, 0, productos=json.dumps(json.loads(todo()) * 2)), "cada producto dos veces")
+    texto = rechaza("AP013", lambda: cerrar(caja, 0, productos=json.dumps([{"product_id": agua, "units": 20}])), "contar solo uno")
+    ver("Falta contar: Jugo, Pan" in texto, "dice cuáles faltan, no cuántos hay")
+    igual(dueno("SELECT count(*) FROM stock_counts WHERE cash_session_id = %s", caja), 0, "nada quedó a medias")
+
+    # Vendió 3 aguas y 1 jugo sin registrar y no lo dijo: el dinero cuadra, los productos no.
+    igual(len(vende.filas("SELECT * FROM fn_register_direct_sale(%s, %s::jsonb, 'legal')", caja, json.dumps([{"product_id": agua, "quantity": 4}]))), 1, "una venta sí registrada")
+    sin_reglas("UPDATE cash_sessions SET service_date = service_date - 7 WHERE id = %s", caja)     # su turno ya terminó
+    cerrar(caja, 4, quien=vende, productos=todo(**{agua: 13, str(jugo): 9}))
+    igual(sorted(ADMIN.filas("SELECT product_name, expected_units, counted_units, difference, difference_amount::float, stock_now, counted_by_name"
+                             " FROM vw_admin_stock_counts WHERE cash_session_id = %s", caja)),
+          [("Agua", 16, 13, -3, -3.0, 14, "Vende Prueba"), ("Jugo", 10, 9, -1, -1.0, 10, "Vende Prueba"), ("Pan", 0, 0, 0, 0.0, 0, "Vende Prueba")],
+          "el administrador ve qué falta, cuánto dinero es y quién contó")
+    igual(float(ADMIN.uno("SELECT difference FROM vw_cash_sessions WHERE cash_session_id = %s", caja)), 0.0, "aunque el dinero cuadre")
+    igual(vende.uno("SELECT count(*) FROM stock_counts"), 0, "quien contó no ve cuánto se esperaba")
+    igual(tienda.stock(), 14, "el conteo no cambia el stock: lo decide el administrador")
+    ADMIN.uno("SELECT fn_inventory_adjust(%s, %s, -3, 'ADJUSTMENT', 'Faltaban en el conteo')", tienda.carrito, tienda.producto)
+    igual((tienda.stock(), dueno("SELECT units FROM fn_cart_physical_units(%s) WHERE product_id = %s", tienda.carrito, agua)), (11, 13), "y con el ajuste cuadra")
+    rechaza("AP002", lambda: dueno("UPDATE stock_counts SET counted_units = 16 WHERE cash_session_id = %s RETURNING id", caja), "arreglar un conteo después")
+    rechaza("AP002", lambda: dueno("DELETE FROM stock_counts WHERE cash_session_id = %s RETURNING id", caja), "borrarlo")
+    igual(entregar(tienda, guardado), "DELIVERED", "lo guardado se entrega igual")
+    igual(dueno("SELECT units FROM fn_cart_physical_units(%s) WHERE product_id = %s", tienda.carrito, agua), 11, "y sale de la cuenta al entregarse")
+
+    vacia = ADMIN.uno("INSERT INTO carts (name) VALUES ('Sin productos') RETURNING id")
+    sin_nada = ADMIN.uno("SELECT id FROM fn_open_cash_session(%s, 0)", tienda.franja(HOY, vacia))
+    ver(cerrar(sin_nada, 0, productos="[]") == sin_nada, "un carrito sin productos se cierra sin contar nada")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

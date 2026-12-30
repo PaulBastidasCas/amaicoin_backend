@@ -66,9 +66,9 @@ WITH sales AS (
            -SUM(amount) FILTER (WHERE reason = 'EXPIRED') AS expired
       FROM coin_ledger GROUP BY 1
 ), direct AS (
-    SELECT fn_month_start(cs.service_date) AS month, SUM(cs.direct_sales_amount) AS direct_sales, SUM(d.revenue) AS registered, SUM(d.cost) AS cost
+    SELECT fn_month_start(cs.service_date) AS month, SUM(cs.direct_sales_amount) AS direct_sales, SUM(d.cost) AS cost
       FROM cash_sessions cs
-     CROSS JOIN LATERAL (SELECT COALESCE(SUM(line_total), 0) AS revenue, COALESCE(SUM(quantity * unit_cost), 0) AS cost
+     CROSS JOIN LATERAL (SELECT COALESCE(SUM(quantity * unit_cost), 0) AS cost
                            FROM direct_sales WHERE cash_session_id = cs.id AND voided_at IS NULL) d
      WHERE cs.closed_at IS NOT NULL GROUP BY 1
 ), months AS (
@@ -80,7 +80,7 @@ SELECT m.month,
        COALESCE(s.pass_sold, 0)        AS pass_sold_usd,
        COALESCE(s.cost_of_goods, 0)    AS cost_of_goods_usd,
        COALESCE(s.goods_money, 0) + COALESCE(s.goods_store_coin, 0) + COALESCE(s.pass_sold, 0)
-           - COALESCE(s.cost_of_goods, 0) + COALESCE(d.registered - d.cost, 0) AS gross_margin_usd,
+           - COALESCE(s.cost_of_goods, 0) + COALESCE(d.direct_sales - d.cost, 0) AS gross_margin_usd,
        COALESCE(s.lines_without_cost, 0) AS lines_without_cost,
        COALESCE(c.issued, 0)           AS store_coin_issued,
        COALESCE(c.game_issued, 0)      AS store_coin_game_issued,
@@ -88,7 +88,6 @@ SELECT m.month,
        COALESCE(c.spent, 0)            AS store_coin_spent,
        COALESCE(c.expired, 0)          AS store_coin_expired,
        COALESCE(d.direct_sales, 0)     AS direct_sales_usd,
-       COALESCE(d.registered, 0)       AS direct_registered_usd,          -- de ellas, las registradas producto por producto
        COALESCE(d.cost, 0)             AS direct_cost_usd,
        COALESCE(s.goods_money, 0) + COALESCE(s.pass_money, 0) + COALESCE(d.direct_sales, 0) AS net_cash_usd,
        COALESCE(s.digital_money, 0)    AS digital_sold_money_usd          -- ya incluido en goods_sold_money_usd

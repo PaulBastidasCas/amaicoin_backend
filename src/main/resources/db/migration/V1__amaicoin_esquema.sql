@@ -2146,7 +2146,7 @@ CREATE TABLE carts (
 );
 COMMENT ON COLUMN carts.version IS 'Versión para el bloqueo optimista: sube con cada cambio';
 
--- Vendedores asignados a cada carrito: un vendedor solo ve, despacha, anula y paga
+-- Vendedores asignados a cada carrito: un vendedor solo ve, despacha y cobra
 -- lo de sus carritos.
 CREATE TABLE cart_staff (
     id         UUID PRIMARY KEY DEFAULT fn_new_id(),
@@ -2273,7 +2273,7 @@ CREATE TABLE cash_sessions (
     opened_by           UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     opened_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     app_cash_amount     NUMERIC(10, 2) CHECK (app_cash_amount >= 0),       -- pedidos de la app cobrados en efectivo
-    direct_sales_amount NUMERIC(10, 2) CHECK (direct_sales_amount >= 0 AND direct_sales_amount <> 'NaN'),   -- ventas sin la app: las registradas y las que solo se declararon
+    direct_sales_amount NUMERIC(10, 2) CHECK (direct_sales_amount >= 0 AND direct_sales_amount <> 'NaN'),   -- ventas sin la app, registradas producto por producto
     counted_amount      NUMERIC(10, 2) CHECK (counted_amount >= 0 AND counted_amount <> 'NaN'),        -- lo que se contó al cerrar
     difference          NUMERIC(10, 2) GENERATED ALWAYS AS
                         (counted_amount - opening_amount - app_cash_amount - direct_sales_amount) STORED,
@@ -2645,6 +2645,21 @@ CREATE TABLE direct_sales (
 
     CONSTRAINT uq_direct_sale_request UNIQUE (cash_session_id, request_key, product_id),
     CONSTRAINT chk_direct_sale_void CHECK (num_nonnulls(voided_by, voided_at, void_note) IN (0, 3))
+);
+
+-- Lo que el vendedor contó en el carrito al cerrar cada caja, producto por producto. Es lo único que descubre una venta que nadie
+-- registró: el dinero cuadra, pero falta el producto. No cambia el stock: eso lo decide el administrador.
+CREATE TABLE stock_counts (
+    id              UUID PRIMARY KEY DEFAULT fn_new_id(),
+    cash_session_id UUID NOT NULL REFERENCES cash_sessions(id) ON DELETE RESTRICT,
+    product_id      UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+    expected_units  INT NOT NULL CHECK (expected_units >= 0),          -- lo disponible y lo apartado que sigue en el carrito
+    counted_units   INT NOT NULL CHECK (counted_units BETWEEN 0 AND 9999),
+    difference      INT GENERATED ALWAYS AS (counted_units - expected_units) STORED,
+    unit_price      NUMERIC(8, 2) NOT NULL,                            -- el del catálogo en ese momento, para saber cuánto dinero falta
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    CONSTRAINT uq_stock_count UNIQUE (cash_session_id, product_id)
 );
 
 -- Movimientos de inventario (ledger del stock).
@@ -4153,7 +4168,7 @@ DECLARE
     v_pending boolean := OLD.status IN ('PENDING_VERIFICATION', 'PENDING_CASH');
     v_final   boolean := OLD.status IN ('DELIVERED', 'CANCELLED', 'ABANDONED');
     v_actor   uuid    := fn_app_user_id();
-    v_staff   boolean;
+    v_admin   boolean;
     -- Una captura que llega cuando el apartado ya venció: el pedido no revive, pero el pago queda por revisar.
     v_late    boolean := OLD.status = 'CANCELLED' AND OLD.payment_method = 'DEUNA' AND OLD.receipt_sha256 IS NULL AND NEW.receipt_sha256 IS NOT NULL;
     v_retry   boolean := fn_receipt_can_change(OLD) AND NEW.status = OLD.status AND NEW.receipt_retry_until IS NULL;     -- usa su segundo intento
@@ -4287,12 +4302,11 @@ BEGIN
             RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Indica el motivo de anulación (cancel_reason)';
         END IF;
         NEW.cancelled_by := v_actor;                 -- NULL = plazo vencido (tarea programada)
-        v_staff := fn_user_has_role(NEW.cancelled_by, 'VENDOR', 'ADMIN');
-        IF NEW.cancel_reason = 'INVALID_RECEIPT'
-           AND (OLD.payment_method <> 'DEUNA' OR NOT fn_user_has_role(NEW.cancelled_by, 'ADMIN')) THEN
+        v_admin := fn_user_has_role(NEW.cancelled_by, 'ADMIN');
+        IF NEW.cancel_reason = 'INVALID_RECEIPT' AND (OLD.payment_method <> 'DEUNA' OR NOT v_admin) THEN
             RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Solo un administrador rechaza comprobantes DeUna';
         END IF;
-        IF NEW.cancelled_by IS NOT NULL AND NOT v_staff THEN
+        IF NEW.cancelled_by IS NOT NULL AND NOT v_admin THEN
             IF NEW.cancelled_by IS DISTINCT FROM NEW.user_id THEN
                 RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'No autorizado para anular este pedido';
             END IF;
@@ -5615,10 +5629,11 @@ BEGIN
     RETURN fn_order_ticket(o.id);
 END $$;
 
--- Anular: el estudiante su pedido (si no transfirió), el vendedor los de sus carritos (cualquier
--- fecha) y el administrador todos. Motivos del vendedor: OUT_OF_STOCK y CUSTOMER_REQUEST. Solo
--- del administrador: ADMIN, INVALID_RECEIPT, NO_SERVICE y UNCLAIMED (un DeUna pagado con el
--- plazo vencido). NOT_VERIFIED_IN_TIME y NOT_PAID los pone el sistema. Vencido el plazo de retiro, solo el
+-- Anular: el estudiante su pedido (si no transfirió) y el administrador todos. El vendedor, ninguno: podía cobrar uno en efectivo,
+-- anularlo y quedarse con el dinero, y la caja cuadraba (RF-PED-03.12). Pedirle el código del cliente no lo impediría, porque el cliente
+-- se lo muestra para recibir su compra. Si cobra y no lo entrega en el sistema, al estudiante le sale una falta y reclama.
+-- Motivos del estudiante: CUSTOMER_REQUEST. Del administrador, además: OUT_OF_STOCK, ADMIN, INVALID_RECEIPT, NO_SERVICE y UNCLAIMED (un
+-- DeUna pagado con el plazo vencido). NOT_VERIFIED_IN_TIME y NOT_PAID los pone el sistema. Vencido el plazo de retiro, solo el
 -- administrador anula: si no, bastaría anular antes de la revisión de cada 5 minutos para
 -- esquivar la falta.
 -- El estudiante anula también lo que apartó por DeUna y todavía no pagó; y en efectivo, con el turno empezado, cuenta como una falta.
@@ -5634,14 +5649,16 @@ DECLARE
     v_overdue boolean;                       -- venció su plazo de retiro
 BEGIN
     SELECT * INTO o FROM orders WHERE id = p_order_id FOR UPDATE;
-    IF NOT FOUND OR v_actor IS NULL OR NOT (o.user_id IS NOT DISTINCT FROM v_actor OR COALESCE(fn_app_operates_cart(o.cart_id), FALSE)) THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'No puedes anular este pedido';
+    IF NOT FOUND OR v_actor IS NULL OR NOT (o.user_id IS NOT DISTINCT FROM v_actor OR v_admin) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010',
+            MESSAGE = CASE WHEN fn_app_is_staff() THEN 'Un vendedor no anula pedidos: lo hace el cliente desde su teléfono, o un administrador'
+                           ELSE 'No puedes anular este pedido' END;
     END IF;
     PERFORM fn_assert_self(v_actor);                         -- una cuenta inactiva no opera (AP003)
     IF o.status IN ('DELIVERED', 'CANCELLED', 'ABANDONED') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s ya está cerrado (%s)', o.order_code, o.status);
     END IF;
-    IF p_reason IN ('NOT_VERIFIED_IN_TIME', 'NOT_PAID') OR (NOT v_admin AND p_reason NOT IN ('CUSTOMER_REQUEST', 'OUT_OF_STOCK')) THEN
+    IF p_reason IN ('NOT_VERIFIED_IN_TIME', 'NOT_PAID') OR (NOT v_admin AND p_reason <> 'CUSTOMER_REQUEST') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = format('No puedes anular con el motivo %s', p_reason);
     END IF;
     IF p_reason = 'INVALID_RECEIPT' AND o.status = 'PENDING_VERIFICATION' THEN
@@ -6077,10 +6094,75 @@ BEGIN
     RETURN d;
 END $$;
 
--- Cerrar: al terminar el turno y sin pedidos por cobrar dentro de su tolerancia. La base
--- suma lo cobrado por la app y las ventas directas registradas; p_direct_sales es lo vendido sin
--- registrar (obligatorio: 0 si nada). Una diferencia exige una nota. No se vuelve a abrir.
-CREATE FUNCTION fn_close_cash_session(p_session_id uuid, p_counted_amount numeric, p_direct_sales numeric, p_note text DEFAULT NULL)
+-- Cuántas unidades de cada producto deben estar físicamente en un carrito: las disponibles y las de los pedidos que todavía no se
+-- entregan, que ya salieron del stock pero siguen ahí. INTERNA: el vendedor no debe saberlo antes de contar.
+CREATE FUNCTION fn_cart_physical_units(p_cart_id uuid) RETURNS TABLE (product_id uuid, units int)
+LANGUAGE plpgsql STABLE AS $$
+#variable_conflict use_column
+BEGIN
+    RETURN QUERY
+    SELECT ci.product_id, ci.stock + COALESCE(r.units, 0)
+      FROM cart_inventory ci
+      LEFT JOIN (SELECT oi.product_id, SUM(oi.quantity)::int AS units
+                   FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id
+                  WHERE o.cart_id = p_cart_id AND o.status IN ('PENDING_VERIFICATION', 'PENDING_CASH', 'VERIFIED') AND p.type = 'PHYSICAL'
+                  GROUP BY oi.product_id) r ON r.product_id = ci.product_id
+     WHERE ci.cart_id = p_cart_id;
+END $$;
+
+-- Lo que hay que contar para cerrar esa caja: los productos activos del carrito y los que aún guarda. No dice cuántos se esperan.
+CREATE FUNCTION fn_stock_to_count(p_session_id uuid) RETURNS TABLE (product_id uuid, product_name varchar, image_url text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+#variable_conflict use_column
+DECLARE v_cart uuid := (SELECT cart_id FROM cash_sessions WHERE id = p_session_id);
+BEGIN
+    PERFORM fn_assert_actor_role('VENDOR', 'ADMIN');
+    IF v_cart IS NULL OR NOT fn_app_operates_cart(v_cart) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Esa caja no es de tu carrito';
+    END IF;
+    RETURN QUERY
+    SELECT p.id, p.name, p.image_url
+      FROM fn_cart_physical_units(v_cart) f JOIN products p ON p.id = f.product_id
+     WHERE p.is_active OR f.units > 0 ORDER BY p.name, p.id;
+END $$;
+
+-- Guarda el conteo de los productos: [{"product_id": "...", "units": 7}]. Van todos los de fn_stock_to_count, con 0 si no queda ninguno.
+-- Una diferencia no impide cerrar ni se le dice a quien contó: la ve el administrador (vw_admin_stock_counts). INTERNA.
+CREATE FUNCTION fn_record_stock_count(c cash_sessions, p_counts jsonb) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_missing text;
+BEGIN
+    IF COALESCE(jsonb_typeof(p_counts), '') <> 'array' OR jsonb_array_length(p_counts) > 500 THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Cuenta los productos que quedan en el carrito antes de cerrar';
+    END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_counts) e
+                WHERE (e ->> 'units') IS NULL OR (e ->> 'units')::int NOT BETWEEN 0 AND 9999) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escribe cuántas unidades contaste de cada producto (0 si no queda ninguna)';
+    END IF;
+    IF (SELECT count(*) <> count(DISTINCT (e ->> 'product_id')::uuid) FROM jsonb_array_elements(p_counts) e)
+       OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_counts) e
+                   WHERE NOT EXISTS (SELECT 1 FROM cart_inventory ci WHERE ci.cart_id = c.cart_id AND ci.product_id = (e ->> 'product_id')::uuid)) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El conteo lleva una sola vez cada producto de ese carrito';
+    END IF;
+    SELECT string_agg(s.product_name, ', ' ORDER BY s.product_name) INTO v_missing FROM fn_stock_to_count(c.id) s
+     WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p_counts) e WHERE (e ->> 'product_id')::uuid = s.product_id);
+    IF v_missing IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = format('Falta contar: %s', left(v_missing, 200));
+    END IF;
+    INSERT INTO stock_counts (cash_session_id, product_id, expected_units, counted_units, unit_price)
+    SELECT c.id, f.product_id, f.units, (e ->> 'units')::int, p.price
+      FROM jsonb_array_elements(p_counts) e
+      JOIN fn_cart_physical_units(c.cart_id) f ON f.product_id = (e ->> 'product_id')::uuid
+      JOIN products p ON p.id = f.product_id;
+END $$;
+CREATE TRIGGER trg_stock_counts_immutable
+    BEFORE UPDATE OR DELETE ON stock_counts
+    FOR EACH ROW EXECUTE FUNCTION fn_forbid_modification();
+
+-- Cerrar: al terminar el turno y sin pedidos por cobrar dentro de su tolerancia. La base suma lo cobrado por la app y las ventas
+-- directas; ya no se declara un monto «sin registrar», que no bajaba el stock. Una diferencia de dinero exige una nota. Pide además
+-- contar los productos (RF-TUR-02.10). No se vuelve a abrir.
+CREATE FUNCTION fn_close_cash_session(p_session_id uuid, p_counted_amount numeric, p_counts jsonb, p_note text DEFAULT NULL)
 RETURNS cash_sessions
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE c cash_sessions%ROWTYPE; v_app numeric; v_direct numeric; v_end timestamptz; v_actor uuid := fn_assert_actor_role('VENDOR', 'ADMIN');
@@ -6092,8 +6174,8 @@ BEGIN
     IF c.closed_at IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = 'Esa caja ya se cerró';
     END IF;
-    IF p_counted_amount IS NULL OR p_counted_amount NOT BETWEEN 0 AND 99999 OR p_direct_sales IS NULL OR p_direct_sales NOT BETWEEN 0 AND 99999 THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escribe cuánto efectivo contaste y cuánto vendiste sin registrar (0 si nada)';
+    IF p_counted_amount IS NULL OR p_counted_amount NOT BETWEEN 0 AND 99999 THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escribe cuánto efectivo contaste (0 si no hay)';
     END IF;
     SELECT (c.service_date + end_time) AT TIME ZONE fn_app_tz() INTO v_end FROM schedules WHERE id = c.schedule_id;
     IF v_end > now() AND NOT fn_user_has_role(v_actor, 'ADMIN') THEN
@@ -6107,12 +6189,13 @@ BEGIN
     END IF;
     SELECT COALESCE(SUM(total_amount), 0) INTO v_app FROM orders
      WHERE schedule_id = c.schedule_id AND service_date = c.service_date AND payment_method = 'CASH' AND status = 'DELIVERED';
-    SELECT COALESCE(SUM(line_total), 0) + p_direct_sales INTO v_direct FROM direct_sales WHERE cash_session_id = c.id AND voided_at IS NULL;
+    SELECT COALESCE(SUM(line_total), 0) INTO v_direct FROM direct_sales WHERE cash_session_id = c.id AND voided_at IS NULL;
     IF p_counted_amount - c.opening_amount - v_app - v_direct <> 0 AND NULLIF(trim(p_note), '') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP013',
             MESSAGE = format('La caja no cuadra: se esperaban %s USD. Explica la diferencia en una nota',
                              c.opening_amount + v_app + v_direct);
     END IF;
+    PERFORM fn_record_stock_count(c, p_counts);
     UPDATE cash_sessions
        SET app_cash_amount = v_app, direct_sales_amount = v_direct, counted_amount = p_counted_amount,
            note = NULLIF(trim(p_note), ''), closed_by = v_actor, closed_at = now()
@@ -8807,7 +8890,6 @@ SELECT cs.id AS cash_session_id, cs.service_date AS business_date, cs.cart_id, c
        CASE WHEN cs.closed_at IS NULL THEN 'ABIERTA' ELSE 'CERRADA' END AS status,
        cs.opening_amount, x.app_cash AS app_cash_amount, x.app_orders AS app_cash_orders,
        COALESCE(cs.direct_sales_amount, d.registered) AS direct_sales_amount,
-       d.registered AS registered_sales_amount,                                  -- de ellas, las anotadas producto por producto
        cs.opening_amount + x.app_cash + COALESCE(cs.direct_sales_amount, d.registered) AS expected_amount,
        cs.counted_amount, cs.difference, cs.note,
        ou.full_name AS opened_by_name, cs.opened_at, cu.full_name AS closed_by_name, cs.closed_at
@@ -8823,6 +8905,21 @@ SELECT cs.id AS cash_session_id, cs.service_date AS business_date, cs.cart_id, c
   CROSS JOIN LATERAL (SELECT COALESCE(SUM(ds.line_total), 0) AS registered FROM direct_sales ds
                        WHERE ds.cash_session_id = cs.id AND ds.voided_at IS NULL) d
  WHERE fn_app_operates_cart(cs.cart_id);
+
+-- 15.16.1 Lo que se contó en cada cierre y lo que debía haber (ADMIN). Una diferencia negativa es producto que falta: se vendió sin
+--         registrar, se dañó o se contó mal. stock_now es lo disponible ahora: si se corrige, con fn_inventory_adjust.
+CREATE VIEW vw_admin_stock_counts AS
+SELECT k.id AS count_id, k.cash_session_id, cs.service_date AS business_date, cs.cart_id, c.name AS cart_name, l.name AS location_name,
+       s.slot_name, k.product_id, p.name AS product_name, k.expected_units, k.counted_units, k.difference,
+       k.difference * k.unit_price AS difference_amount, ci.stock AS stock_now, u.full_name AS counted_by_name, k.created_at AS counted_at
+  FROM stock_counts k
+  JOIN cash_sessions cs ON cs.id = k.cash_session_id
+  JOIN schedules s ON s.id = cs.schedule_id
+  JOIN carts c ON c.id = cs.cart_id
+  JOIN locations l ON l.id = s.location_id
+  JOIN products p ON p.id = k.product_id
+  JOIN cart_inventory ci ON ci.cart_id = cs.cart_id AND ci.product_id = k.product_id
+  JOIN users u ON u.id = cs.closed_by;
 
 -- 15.17 Inventario con alerta de reposición.
 CREATE VIEW vw_inventory_status AS
@@ -9061,6 +9158,7 @@ CREATE INDEX idx_user_pass_reward         ON user_pass_rewards (reward_id);
 CREATE INDEX idx_cart_staff_user          ON cart_staff (user_id);
 CREATE INDEX idx_users_referred_by        ON users (referred_by, referral_rewarded_at) WHERE referred_by IS NOT NULL;
 CREATE INDEX idx_orders_user_open         ON orders (user_id) WHERE status IN ('PENDING_VERIFICATION', 'PENDING_CASH', 'VERIFIED');
+CREATE INDEX idx_stock_counts_difference  ON stock_counts (created_at) WHERE difference <> 0;   -- lo que mira el ADMIN
 CREATE INDEX idx_cash_sessions_cart       ON cash_sessions (cart_id, service_date);
 CREATE INDEX idx_auth_tokens_user_purpose ON auth_tokens (user_id, purpose, created_at);
 CREATE INDEX idx_auth_tokens_verify_created ON auth_tokens (created_at) WHERE purpose = 'EMAIL_VERIFY';
@@ -9375,6 +9473,7 @@ COMMENT ON TABLE ranking_results IS 'Podio de cada cierre de ranking (por compra
 COMMENT ON TABLE roulette_spins IS 'Todos los giros de la ruleta (gratis y extra) con su resultado. Un índice único permite un giro gratis por usuario y día local. API fn_spin_roulette.';
 COMMENT ON TABLE service_exceptions IS 'Días o turnos sin atención (feriados, suspensiones). Escritura: JPA (INSERT y DELETE, ADMIN), auditada. Al insertarla se anula el efectivo de ese turno sin penalizar y se amplía lo pagado (igual que al cambiar o desactivar una franja, un carrito o una escuela).';
 COMMENT ON TABLE cash_sessions IS 'Caja de cada turno: apertura, ventas y conteo al cerrar. Cerrada es inmutable. API fn_open_cash_session y fn_close_cash_session.';
+COMMENT ON TABLE stock_counts IS 'Conteo de los productos del carrito al cerrar cada caja: lo esperado, lo contado y la diferencia. Inmutable; solo lo lee el ADMIN. API fn_stock_to_count y fn_close_cash_session.';
 COMMENT ON TABLE direct_sales IS 'Ventas en el carrito sin pedido, producto por producto: bajan el stock y cuadran la caja. API fn_register_direct_sale y fn_void_direct_sale.';
 COMMENT ON TABLE carts IS 'Carritos de venta. Escritura: JPA (ADMIN).';
 COMMENT ON TABLE code_redemptions IS 'Quién canjeó cada código físico (uno por usuario y código). API fn_redeem_code.';
@@ -9470,6 +9569,7 @@ COMMENT ON COLUMN user_game_stats.base_character_id IS 'Personaje inicial que ti
 COMMENT ON COLUMN user_game_stats.character_changes IS 'Cambios entre personajes iniciales ya hechos: los primeros character_free_changes son gratis.';
 COMMENT ON COLUMN products.members_only IS 'Solo lo compran quienes tienen el Pase AmaiCoin vigente al pedir.';
 
+COMMENT ON VIEW vw_admin_stock_counts IS 'ADMIN: lo contado en cada cierre de caja frente a lo que debía haber, con quién contó y cuánto dinero representa la diferencia.';
 COMMENT ON VIEW vw_cash_sessions IS 'Vendedor (sus carritos) y ADMIN: cajas por turno con lo esperado, lo contado y la diferencia.';
 COMMENT ON VIEW vw_admin_unclaimed_orders IS 'ADMIN: pedidos pagados por DeUna que nadie retiró dentro del plazo; el producto sigue guardado.';
 COMMENT ON VIEW vw_reward_history IS 'Estudiante (los suyos) y ADMIN: todos los premios recibidos, leídos de los libros. Filtra por user_id: así usa sus índices.';

@@ -435,9 +435,14 @@ public class DbApi {
                 .with("p_opening_amount", openingAmount).one(jdbc, (fila, n) -> fila.getObject("id", UUID.class));
     }
 
-    public void closeCashSession(UUID sessionId, BigDecimal counted, BigDecimal unregisteredSales, String note) {
+    /** @param countsJson las unidades que hay de cada producto que dio {@link #productsToCount} */
+    public void closeCashSession(UUID sessionId, BigDecimal counted, String countsJson, String note) {
         DbCall.of("fn_close_cash_session").with("p_session_id", sessionId).with("p_counted_amount", counted)
-                .with("p_direct_sales", unregisteredSales).withOptional("p_note", note).run(jdbc);
+                .withCast("p_counts", "jsonb", countsJson).withOptional("p_note", note).run(jdbc);
+    }
+
+    public List<ProductToCountRow> productsToCount(UUID sessionId) {
+        return DbCall.of("fn_stock_to_count").with("p_session_id", sessionId).list(jdbc, ProductToCountRow.class);
     }
 
     public void registerDirectSale(UUID sessionId, String itemsJson, String requestKey) {

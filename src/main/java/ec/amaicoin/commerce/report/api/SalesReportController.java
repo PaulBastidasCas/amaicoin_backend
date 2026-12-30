@@ -2,6 +2,7 @@ package ec.amaicoin.commerce.report.api;
 
 import ec.amaicoin.commerce.report.application.OrderAudit;
 import ec.amaicoin.commerce.report.application.SalesReportService;
+import ec.amaicoin.commerce.report.application.StockDifference;
 import ec.amaicoin.commerce.report.infrastructure.ProductSales;
 import ec.amaicoin.commerce.report.infrastructure.StatusChange;
 import ec.amaicoin.domain.view.commerce.RealRevenueRow;
@@ -54,6 +55,15 @@ public class SalesReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return ventas.revenue(from, to);
+    }
+
+    /** Los productos que faltaron o sobraron al cerrar cada caja, con quién los contó. */
+    @GetMapping("/stock-differences")
+    public PageResponse<StockDifference> stockDifferences(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        return ventas.stockDifferences(from, to, PageResponse.request(page, size));
     }
 
     /** De los últimos días. Fuera de rango usa el valor permitido más cercano. */

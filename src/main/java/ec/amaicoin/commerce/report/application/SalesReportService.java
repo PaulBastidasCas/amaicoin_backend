@@ -8,6 +8,7 @@ import ec.amaicoin.db.api.DbApi;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.repository.commerce.AdminOrdersAuditRepository;
 import ec.amaicoin.domain.repository.commerce.AdminRealRevenueRepository;
+import ec.amaicoin.domain.repository.commerce.AdminStockCountsRepository;
 import ec.amaicoin.domain.view.commerce.RealRevenueRow;
 import ec.amaicoin.web.error.ApiException;
 import ec.amaicoin.web.support.DateRange;
@@ -33,14 +34,17 @@ public class SalesReportService {
     private final AdminRealRevenueRepository ingresos;
     private final StatusHistoryReader historial;
     private final ProductSalesReader productos;
+    private final AdminStockCountsRepository conteos;
 
     public SalesReportService(DbApi db, AdminOrdersAuditRepository auditoria, AdminRealRevenueRepository ingresos,
-            StatusHistoryReader historial, ProductSalesReader productos) {
+            StatusHistoryReader historial, ProductSalesReader productos,
+            AdminStockCountsRepository conteos) {
         this.db = db;
         this.auditoria = auditoria;
         this.ingresos = ingresos;
         this.historial = historial;
         this.productos = productos;
+        this.conteos = conteos;
     }
 
     /**
@@ -74,6 +78,13 @@ public class SalesReportService {
     public List<RealRevenueRow> revenue(LocalDate desde, LocalDate hasta) {
         DateRange dias = DateRange.of(desde, hasta, db.today());
         return ingresos.findBetween(dias.from(), dias.to());
+    }
+
+    /** Los productos que no cuadraron al cerrar una caja en esas fechas, y quién los contó (RF-TUR-02.11). */
+    public PageResponse<StockDifference> stockDifferences(LocalDate desde, LocalDate hasta, Pageable pagina) {
+        DateRange dias = DateRange.of(desde, hasta, db.today());
+        return PageResponse.of(conteos.findDifferences(db.midnight(dias.from()), db.midnight(dias.to().plusDays(1)), pagina),
+                StockDifference::of);
     }
 
     public List<ProductSales> products(int dias) {
