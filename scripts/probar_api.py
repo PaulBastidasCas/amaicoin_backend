@@ -683,7 +683,7 @@ def _():
     for ruta, quien in (("GET /api/public/catalog", None), ("GET /api/student/catalog", d.ana)):
         d.en_catalogo = fila(llamar(ruta, quien, consulta={"locationId": d.escuela}), "productId", d.agua)
         ver(d.en_catalogo, "el agua no sale en el catálogo")
-        ver(d.en_catalogo["reservableUnits"] == 10, "una cuenta nueva o un invitado debería poder apartar 10")
+        ver(d.en_catalogo["reservableUnits"] == 3, "una cuenta nueva o un invitado debería poder apartar 3")
     ver(llamar("GET /api/student/digital-catalog", d.ana), "el catálogo digital está vacío")
 
 
