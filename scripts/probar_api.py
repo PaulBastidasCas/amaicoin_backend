@@ -47,6 +47,7 @@ PUERTO_PAGINA = 5173
 CLAVE = "un caballo azul en Otavalo"
 OTRA_CLAVE = "tres llamas verdes en Ibarra"
 PIN_DEL_ADMIN = "482615"
+MEMORIA = 5                  # segundos que el backend recuerda lo público (PUBLIC_CACHE_TTL): un cambio tarda eso en verse sin sesión
 INFORME = Path("target/prueba-api.txt")
 REGISTRO = Path("target/prueba-api-backend.log")
 
@@ -577,7 +578,8 @@ def _():
     for clave, valor in (("deuna_phone", "0991234567"), ("deuna_account_name", "AmaiCoin")):
         llamar("PUT /api/admin/settings/{key}", d.admin, {"value": valor, "previousValue": ""}, key=clave)
         d.correos += 1                                                           # se avisa a los administradores
-    ver(llamar("GET /api/public/config")["deuna"]["phone"] == "0991234567", "no dice a dónde transferir")
+    time.sleep(MEMORIA + 0.5)
+    ver((llamar("GET /api/public/config")["deuna"] or {}).get("phone") == "0991234567", "no dice a dónde transferir")
     error = llamar("GET /api/public/catalog", espera=400, codigo="INVALID_REQUEST")
     ver(error["errors"] == [{"field": "locationId", "message": "es obligatorio"}], "no dice qué dato falta")
 
@@ -1261,7 +1263,7 @@ def compilar():
 def encender(env, jar):
     propio = os.environ | env | {
         "SPRING_PROFILES_ACTIVE": "dev", "SERVER_PORT": str(PUERTO_API), "DB_NAME": BASE, "MAIL_ENABLED": "true",
-        "JWT_TTL": "2h", "SCHEDULER_ENABLED": "false",
+        "JWT_TTL": "2h", "SCHEDULER_ENABLED": "false", "PUBLIC_CACHE_TTL": f"{MEMORIA}s",
         # Todo sale de una sola IP y de pocas cuentas: los límites los prueba «./mvnw verify».
         "RATE_LIMIT_LOGINS": "100000", "RATE_LIMIT_LINKS": "100000", "RATE_LIMIT_GUEST_ORDERS": "100000",
         "RATE_LIMIT_PUBLIC": "100000", "RATE_LIMIT_REQUESTS": "100000", "RATE_LIMIT_CODES": "100000", "RATE_LIMIT_RECEIPTS": "100000"}
