@@ -1,20 +1,19 @@
 -- ============================================================================
---  AMAICOIN V16 · V1: ESQUEMA (secciones 1 a 18 y 20)
---  Archivo generado desde schema_v16.sql, que es la fuente: no lo edites aquí.
+--  AMAICOIN · V1: ESQUEMA (secciones 1 a 18 y 20)
+--  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.
 -- ============================================================================
 
 -- ============================================================================
---  AMAICOIN · ESQUEMA V16, revisión 1 (PostgreSQL 15 o superior; probado en PostgreSQL 15 a 19)
+--  AMAICOIN · ESQUEMA (PostgreSQL 15 o superior; probado en PostgreSQL 15 a 18)
 -- ============================================================================
---  AmaiCoin (amai = dulce, en japonés) es el nombre definitivo del sistema; hasta la V10 se
---  llamó Malvavisco. Primera versión que se instala: no hay datos previos que migrar.
+--  AmaiCoin (amai = dulce, en japonés). Es la primera versión que se instala: no hay datos previos que migrar.
 --  Tienda con pre-pedidos para carritos que venden a la entrada y a la salida de escuelas, juego y una sola moneda.
 --
 --  QUÉ HACE LA BASE Y QUÉ HACE JAVA
 --    Base: restricciones, stock, dinero, pedidos, premios, credenciales y qué filas ve
 --          cada quien (RLS). No confía en que el backend no tenga errores.
 --    Java: sesiones, correos, avatar, reportes, simulador, guardarraíles e indicadores
---          (consultas_reportes_v16.sql) y las tareas programadas.
+--          (consultas_reportes.sql) y las tareas programadas.
 --
 --  REGLAS QUE NO SE NEGOCIAN
 --    · Dinero, pedidos y premios solo cambian por funciones; la aplicación no tiene
@@ -31,12 +30,18 @@
 --      pagan solo con TC y tienen su propio precio en TC.
 --    · Lo pagado con dinero se devuelve en dinero; lo pagado con TC vuelve en TC.
 --    · Invitado: solo transferencia DeUna, sin cédula ni otro dato personal. Retira con
---      el QR o con un código secreto que la base genera.
+--      el QR o con un código secreto que la base genera. Ve las promociones y los productos especiales; para
+--      comprarlos crea una cuenta.
+--    · Con cuenta: efectivo, transferencia DeUna o TiendaCoin.
+--    · Transferir va en dos pasos: primero se aparta el pedido (10 minutos) y después se transfiere y se envía la
+--      captura. La que llega tarde no revive el pedido, pero deja la devolución por revisar.
+--    · Nadie vacía un producto: hay topes para quien no ha pagado, para las cuentas nuevas y los invitados, y una
+--      persona lleva hasta el 60 % de lo que queda (sección 9.5.1).
 --    · Lo pagado y no retirado se guarda hasta el último turno del siguiente día de clases y se
 --      entrega en cualquier carrito de esa escuela. Después lo resuelve un administrador.
 --    · Lo no pagado (efectivo) se libera 5 minutos después del turno y se penaliza:
 --      1 aviso, 2 suspende el efectivo 30 días, 3 bloquea la cuenta. Vencido el plazo, ni el
---      estudiante ni el vendedor lo anulan: así nadie esquiva la falta.
+--      estudiante ni el vendedor lo anulan: así nadie esquiva la falta. Anularlo con el turno empezado también cuenta.
 --    · El premio por referido lo activa solo la primera compra con dinero del invitado.
 --    · Un solo orden de bloqueo para todo (sección 8.6): sin interbloqueos.
 --    · Cada turno abre y cierra su caja; sin caja abierta no se cobra en efectivo. Si nadie la
@@ -57,7 +62,8 @@
 --      nuevos se venden como cualquier ítem de avatar, y ponerse uno comprado no cuesta.
 --    · Cada juego (games) tiene tres niveles (game_levels): fácil, medio y difícil. Cada nivel fija su
 --      duración, los corazones de la ronda, el puntaje creíble y el premio, que nunca baja al subir. Diez
---      victorias seguidas abren el siguiente. Encima rigen dos topes comunes: partidas y TC por día.
+--      victorias seguidas abren el siguiente. Encima rigen tres topes comunes: partidas por día, TC por día y, en 30
+--      días, el 5 % de lo que el estudiante compró con dinero: sin comprar se juega, pero no se ganan monedas.
 --    · Cada domingo a las 00:00 todos vuelven al nivel fácil y empieza el ranking de juegos de la semana.
 --    · Corazones y vidas son lo mismo. Son de cada juego: los gratis vuelven cada día a las 00:00; los
 --      extra se compran o se ganan, no vencen y se gastan después. Una ronda se juega con los del nivel
@@ -80,7 +86,9 @@
 --    · La contraseña se define al abrir el enlace del correo, nunca al registrarse: quien registra un correo
 --      ajeno no deja ninguna clave puesta.
 --    · Tres contraseñas malas bloquean por un rato que crece (5, 10, 20, 40 y 60 minutos). El PIN, de 4 a 6
---      dígitos, se bloquea hasta definir otro con el enlace del correo.
+--      dígitos, se bloquea hasta definir otro con el enlace del correo; el de un ADMIN, 15 minutos.
+--    · El PIN y el ingreso reciente valen solo para la sesión que los confirmó. Un ADMIN necesita los dos para lo
+--      que mueve dinero o da permisos.
 --    · Una sesión dura como mucho 90 días desde el ingreso, por más que se renueve.
 --    · Sin reglamento publicado (con su hash) no hay monedas, Pase, ruleta ni juego: el ADMIN lo
 --      publica con fn_publish_legal_document.
@@ -104,16 +112,18 @@
 --    AP007 pedido/producto inconsistente      AP018 falta el PIN, confirmarlo o volver a ingresar
 --    AP008 stock insuficiente                 AP019 contraseña o PIN bloqueados
 --    AP009 ruleta: giro no disponible         AP020 token o sesión inválidos
---    AP010 actor no autorizado
---    AP011 premio o edición no disponible
+--    AP010 actor no autorizado                AP021 falta confirmar un número que no coincide
+--    AP011 premio o edición no disponible     AP022 eso solo se compra con una cuenta
 --    42501 (de PostgreSQL) permiso denegado: la aplicación intentó escribir fuera de la API
 --
 --  Tareas programadas (hora de Ecuador; Java las llama sin actor):
+--    cada minuto     CALL sp_expire_receipt_holds();    -- apartados sin captura
 --    cada 5 min      CALL sp_close_finished_shifts();   -- pedidos con plazo vencido y
 --                                                       -- partidas abandonadas
 --    diario 00:10    CALL sp_expire_rewards();
 --    diario 00:20    CALL sp_expire_inactive_coins();   -- TC, 180 días sin actividad
---    diario 03:00    CALL sp_purge_security_data();     -- intentos, enlaces y sesiones viejos
+--    diario 03:00    fn_purge_security_data() y fn_purge_unverified_accounts(), por lotes   -- intentos, enlaces,
+--                                                       -- sesiones viejas y cuentas sin confirmar
 --    lunes 00:05     CALL sp_close_ranking('WEEKLY_POINTS');
 --    domingo 00:30   CALL sp_close_ranking('WEEKLY_GAME');      -- un podio por cada juego; los tres
 --                                                       -- cierres recuperan periodos pendientes
@@ -125,7 +135,8 @@
 --  Qué usuario usa el backend: amaicoin_backend_admin si el JWT es de un ADMIN, si la ruta es de ingreso
 --  o de cuenta (/api/auth, /api/account) o si es una tarea programada; amaicoin_backend en todo lo demás.
 --
---  El backend declara en cada transacción: SELECT set_config('app.user_id', '<uuid>', true)
+--  El backend declara en cada transacción quién actúa y desde qué sesión:
+--  SELECT set_config('app.user_id', '<uuid>', true), set_config('app.session_id', '<uuid>', true)
 --  (equivale a SET LOCAL; con el pooler de Supabase en modo transacción, nunca un SET de sesión).
 --  Sin ese dato la base trata la petición como anónima: RLS no muestra filas
 --  privadas y las operaciones de dinero responden AP010.
@@ -196,6 +207,11 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN date_trunc('month', p_date::timestam
 -- identificador detiene la operación (22P02): no se trata como una petición anónima.
 CREATE FUNCTION fn_app_user_id() RETURNS uuid
 LANGUAGE sql STABLE PARALLEL SAFE RETURN NULLIF(current_setting('app.user_id', true), '')::uuid;
+
+-- La sesión desde la que actúa: su familia (sid del JWT), que Java declara junto al usuario. Lo que se confirma con el PIN
+-- o con un ingreso reciente vale solo para ella.
+CREATE FUNCTION fn_app_session_id() RETURNS uuid
+LANGUAGE sql STABLE PARALLEL SAFE RETURN NULLIF(current_setting('app.session_id', true), '')::uuid;
 
 -- Cédula ecuatoriana: 10 dígitos, provincia 01-24 o 30, tercer dígito < 6, módulo 10.
 CREATE FUNCTION fn_cedula_ec_valida(p text) RETURNS boolean
@@ -280,10 +296,28 @@ BEGIN
     RETURN pg_has_role(current_user, (SELECT proowner FROM pg_proc WHERE oid = 'public.fn_is_privileged()'::regprocedure), 'MEMBER');
 END $$;
 
+-- Quien se conecta como propietario no tiene sesión y ya puede todo: lo que se confirma por sesión no es para él. INTERNA.
+CREATE FUNCTION fn_is_owner_connection() RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN pg_has_role(session_user, (SELECT proowner FROM pg_proc WHERE oid = 'public.fn_is_owner_connection()'::regprocedure), 'MEMBER');
+END $$;
+
 -- SHA-256 en hexadecimal (64 caracteres). Los tokens de sesión, de desbloqueo
 -- y de verificación solo se guardan así: quien lea la base no puede usarlos.
 CREATE FUNCTION fn_sha256_hex(p text) RETURNS varchar
 LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN encode(digest(p, 'sha256'), 'hex')::varchar;
+
+-- El buzón al que llega un correo: sin lo que sigue a un «+» y, en Gmail, sin puntos.
+CREATE FUNCTION fn_email_key(p_email text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+RETURN (SELECT CASE WHEN d IN ('gmail.com', 'googlemail.com') THEN replace(l, '.', '') || '@gmail.com' ELSE l || '@' || d END
+          FROM (SELECT COALESCE(NULLIF(split_part(split_part(e, '@', 1), '+', 1), ''), split_part(e, '@', 1)) AS l, split_part(e, '@', 2) AS d
+                  FROM (SELECT lower(trim(p_email)) AS e) x) y);
+
+-- Un número de transacción sin mayúsculas, espacios ni guiones: así lo compara uq_orders_deuna_reference.
+CREATE FUNCTION fn_reference_key(p_reference text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN upper(regexp_replace(p_reference, '[^A-Za-z0-9]', '', 'g'));
 
 -- Token aleatorio de 256 bits en base64url (43 caracteres), para enlaces de
 -- correo y refresh tokens. Se devuelve una sola vez y nunca se guarda en claro.
@@ -552,17 +586,17 @@ BEGIN
     IF NEW.key = 'google_allowed_domains' AND lower(replace(NEW.value, ' ', '')) !~ '^([a-z0-9-]+(\.[a-z0-9-]+)+(,|$))*$' THEN
         RAISE EXCEPTION USING ERRCODE = 'AP016', MESSAGE = 'Escribe dominios como utn.edu.ec, separados por comas, o deja el campo vacío';
     END IF;
-    -- Sin arbitraje: el premio por referir no puede superar la mitad de la compra
-    -- mínima que lo activa, contado en dólares (si no, fabricar cuentas daría saldo gratis).
+    -- Sin arbitraje: los dos premios por referido, el de quien invita y el del invitado, no pueden sumar más de
+    -- la mitad de la compra mínima que los activa, en dólares (si no, fabricar cuentas daría saldo gratis).
     IF NEW.key IN ('referral_bonus_tc', 'referral_min_order_usd') THEN
         SELECT value::numeric INTO v_other FROM app_settings
          WHERE key = CASE NEW.key WHEN 'referral_bonus_tc' THEN 'referral_min_order_usd' ELSE 'referral_bonus_tc' END;
         IF v_other IS NOT NULL AND
            (CASE NEW.key WHEN 'referral_bonus_tc' THEN v_num ELSE v_other END)
-           * (SELECT value::numeric FROM app_settings WHERE key = 'store_coin_usd_value')
+           * 2 * (SELECT value::numeric FROM app_settings WHERE key = 'store_coin_usd_value')
            > (CASE NEW.key WHEN 'referral_bonus_tc' THEN v_other ELSE v_num END) / 2 THEN
             RAISE EXCEPTION USING ERRCODE = 'AP016',
-                MESSAGE = 'El premio por referido no puede superar la mitad de la compra mínima que lo activa';
+                MESSAGE = 'Los dos premios por referido juntos no pueden superar la mitad de la compra mínima que los activa';
         END IF;
     END IF;
 
@@ -622,6 +656,29 @@ CREATE TRIGGER trg_app_settings_no_delete
     BEFORE DELETE ON app_settings
     FOR EACH ROW EXECUTE FUNCTION fn_forbid_modification();
 
+-- La PWA muestra estos datos a quien va a transferir (RF-PAG-01.13). El administrador los escribe en el panel; mientras falten
+-- el celular y el QR, la PWA no ofrece ese medio de pago.
+CREATE FUNCTION fn_payment_settings_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.value := trim(NEW.value);
+    IF NEW.key = 'deuna_account_name' AND length(NEW.value) > 120 THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP016', MESSAGE = 'El nombre de la cuenta admite hasta 120 caracteres';
+    END IF;
+    IF NEW.key = 'deuna_phone' AND NEW.value !~ '^(09[0-9]{8})?$' THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP016', MESSAGE = 'Escribe un celular de 10 dígitos, como 0991234567, o deja el campo vacío';
+    END IF;
+    IF NEW.key = 'deuna_qr_url' AND (length(NEW.value) > 500 OR NEW.value !~ '^(https://\S+)?$') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP016', MESSAGE = 'La imagen del QR debe ser una dirección https, o deja el campo vacío';
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_05_payment_settings_guard
+    BEFORE INSERT OR UPDATE ON app_settings
+    FOR EACH ROW WHEN (NEW.key IN ('deuna_account_name', 'deuna_phone', 'deuna_qr_url'))
+    EXECUTE FUNCTION fn_payment_settings_guard();
+
 
 -- ============================================================================
 -- 4. USUARIOS, ESTADÍSTICAS DE JUEGO Y SALDO DE TIENDACOIN
@@ -655,15 +712,21 @@ CREATE TABLE users (
     version                BIGINT NOT NULL DEFAULT 0,
     created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    email_key              VARCHAR(255),         -- el buzón al que llega su correo: no caben dos cuentas en el mismo
 
     CONSTRAINT chk_users_blocked_at CHECK (is_blocked = (blocked_at IS NOT NULL)),
     CONSTRAINT chk_users_referral CHECK ((referred_by IS NULL) = (referred_at IS NULL)
                                          AND referred_by IS DISTINCT FROM id
-                                         AND (referral_rewarded_at IS NULL OR referred_by IS NOT NULL))
+                                         AND (referral_rewarded_at IS NULL OR referred_by IS NOT NULL)),
+    -- Un alias no lleva enlaces ni teléfonos. Es la segunda barrera: Java revisa además las letras y las palabras
+    -- reservadas, y explica qué está mal (PublicName).
+    CONSTRAINT chk_users_display_name CHECK (display_name !~ '[/:@\\<>]|\.\S|(\d\D*){5}')
 );
 CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email));
+CREATE UNIQUE INDEX uq_users_email_key ON users (email_key);
 
 COMMENT ON COLUMN users.display_name IS 'Alias que se muestra en rankings; si es NULL se usa "Nombre I."';
+COMMENT ON COLUMN users.email_key IS 'Buzón al que llega el correo, para no crear dos cuentas con el mismo. Vacío si la cuenta se eliminó o si la regla estaba apagada';
 
 ALTER TABLE app_settings         ADD CONSTRAINT fk_app_settings_user FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE RESTRICT;
 
@@ -957,17 +1020,19 @@ CREATE TABLE user_credentials (
     pin_hash              VARCHAR(255) CHECK (pin_hash ~ '^\{[A-Za-z0-9@_.-]+\}.{20,}$'),
     pin_updated_at        TIMESTAMPTZ,
     pin_failed_count      INT NOT NULL DEFAULT 0 CHECK (pin_failed_count >= 0),
-    pin_locked_at         TIMESTAMPTZ,          -- no se levanta solo: hay que definir otro PIN
+    pin_locked_at         TIMESTAMPTZ,          -- el de un estudiante no se levanta solo; el de un ADMIN, a los admin_pin_lockout_minutes
     step_up_until         TIMESTAMPTZ,          -- PIN confirmado hace poco: habilita operaciones de dinero
     lock_count            INT NOT NULL DEFAULT 0 CHECK (lock_count >= 0),   -- bloqueos históricos (señal de ataque)
     version               BIGINT NOT NULL DEFAULT 0,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    step_up_session       UUID,                 -- la sesión que confirmó el PIN: en otro dispositivo hay que confirmarlo otra vez
 
     CONSTRAINT chk_cred_password CHECK ((password_hash IS NULL) = (password_updated_at IS NULL)),
     CONSTRAINT chk_cred_lock     CHECK (password_locked_until IS NULL OR password_locked_at IS NOT NULL),
     CONSTRAINT chk_cred_pin      CHECK ((pin_hash IS NULL) = (pin_updated_at IS NULL))
 );
+COMMENT ON COLUMN user_credentials.step_up_session IS 'La sesión que confirmó el PIN: en otro dispositivo hay que confirmarlo otra vez';
 
 -- Tokens de un solo uso que viajan por correo. Solo se guarda su SHA-256.
 CREATE TABLE auth_tokens (
@@ -999,9 +1064,11 @@ CREATE TABLE login_attempts (
     ip             INET,
     user_agent     VARCHAR(200),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    session_family_id UUID,        -- la sesión ya abierta desde la que se repitió la contraseña
 
     CONSTRAINT chk_attempt_reason CHECK (success = (failure_reason IS NULL))
 );
+COMMENT ON COLUMN login_attempts.session_family_id IS 'La sesión ya abierta desde la que se repitió la contraseña. Vacío en un ingreso: su sesión lo cita en user_sessions.login_attempt_id';
 
 -- Sesiones: un refresh token rotativo por dispositivo. Solo se guarda su hash.
 -- family_id agrupa las rotaciones de un mismo inicio de sesión: si un token ya
@@ -1084,14 +1151,14 @@ $$;
 -- Trigger genérico de auditoría de datos: guarda solo las columnas que cambiaron,
 -- sin hashes, versiones ni marcas técnicas. De los datos personales registra QUE
 -- cambiaron, nunca su valor ("***"), igual que de un código sin canjear: la bitácora es inmutable y, si los guardara,
--- anonimizar una cuenta no borraría nada.
+-- anonimizar una cuenta no borraría nada. Tampoco registra el buzón del correo ni la sesión que confirmó el PIN.
 CREATE FUNCTION fn_audit_row() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
     v_old  jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END;
     v_new  jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
     v_skip text[] := ARRAY['updated_at', 'updated_by', 'version', 'password_hash', 'pin_hash', 'token_hash', 'refresh_hash',
-                           'step_up_until', 'last_login_at', 'redemptions_count', 'stock'];
+                           'step_up_until', 'step_up_session', 'last_login_at', 'redemptions_count', 'stock', 'email_key'];
     v_pii  text[] := ARRAY['email', 'google_sub', 'full_name', 'display_name', 'cedula'];
     v_chg  jsonb;
     v_row  jsonb := COALESCE(v_new, v_old);
@@ -1196,15 +1263,48 @@ CREATE TRIGGER trg_10_users_guard
     BEFORE UPDATE ON users
     FOR EACH ROW EXECUTE FUNCTION fn_users_guard();
 
+-- Una cuenta por buzón (RF-AUT-01, RF-AUT-03): ana+1@gmail.com y a.na@gmail.com llegan a ana@gmail.com.
+CREATE FUNCTION fn_users_email_key() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND lower(NEW.email) = lower(OLD.email) AND NEW.anonymized_at IS NOT DISTINCT FROM OLD.anonymized_at THEN
+        RETURN NEW;                                      -- es el mismo correo: conserva lo que tenía
+    END IF;
+    NEW.email_key := CASE WHEN NEW.anonymized_at IS NULL AND fn_setting_bool('one_account_per_mailbox') THEN fn_email_key(NEW.email) END;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_05_users_email_key
+    BEFORE INSERT OR UPDATE OF email, anonymized_at ON users
+    FOR EACH ROW EXECUTE FUNCTION fn_users_email_key();
+
+-- La cuenta de ese correo: la que lo tiene escrito igual o, si no hay, la de ese buzón. INTERNA.
+CREATE FUNCTION fn_find_account(p_email text) RETURNS uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+DECLARE v_id uuid;
+BEGIN
+    SELECT id INTO v_id FROM users WHERE lower(email) = lower(trim(p_email));
+    IF NOT FOUND AND fn_setting_bool('one_account_per_mailbox') THEN
+        SELECT id INTO v_id FROM users WHERE email_key = fn_email_key(p_email);
+    END IF;
+    RETURN v_id;
+END $$;
+
 -- 4.2.3 Tokens de un solo uso (INTERNAS) -----------------------------------------
--- ¿El usuario acaba de demostrar quién es? Un ingreso correcto (con ese método, si se indica) en los
--- últimos recent_login_minutes. Renovar la sesión no cuenta: un teléfono abierto no basta.
+-- ¿El usuario acaba de demostrar quién es, y en esta sesión? Un ingreso correcto (con ese método, si se indica) en los
+-- últimos recent_login_minutes: el que abrió esta sesión, o la contraseña escrita desde ella, y la sesión debe seguir
+-- abierta. Renovarla no cuenta: un teléfono abierto no basta. Tampoco el ingreso de la misma persona en otro equipo.
 CREATE FUNCTION fn_auth_recent_login(p_user_id uuid, p_method login_method_enum DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+DECLARE v_session uuid := fn_app_session_id();
 BEGIN
-    RETURN EXISTS (SELECT 1 FROM login_attempts a
+    RETURN EXISTS (SELECT 1 FROM user_sessions s
+                    WHERE s.family_id = v_session AND s.user_id = p_user_id AND s.rotated_at IS NULL AND s.revoked_at IS NULL)
+       AND EXISTS (SELECT 1 FROM login_attempts a
                     WHERE a.user_id = p_user_id AND a.success AND (p_method IS NULL OR a.method = p_method)
-                      AND a.created_at > now() - make_interval(mins => fn_setting_int('recent_login_minutes')));
+                      AND a.created_at > now() - make_interval(mins => fn_setting_int('recent_login_minutes'))
+                      AND (a.session_family_id = v_session
+                           OR a.id IN (SELECT s.login_attempt_id FROM user_sessions s WHERE s.family_id = v_session)));
 END $$;
 
 -- Emite un token y devuelve el valor en claro UNA vez (el backend lo envía por
@@ -1266,7 +1366,7 @@ END $$;
 -- el correo de otro y espere a que el dueño entre con Google).
 -- Google solo responde por un correo si es de Gmail o de Google Workspace (dato hd del ID token). Con
 -- cualquier otro, no une una cuenta que ya existe: devuelve LINK_REQUIRED y el dueño la une con
--- fn_auth_link_google después de entrar con su contraseña.
+-- fn_auth_link_google después de entrar con su contraseña. Al unirla, la cuenta se queda con el correo que Google confirmó.
 -- Devuelve status OK | INACTIVE | DOMAIN | UNVERIFIED | CONFLICT | LINK_REQUIRED.
 CREATE FUNCTION fn_auth_google_login(
     p_google_sub text, p_email text, p_email_verified boolean, p_full_name text,
@@ -1287,7 +1387,7 @@ BEGIN
     END IF;
     -- De a uno por cuenta: un doble toque en el primer ingreso reconoce la cuenta recién creada.
     PERFORM pg_advisory_xact_lock(hashtextextended('login-google:' || trim(p_google_sub), 0));
-    PERFORM pg_advisory_xact_lock(hashtextextended('login-email:' || v_email, 0));
+    PERFORM pg_advisory_xact_lock(hashtextextended('login-email:' || fn_email_key(v_email), 0));
     IF NOT COALESCE(p_email_verified, FALSE) THEN
         v_status := 'UNVERIFIED';
     ELSIF v_domains <> '' AND split_part(v_email, '@', 2) <> ALL (string_to_array(v_domains, ',')) THEN
@@ -1295,7 +1395,7 @@ BEGIN
     ELSE
         SELECT * INTO u FROM users WHERE google_sub = p_google_sub FOR UPDATE;
         IF NOT FOUND THEN
-            SELECT * INTO u FROM users WHERE lower(email) = v_email FOR UPDATE;
+            SELECT * INTO u FROM users WHERE id = fn_find_account(v_email) FOR UPDATE;
             IF FOUND AND u.google_sub IS NOT NULL THEN
                 v_status := 'CONFLICT';              -- ese correo ya está unido a otra cuenta de Google
             ELSIF FOUND AND v_email !~ '@(gmail|googlemail)\.com$' AND NULLIF(trim(p_hosted_domain), '') IS NULL THEN
@@ -1314,7 +1414,7 @@ BEGIN
                                      display_name = NULL
                      WHERE id = u.id;
                 END IF;
-                UPDATE users SET google_sub = p_google_sub, email_verified_at = COALESCE(email_verified_at, now())
+                UPDATE users SET google_sub = p_google_sub, email = v_email, email_verified_at = COALESCE(email_verified_at, now())
                  WHERE id = u.id RETURNING * INTO u;
             ELSE
                 INSERT INTO users (email, google_sub, full_name, email_verified_at)
@@ -1323,7 +1423,7 @@ BEGIN
                 RETURNING * INTO u;
                 v_new := TRUE;
             END IF;
-        ELSIF lower(u.email) <> v_email AND NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = v_email) THEN
+        ELSIF lower(u.email) <> v_email AND COALESCE(fn_find_account(v_email), u.id) = u.id THEN
             UPDATE users SET email = v_email WHERE id = u.id RETURNING * INTO u;   -- cambió su correo en Google
         END IF;
         IF v_status = 'OK' AND (NOT u.is_active OR u.anonymized_at IS NOT NULL) THEN
@@ -1360,7 +1460,7 @@ BEGIN
     IF NOT fn_auth_recent_login(p_user_id, 'PASSWORD') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Escribe otra vez tu contraseña para unir tu cuenta de Google';
     END IF;
-    IF u.google_sub IS NOT NULL OR lower(u.email) <> lower(trim(p_email))
+    IF u.google_sub IS NOT NULL OR fn_email_key(u.email) IS DISTINCT FROM fn_email_key(p_email)
        OR EXISTS (SELECT 1 FROM users WHERE google_sub = v_sub) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Esa cuenta de Google no se puede unir a la tuya';
     END IF;
@@ -1372,8 +1472,8 @@ END $$;
 -- Alta con correo y nombre, sin contraseña (opcional: local_login_enabled). La contraseña la define quien abre
 -- el enlace, con fn_auth_verify_email. Devuelve el token para enviarlo por correo, o NULL si ese correo ya tiene
 -- una cuenta o se llegó al tope por hora: el backend responde lo mismo en todos los casos. Si la cuenta existe y
--- nadie la confirmó, reenvía el enlace y se queda con el último nombre: el primero pudo escribirlo otra persona.
--- El de un vendedor no cambia, porque lo escribió el ADMIN.
+-- nadie la confirmó, reenvía el enlace y se queda con el último correo y el último nombre que se escribieron: el enlace
+-- va a ese correo, y lo primero pudo escribirlo otra persona. El de un vendedor no cambia, porque lo escribió el ADMIN.
 CREATE FUNCTION fn_auth_register_local(p_email text, p_full_name text, p_ip inet DEFAULT NULL)
 RETURNS TABLE (user_id uuid, verify_token text)
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -1383,16 +1483,30 @@ BEGIN
     IF NOT fn_setting_bool('local_login_enabled') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP003', MESSAGE = 'El ingreso con contraseña está desactivado: usa Google';
     END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('login-email:' || COALESCE(v_email, ''), 0));
-    SELECT * INTO u FROM users WHERE lower(email) = v_email;
+    -- Antes de mirar si la cuenta existe: así el aviso no dice nada de ella.
+    IF fn_registration_emails_left() <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP014',
+            MESSAGE = 'Hoy ya se enviaron muchos correos de confirmación: entra con Google o vuelve a intentarlo mañana';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('login-email:' || COALESCE(fn_email_key(v_email), ''), 0));
+    SELECT * INTO u FROM users WHERE id = fn_find_account(v_email);
     IF NOT FOUND THEN
         INSERT INTO users (email, full_name) VALUES (v_email, left(trim(p_full_name), 120)) RETURNING * INTO u;
     ELSIF u.role = 'ADMIN' OR u.email_verified_at IS NOT NULL OR NOT u.is_active THEN
         RETURN QUERY SELECT NULL::uuid, NULL::text; RETURN;
-    ELSIF u.role = 'STUDENT' AND u.full_name <> left(trim(p_full_name), 120) THEN
-        UPDATE users SET full_name = left(trim(p_full_name), 120) WHERE id = u.id;
+    ELSIF u.role = 'STUDENT' AND (u.full_name, u.email) IS DISTINCT FROM (left(trim(p_full_name), 120), v_email) THEN
+        UPDATE users SET full_name = left(trim(p_full_name), 120), email = v_email WHERE id = u.id;
     END IF;
     RETURN QUERY SELECT u.id, fn_auth_issue_token(u.id, 'EMAIL_VERIFY', p_ip);
+END $$;
+
+-- Cuántos correos de confirmación se pueden enviar todavía hoy: el plan del proveedor es uno solo para todos los correos, y
+-- quien lo agota registrando correos ajenos dejaría a los demás sin recuperar su contraseña o su PIN. INTERNA.
+CREATE FUNCTION fn_registration_emails_left() RETURNS int
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    RETURN fn_setting_int('registration_emails_per_day')
+         - (SELECT count(*)::int FROM auth_tokens WHERE purpose = 'EMAIL_VERIFY' AND created_at > now() - interval '24 hours');
 END $$;
 
 -- Guarda una contraseña nueva: sin fallos ni bloqueos. Un ADMIN no tiene contraseña. INTERNA.
@@ -1422,7 +1536,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
 #variable_conflict use_column
 DECLARE u users%ROWTYPE; c user_credentials%ROWTYPE; v_status text;
 BEGIN
-    SELECT * INTO u FROM users WHERE lower(email) = lower(trim(p_email));
+    SELECT * INTO u FROM users WHERE id = fn_find_account(p_email);
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'NO_ACCOUNT', NULL::uuid, NULL::varchar, NULL::int; RETURN;
     END IF;
@@ -1460,7 +1574,7 @@ DECLARE
     v_mins  int;
     v_tok   text;
 BEGIN
-    SELECT id INTO v_uid FROM users WHERE lower(email) = v_email;
+    v_uid := fn_find_account(v_email);
     INSERT INTO login_attempts (user_id, email_hash, method, success, failure_reason, ip, user_agent)
     VALUES (v_uid, fn_sha256_hex(v_email), 'PASSWORD', FALSE, left(COALESCE(p_reason, 'BAD_PASSWORD'), 40),
             p_ip, left(p_user_agent, 200));
@@ -1494,8 +1608,8 @@ BEGIN
     END IF;
 END $$;
 
--- Registra un ingreso correcto con contraseña (el backend ya verificó el hash):
--- reinicia el contador y devuelve el intento con el que se abre la sesión.
+-- Registra un ingreso correcto con contraseña (el backend ya verificó el hash): reinicia el contador, anota desde qué
+-- sesión se repitió, si ya había una, y devuelve el intento con el que se abre la sesión.
 CREATE FUNCTION fn_auth_register_login_success(p_user_id uuid, p_ip inet DEFAULT NULL, p_user_agent text DEFAULT NULL)
 RETURNS TABLE (login_attempt_id bigint, user_role user_role_enum)
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -1516,8 +1630,8 @@ BEGIN
     END IF;
     UPDATE user_credentials SET password_failed_count = 0, password_locked_until = NULL, password_lock_level = 0 WHERE user_id = p_user_id;
     UPDATE users SET last_login_at = now() WHERE id = p_user_id;
-    INSERT INTO login_attempts (user_id, email_hash, method, success, ip, user_agent)
-    VALUES (p_user_id, fn_sha256_hex(lower(u.email)), 'PASSWORD', TRUE, p_ip, left(p_user_agent, 200))
+    INSERT INTO login_attempts (user_id, email_hash, method, success, ip, user_agent, session_family_id)
+    VALUES (p_user_id, fn_sha256_hex(lower(u.email)), 'PASSWORD', TRUE, p_ip, left(p_user_agent, 200), fn_app_session_id())
     RETURNING id INTO v_att;
     RETURN QUERY SELECT v_att, u.role;
 END $$;
@@ -1553,16 +1667,17 @@ LANGUAGE plpgsql SECURITY DEFINER AS $$
 #variable_conflict use_column
 DECLARE u users%ROWTYPE; c user_credentials%ROWTYPE;
 BEGIN
-    SELECT * INTO u FROM users WHERE lower(email) = lower(trim(p_email));
+    SELECT * INTO u FROM users WHERE id = fn_find_account(p_email);
     IF NOT FOUND OR NOT u.is_active OR u.anonymized_at IS NOT NULL THEN
         RETURN QUERY SELECT NULL::uuid, NULL::text; RETURN;
     END IF;
     SELECT * INTO c FROM user_credentials WHERE user_id = u.id;
     IF NOT (CASE p_purpose
                WHEN 'EMAIL_VERIFY'   THEN u.email_verified_at IS NULL AND u.role <> 'ADMIN' AND fn_setting_bool('local_login_enabled')
+                                      AND (u.role <> 'STUDENT' OR fn_registration_emails_left() > 0)
                WHEN 'ACCOUNT_UNLOCK' THEN COALESCE(c.password_locked_until > now(), FALSE)
                WHEN 'PASSWORD_RESET' THEN u.role <> 'ADMIN' AND fn_setting_bool('local_login_enabled')
-               WHEN 'PIN_RESET'      THEN c.pin_hash IS NOT NULL END) THEN
+               WHEN 'PIN_RESET'      THEN c.pin_hash IS NOT NULL AND u.role <> 'ADMIN' END) THEN
         RETURN QUERY SELECT NULL::uuid, NULL::text; RETURN;
     END IF;
     RETURN QUERY SELECT u.id, fn_auth_issue_token(u.id, p_purpose, p_ip);
@@ -1596,12 +1711,11 @@ BEGIN
 END $$;
 
 -- 4.2.6 PIN de la billetera (confirmación reforzada, "step-up") ------------------
--- Pagar con TiendaCoin por encima de wallet_pin_threshold_tc
--- pide confirmar un PIN de 4 a 6 dígitos: protege el saldo si el teléfono queda
--- desbloqueado o prestado. Tres PIN incorrectos bloquean las operaciones de
--- dinero hasta definir otro PIN con el enlace del correo. El hash lo genera el backend. Crear el
--- primero exige haber ingresado hace poco (recent_login_minutes): quien toma un teléfono
--- abierto no puede ponerle un PIN y gastar.
+-- Pagar con TiendaCoin más de wallet_pin_threshold_tc en 24 horas pide confirmar un PIN de 4 a 6 dígitos: protege el
+-- saldo si el teléfono queda desbloqueado o prestado. La confirmación vale solo para la sesión que la hizo. Tres PIN
+-- incorrectos bloquean las operaciones de dinero hasta definir otro con el enlace del correo; el de un ADMIN se bloquea
+-- unos minutos y no se recupera por correo. El hash lo genera el backend. Crear el primero exige haber ingresado hace
+-- poco (recent_login_minutes): quien toma un teléfono abierto no puede ponerle un PIN y gastar.
 CREATE FUNCTION fn_auth_set_pin(p_user_id uuid, p_pin_hash text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE c user_credentials%ROWTYPE;
@@ -1609,7 +1723,7 @@ BEGIN
     PERFORM fn_assert_self(p_user_id);
     SELECT * INTO c FROM user_credentials WHERE user_id = p_user_id FOR UPDATE;
     IF c.pin_hash IS NOT NULL
-       AND (c.step_up_until IS NULL OR c.step_up_until <= now()) THEN
+       AND NOT fn_step_up_active(c) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Confirma tu PIN actual antes de cambiarlo';
     END IF;
     IF c.pin_hash IS NULL AND NOT fn_auth_recent_login(p_user_id) THEN
@@ -1618,7 +1732,8 @@ BEGIN
     INSERT INTO user_credentials (user_id, pin_hash, pin_updated_at)
     VALUES (p_user_id, p_pin_hash, now())
     ON CONFLICT (user_id) DO UPDATE
-       SET pin_hash = EXCLUDED.pin_hash, pin_updated_at = now(), pin_failed_count = 0, pin_locked_at = NULL;
+       SET pin_hash = EXCLUDED.pin_hash, pin_updated_at = now(), pin_failed_count = 0, pin_locked_at = NULL,
+           step_up_until = NULL, step_up_session = NULL;          -- el nuevo también se confirma
     PERFORM fn_audit_security('PIN_SET', p_user_id);
 END $$;
 
@@ -1632,9 +1747,9 @@ BEGIN
     PERFORM fn_assert_self(p_user_id);
     SELECT * INTO c FROM user_credentials WHERE user_id = p_user_id;
     RETURN QUERY SELECT
-        CASE WHEN c.pin_hash IS NULL THEN 'NO_PIN' WHEN c.pin_locked_at IS NOT NULL THEN 'LOCKED' ELSE 'OK' END,
-        CASE WHEN c.pin_locked_at IS NULL THEN c.pin_hash END,
-        GREATEST(fn_setting_int('pin_max_failed_attempts') - COALESCE(c.pin_failed_count, 0), 0);
+        CASE WHEN c.pin_hash IS NULL THEN 'NO_PIN' WHEN fn_pin_locked(c) THEN 'LOCKED' ELSE 'OK' END,
+        CASE WHEN NOT fn_pin_locked(c) THEN c.pin_hash END,
+        GREATEST(fn_setting_int('pin_max_failed_attempts') - CASE WHEN c.pin_locked_at IS NULL OR fn_pin_locked(c) THEN COALESCE(c.pin_failed_count, 0) ELSE 0 END, 0);
 END $$;
 
 CREATE FUNCTION fn_auth_register_pin_failure(p_user_id uuid, p_ip inet DEFAULT NULL)
@@ -1648,19 +1763,22 @@ BEGIN
     IF NOT FOUND OR c.pin_hash IS NULL THEN
         RETURN QUERY SELECT NULL::int, FALSE, NULL::text; RETURN;
     END IF;
-    IF c.pin_locked_at IS NOT NULL THEN
+    IF fn_pin_locked(c) THEN
         RETURN QUERY SELECT 0, TRUE, NULL::text; RETURN;
     END IF;
-    v_count := c.pin_failed_count + 1;
+    v_count := CASE WHEN c.pin_locked_at IS NULL THEN c.pin_failed_count + 1 ELSE 1 END;     -- al vencer un bloqueo se empieza otra vez
     IF v_count >= v_max THEN
         UPDATE user_credentials
            SET pin_failed_count = v_count, pin_locked_at = now(), step_up_until = NULL, lock_count = lock_count + 1
          WHERE user_id = p_user_id;
-        v_tok := fn_auth_issue_token(p_user_id, 'PIN_RESET', p_ip);
+        -- El correo de un ADMIN suele estar abierto en el mismo navegador que el panel: a él no se le envía un enlace.
+        IF NOT fn_user_has_role(p_user_id, 'ADMIN') THEN
+            v_tok := fn_auth_issue_token(p_user_id, 'PIN_RESET', p_ip);
+        END IF;
         PERFORM fn_audit_security('PIN_LOCKED', p_user_id, jsonb_build_object('failures', v_count));
         RETURN QUERY SELECT 0, TRUE, v_tok;
     ELSE
-        UPDATE user_credentials SET pin_failed_count = v_count, step_up_until = NULL
+        UPDATE user_credentials SET pin_failed_count = v_count, pin_locked_at = NULL, step_up_until = NULL
          WHERE user_id = p_user_id;
         RETURN QUERY SELECT v_max - v_count, FALSE, NULL::text;
     END IF;
@@ -1674,13 +1792,14 @@ BEGIN
     PERFORM fn_assert_self(p_user_id);
     SELECT * INTO c FROM user_credentials WHERE user_id = p_user_id FOR UPDATE;
     IF NOT FOUND OR c.pin_hash IS NULL THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Primero crea el PIN de tu billetera';
+        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Primero crea tu PIN';
     END IF;
-    IF c.pin_locked_at IS NOT NULL THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP019', MESSAGE = 'Tu PIN está bloqueado: usa el enlace que enviamos a tu correo';
+    PERFORM fn_assert_pin_unlocked(c);
+    IF fn_app_session_id() IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Ingresa otra vez para confirmar tu PIN';
     END IF;
     v_until := now() + make_interval(mins => fn_setting_int('wallet_step_up_minutes'));
-    UPDATE user_credentials SET pin_failed_count = 0, pin_locked_at = NULL, step_up_until = v_until
+    UPDATE user_credentials SET pin_failed_count = 0, pin_locked_at = NULL, step_up_until = v_until, step_up_session = fn_app_session_id()
      WHERE user_id = p_user_id;
     RETURN v_until;
 END $$;
@@ -1690,11 +1809,38 @@ CREATE FUNCTION fn_auth_reset_pin(p_token text, p_new_hash text) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_user uuid := fn_auth_consume_token(p_token, 'PIN_RESET');
 BEGIN
+    IF EXISTS (SELECT 1 FROM users WHERE id = v_user AND role = 'ADMIN') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'El PIN de un administrador lo quita otro administrador';
+    END IF;
     UPDATE user_credentials
        SET pin_hash = p_new_hash, pin_updated_at = now(), pin_failed_count = 0, pin_locked_at = NULL, step_up_until = NULL
      WHERE user_id = v_user;
     PERFORM fn_audit_security('PIN_RESET', v_user, jsonb_build_object('via', 'EMAIL'));
     RETURN v_user;
+END $$;
+
+-- El PIN confirmado hace poco, y desde esta sesión. INTERNA.
+CREATE FUNCTION fn_step_up_active(c user_credentials) RETURNS boolean
+LANGUAGE sql STABLE RETURN COALESCE(c.step_up_until > now() AND c.step_up_session = fn_app_session_id(), FALSE);
+
+-- El de un estudiante se bloquea hasta que define otro con el enlace de su correo; el de un ADMIN, unos minutos. INTERNA.
+CREATE FUNCTION fn_pin_locked(c user_credentials) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN c.pin_locked_at IS NOT NULL
+       AND (c.pin_locked_at > now() - make_interval(mins => fn_setting_int('admin_pin_lockout_minutes'))
+            OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'ADMIN'));
+END $$;
+
+CREATE FUNCTION fn_assert_pin_unlocked(c user_credentials) RETURNS void
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    IF fn_pin_locked(c) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP019',
+            MESSAGE = CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'ADMIN')
+                THEN format('Tu PIN está bloqueado por intentos fallidos: espera %s minutos o pide a otro administrador que lo desbloquee', fn_setting_int('admin_pin_lockout_minutes'))
+                ELSE 'Tu PIN está bloqueado: usa el enlace que enviamos a tu correo' END;
+    END IF;
 END $$;
 
 -- Exigida por la API monetaria: AP018 si falta el PIN o no se confirmó en los
@@ -1710,13 +1856,55 @@ BEGIN
     IF c.pin_hash IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Crea el PIN de tu billetera para pagar montos altos con TiendaCoin';
     END IF;
-    IF c.pin_locked_at IS NOT NULL THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP019', MESSAGE = 'Tu PIN está bloqueado: usa el enlace que enviamos a tu correo';
-    END IF;
-    IF c.step_up_until IS NULL OR c.step_up_until <= now() THEN
+    PERFORM fn_assert_pin_unlocked(c);
+    IF NOT fn_step_up_active(c) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = 'Confirma tu PIN para continuar';
     END IF;
 END $$;
+
+-- ¿Esta sesión ingresó hace poco? Con eso la PWA sabe, ante un AP018, si pedir Google o el PIN.
+CREATE FUNCTION fn_auth_my_recent_login() RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    RETURN fn_auth_recent_login(fn_app_user_id());
+END $$;
+
+-- Lo que puede desviar dinero o dar permisos exige las dos cosas: haber ingresado hace poco en esta sesión y el PIN del
+-- administrador (RF-AUT-02.13). Google no vuelve a pedir la contraseña si su sesión sigue abierta en ese navegador; el PIN
+-- sí hay que saberlo. INTERNA.
+CREATE FUNCTION fn_assert_recent_login(p_action text) RETURNS void
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+DECLARE c user_credentials%ROWTYPE;
+BEGIN
+    IF fn_is_owner_connection() THEN
+        RETURN;
+    END IF;
+    IF NOT fn_auth_recent_login(fn_app_user_id()) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = format('Entra otra vez con Google para %s', p_action);
+    END IF;
+    SELECT * INTO c FROM user_credentials WHERE user_id = fn_app_user_id();
+    IF c.pin_hash IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = format('Crea tu PIN de administrador para %s', p_action);
+    END IF;
+    PERFORM fn_assert_pin_unlocked(c);
+    IF NOT fn_step_up_active(c) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP018', MESSAGE = format('Confirma tu PIN para %s', p_action);
+    END IF;
+END $$;
+
+-- Los parámetros de dinero o de seguridad (is_sensitive), entre ellos la cuenta DeUna que recibe los pagos: cambiarla desvía
+-- el dinero de todos. Va después de trg_10, que revisa quién es, el rango y si el parámetro está bloqueado.
+CREATE FUNCTION fn_sensitive_settings_recent_login() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    PERFORM fn_assert_recent_login('cambiar este parámetro');
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_20_sensitive_settings_recent_login
+    BEFORE UPDATE ON app_settings
+    FOR EACH ROW WHEN (NEW.is_sensitive AND NEW.value IS DISTINCT FROM OLD.value)
+    EXECUTE FUNCTION fn_sensitive_settings_recent_login();
 
 -- 4.2.7 Sesiones con refresh token rotativo (las escribe Java con JPA) ------------
 -- La renovación llega sin usuario: solo trae la cookie. Esta función entrega la
@@ -1788,12 +1976,14 @@ CREATE TRIGGER trg_10_user_sessions_guard
     FOR EACH ROW EXECUTE FUNCTION fn_user_sessions_guard();
 
 -- 4.2.8 Administración de cuentas (solo ADMIN) ------------------------------------
+-- Dar permisos exige el ingreso reciente y el PIN (fn_assert_recent_login).
 CREATE FUNCTION fn_admin_create_user(p_email text, p_full_name text, p_role user_role_enum DEFAULT 'VENDOR')
 RETURNS users
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_u users%ROWTYPE;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('crear una cuenta del personal');
     INSERT INTO users (role, email, full_name) VALUES (p_role, lower(trim(p_email)), trim(p_full_name))
     RETURNING * INTO v_u;
     PERFORM fn_audit_security('USER_CREATED', v_u.id, jsonb_build_object('role', p_role));
@@ -1805,6 +1995,7 @@ LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_u users%ROWTYPE;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('cambiar el rol de una cuenta');
     PERFORM fn_lock_accounts(ARRAY[p_user_id]);             -- puede recibir sus prendas iniciales (8.6)
     UPDATE users SET role = p_role WHERE id = p_user_id RETURNING * INTO v_u;
     IF NOT FOUND THEN
@@ -1813,11 +2004,15 @@ BEGIN
     RETURN v_u;
 END $$;
 
+-- También volver a activar a alguien del personal: un administrador anterior recuperaría su acceso.
 CREATE FUNCTION fn_admin_set_user_active(p_user_id uuid, p_active boolean) RETURNS users
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_u users%ROWTYPE;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    IF p_active AND EXISTS (SELECT 1 FROM users WHERE id = p_user_id AND role <> 'STUDENT') THEN
+        PERFORM fn_assert_recent_login('activar una cuenta del personal');       -- desactivarla es una urgencia: no espera
+    END IF;
     PERFORM fn_lock_accounts(ARRAY[p_user_id]);             -- puede recibir sus prendas iniciales (8.6)
     UPDATE users SET is_active = p_active WHERE id = p_user_id RETURNING * INTO v_u;
     IF NOT FOUND THEN
@@ -1826,19 +2021,44 @@ BEGIN
     RETURN v_u;
 END $$;
 
--- Desbloqueo manual de contraseña y PIN (p. ej. el estudiante perdió su correo).
+-- Desbloqueo manual de contraseña y PIN (p. ej. el estudiante perdió su correo). Nadie se desbloquea a sí mismo: con el
+-- panel abierto se podría probar PIN tras PIN.
 CREATE FUNCTION fn_admin_unlock_credentials(p_user_id uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    IF p_user_id = fn_app_user_id() THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Tu propio PIN lo desbloquea otro administrador, o se desbloquea solo en unos minutos';
+    END IF;
     UPDATE user_credentials
        SET password_failed_count = 0, password_locked_until = NULL, password_lock_level = 0, pin_failed_count = 0, pin_locked_at = NULL
      WHERE user_id = p_user_id;
     PERFORM fn_audit_security('CREDENTIALS_UNLOCKED', p_user_id, jsonb_build_object('via', 'ADMIN'));
 END $$;
 
+-- El PIN de un ADMIN no se recupera por correo, que suele estar abierto en el mismo navegador. Lo quita otro ADMIN, y el dueño
+-- crea otro. Si hay un solo ADMIN, lo quita el propietario de la base (README, Administrar las cuentas).
+CREATE FUNCTION fn_admin_clear_pin(p_user_id uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    IF NOT fn_is_owner_connection() THEN
+        PERFORM fn_assert_actor_role('ADMIN');
+        IF p_user_id = fn_app_user_id() THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Tu propio PIN lo quita otro administrador; si lo sabes, cámbialo';
+        END IF;
+        PERFORM fn_assert_recent_login('quitar el PIN de otro administrador');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM users WHERE id = p_user_id AND role = 'ADMIN') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Solo se quita el PIN de un administrador: los demás lo recuperan con su correo';
+    END IF;
+    UPDATE user_credentials SET pin_hash = NULL, pin_updated_at = NULL, pin_failed_count = 0, pin_locked_at = NULL,
+           step_up_until = NULL, step_up_session = NULL WHERE user_id = p_user_id;
+    PERFORM fn_audit_security('PIN_CLEARED', p_user_id);
+END $$;
+
 -- Cambio de rol, desactivación o anonimización: se cierran sus sesiones (el JWT
--- con el rol anterior caduca en minutos y el refresh ya no sirve).
+-- con el rol anterior caduca en minutos y el refresh ya no sirve). Al ascender a alguien, su PIN de estudiante no le
+-- sirve como administrador.
 CREATE FUNCTION fn_users_after_update() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
@@ -1847,12 +2067,15 @@ BEGIN
         PERFORM fn_sessions_revoke_user(NEW.id, CASE WHEN NEW.role <> OLD.role THEN 'ROLE_CHANGED'
                                                      ELSE 'ACCOUNT_DISABLED' END);
     END IF;
-    -- Un ADMIN entra solo con Google: al ascender pierde su contraseña y los enlaces que la cambiarían.
+    -- Un ADMIN entra solo con Google: al ascender pierde su contraseña, el PIN que usaba como estudiante
+    -- (el de un ADMIN se crea en su primer ingreso) y los enlaces que los cambiarían.
     IF NEW.role = 'ADMIN' AND OLD.role <> 'ADMIN' THEN
         UPDATE user_credentials SET password_hash = NULL, password_updated_at = NULL, password_failed_count = 0,
-               password_locked_until = NULL, password_lock_level = 0 WHERE user_id = NEW.id AND password_hash IS NOT NULL;
+               password_locked_until = NULL, password_lock_level = 0, pin_hash = NULL, pin_updated_at = NULL, pin_failed_count = 0,
+               pin_locked_at = NULL, step_up_until = NULL, step_up_session = NULL
+         WHERE user_id = NEW.id AND (password_hash IS NOT NULL OR pin_hash IS NOT NULL);
         UPDATE auth_tokens SET revoked_at = now()
-         WHERE user_id = NEW.id AND purpose <> 'PIN_RESET' AND used_at IS NULL AND revoked_at IS NULL;
+         WHERE user_id = NEW.id AND used_at IS NULL AND revoked_at IS NULL;
     END IF;
     -- Quien pasa a ser estudiante, o vuelve a estar activo, recibe lo gratuito que le falte.
     IF NEW.role = 'STUDENT' AND NEW.is_active AND (OLD.role <> 'STUDENT' OR NOT OLD.is_active) THEN
@@ -1883,16 +2106,20 @@ CREATE TABLE locations (
     address    VARCHAR(255),
     is_active  BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version    BIGINT NOT NULL DEFAULT 0   -- sube con cada cambio: quien guarda sobre una vieja recibe 409
 );
+COMMENT ON COLUMN locations.version IS 'Versión para el bloqueo optimista: sube con cada cambio';
 
 CREATE TABLE carts (
     id         UUID PRIMARY KEY DEFAULT fn_new_id(),
     name       VARCHAR(100) NOT NULL,
     is_active  BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version    BIGINT NOT NULL DEFAULT 0   -- sube con cada cambio: quien guarda sobre una vieja recibe 409
 );
+COMMENT ON COLUMN carts.version IS 'Versión para el bloqueo optimista: sube con cada cambio';
 
 -- Vendedores asignados a cada carrito: un vendedor solo ve, despacha, anula y paga
 -- lo de sus carritos.
@@ -1938,6 +2165,7 @@ CREATE TABLE schedules (
     is_active   BOOLEAN NOT NULL DEFAULT TRUE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version     BIGINT NOT NULL DEFAULT 0,   -- sube con cada cambio: quien guarda sobre una vieja recibe 409
 
     CONSTRAINT chk_schedule_times CHECK (end_time > start_time),
     CONSTRAINT uq_schedule_cart_location UNIQUE (id, cart_id, location_id),
@@ -1950,6 +2178,7 @@ CREATE TABLE schedules (
         tsrange(DATE '2000-01-01' + start_time, DATE '2000-01-01' + end_time, '[)') WITH &&
     ) WHERE (is_active)
 );
+COMMENT ON COLUMN schedules.version IS 'Versión para el bloqueo optimista: sube con cada cambio';
 
 -- Días o turnos en que no se atiende (feriados, vacaciones, un carrito que no va). Sin
 -- escuela ni horario, aplica a todos. Los plazos de retiro se saltan estos días.
@@ -2251,6 +2480,15 @@ CREATE TABLE orders (
     version             BIGINT NOT NULL DEFAULT 0,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Transferencia en dos pasos: primero se aparta el pedido y después llega la captura.
+    receipt_due_at        TIMESTAMPTZ,
+    receipt_sent_at       TIMESTAMPTZ,
+    claimed_reference     VARCHAR(40) CHECK (claimed_reference ~ '[A-Za-z0-9]'),
+    free_cancel_until     TIMESTAMPTZ,
+    late_cancelled_at     TIMESTAMPTZ,
+    receipt_retry_until   TIMESTAMPTZ,
+    discarded_receipt_url TEXT,
+    validation_fixed_at   TIMESTAMPTZ,
 
     CONSTRAINT uq_orders_request_key UNIQUE (user_id, request_key),
     CONSTRAINT chk_request_key CHECK (request_key IS NULL OR request_key ~ '^[A-Za-z0-9_.:-]{8,80}$'),
@@ -2269,8 +2507,11 @@ CREATE TABLE orders (
         (payment_method = 'CASH'       AND status IN ('PENDING_CASH', 'DELIVERED', 'CANCELLED', 'ABANDONED'))
      OR (payment_method = 'DEUNA'      AND status <> 'PENDING_CASH')
      OR (payment_method = 'STORE_COIN' AND status IN ('VERIFIED', 'DELIVERED', 'CANCELLED', 'ABANDONED'))),
+    -- Un DeUna tiene su captura o todavía está apartado sin ella (receipt_due_at).
     CONSTRAINT chk_deuna_receipt CHECK (payment_method <> 'DEUNA'
-        OR (receipt_sha256 IS NOT NULL AND (receipt_image_url IS NULL) = (receipt_purged_at IS NOT NULL))),
+        OR (receipt_sha256 IS NOT NULL AND receipt_sent_at IS NOT NULL AND (receipt_image_url IS NULL) = (receipt_purged_at IS NOT NULL))
+        OR (num_nonnulls(receipt_sha256, receipt_image_url, receipt_purged_at, receipt_sent_at, claimed_reference, deuna_reference) = 0
+            AND receipt_due_at IS NOT NULL AND status IN ('PENDING_VERIFICATION', 'CANCELLED'))),
     CONSTRAINT chk_receipt_only_deuna CHECK (payment_method = 'DEUNA'
         OR (receipt_image_url IS NULL AND receipt_sha256 IS NULL AND deuna_reference IS NULL)),
     -- Auditoría obligatoria por estado.
@@ -2294,8 +2535,21 @@ CREATE TABLE orders (
         OR (num_nonnulls(payment_missing_by, payment_missing_at, payment_missing_note) = 3
             AND payment_method = 'DEUNA' AND status = 'CANCELLED' AND validated_at IS NULL)),
     CONSTRAINT chk_fake_receipt CHECK (NOT receipt_is_fake
-        OR (payment_method = 'DEUNA' AND status = 'CANCELLED' AND validated_at IS NULL))
+        OR (payment_method = 'DEUNA' AND status = 'CANCELLED' AND validated_at IS NULL)),
+    CONSTRAINT chk_receipt_steps_only_deuna CHECK (payment_method = 'DEUNA'
+        OR num_nonnulls(receipt_due_at, receipt_sent_at, claimed_reference) = 0),
+    CONSTRAINT chk_receipt_retry CHECK (num_nonnulls(receipt_retry_until, discarded_receipt_url) = 0
+        OR (payment_method = 'DEUNA' AND receipt_sha256 IS NOT NULL)),
+    CONSTRAINT chk_late_cancel CHECK (late_cancelled_at IS NULL OR (status = 'CANCELLED' AND payment_method = 'CASH'))
 );
+COMMENT ON COLUMN orders.receipt_due_at IS 'DeUna: hasta cuándo se aparta el pedido mientras llega la captura. Vacío si nació con ella';
+COMMENT ON COLUMN orders.receipt_sent_at IS 'DeUna: cuándo llegó la captura. Después de cancelled_at: el apartado ya había vencido y hay que devolver el dinero';
+COMMENT ON COLUMN orders.claimed_reference IS 'DeUna: número de transacción que escribió el cliente. El comprobado por el ADMIN es deuna_reference';
+COMMENT ON COLUMN orders.free_cancel_until IS 'Efectivo: hasta cuándo se anula sin falta. El inicio del turno, o cancel_grace_minutes después de pedir si ya había empezado';
+COMMENT ON COLUMN orders.late_cancelled_at IS 'Efectivo: cuándo lo anuló el estudiante, si el turno ya había empezado. Cuenta como un pedido no retirado';
+COMMENT ON COLUMN orders.receipt_retry_until IS 'DeUna: hasta cuándo el cliente puede cambiar su captura. Vacío si ya la cambió. Mientras no pase, el ADMIN no la ve';
+COMMENT ON COLUMN orders.discarded_receipt_url IS 'DeUna: la captura que se cambió, hasta que Cloudinary confirme que la borró';
+COMMENT ON COLUMN orders.validation_fixed_at IS 'DeUna: cuándo corrigió un ADMIN una validación equivocada. El motivo está en audit_log';
 -- La misma transacción escrita con otras mayúsculas, espacios o guiones sigue siendo la misma.
 CREATE UNIQUE INDEX uq_orders_deuna_reference ON orders (upper(regexp_replace(deuna_reference, '[^A-Za-z0-9]', '', 'g')));
 
@@ -2304,6 +2558,18 @@ CREATE UNIQUE INDEX uq_orders_guest_request_key ON orders (request_key) WHERE us
 -- El código secreto no se repite entre los pedidos abiertos.
 CREATE UNIQUE INDEX uq_orders_pickup_code_open ON orders (pickup_code)
     WHERE status IN ('PENDING_VERIFICATION', 'PENDING_CASH', 'VERIFIED');
+
+-- ¿Está apartado y todavía espera su captura? Sigue en PENDING_VERIFICATION: aparta stock y cuenta en los topes como cualquiera
+-- sin pagar. Lo distingue receipt_sha256 vacío, y vence en receipt_due_at, no en pickup_until, que es el plazo para validarlo.
+CREATE FUNCTION fn_awaits_receipt(o orders) RETURNS boolean
+LANGUAGE sql STABLE
+RETURN o.payment_method = 'DEUNA' AND o.status = 'PENDING_VERIFICATION' AND o.receipt_sha256 IS NULL;
+
+-- ¿Se puede cambiar todavía una captura equivocada? Una sola vez y en los primeros minutos, mientras el pedido siga por validar
+-- (RF-PAG-01.21).
+CREATE FUNCTION fn_receipt_can_change(o orders) RETURNS boolean
+LANGUAGE sql STABLE
+RETURN COALESCE(o.status = 'PENDING_VERIFICATION' AND o.receipt_retry_until > now(), FALSE);
 
 CREATE TABLE order_status_history (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -2389,9 +2655,11 @@ CREATE TABLE promotions (
     created_by  UUID REFERENCES users(id) ON DELETE RESTRICT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version     BIGINT NOT NULL DEFAULT 0,   -- sube con cada cambio: quien guarda sobre una vieja recibe 409
 
     CONSTRAINT chk_promotion_window CHECK (ends_at > starts_at)
 );
+COMMENT ON COLUMN promotions.version IS 'Versión para el bloqueo optimista: sube con cada cambio';
 
 CREATE TABLE promotion_products (
     id                 UUID PRIMARY KEY DEFAULT fn_new_id(),
@@ -3230,6 +3498,32 @@ CREATE TRIGGER trg_coin_ledger_immutable
     BEFORE UPDATE OR DELETE ON coin_ledger
     FOR EACH ROW EXECUTE FUNCTION fn_forbid_modification();
 
+-- PIN de la billetera (RF-MON-08.2, RF-AUT-05.7). Cuenta lo gastado en 24 horas, desde que venció la última confirmación del PIN: si
+-- mirara cada pago por separado, bastaría con partirlo en varios. Mientras la confirmación de otra sesión sigue vigente, en
+-- esta cuentan las 24 horas completas. Un pedido anulado no cuenta, porque sus monedas volvieron.
+CREATE FUNCTION fn_coin_ledger_pin_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE c user_credentials%ROWTYPE; v_spent numeric;
+BEGIN
+    SELECT * INTO c FROM user_credentials WHERE user_id = NEW.user_id;
+    IF fn_step_up_active(c) THEN
+        RETURN NEW;                                      -- acaba de confirmarlo
+    END IF;
+    SELECT COALESCE(-SUM(l.amount), 0) INTO v_spent FROM coin_ledger l
+     WHERE l.user_id = NEW.user_id AND l.reason IN ('ORDER_PAYMENT', 'CHARACTER_CHANGE')
+       AND l.created_at > GREATEST(now() - interval '24 hours', CASE WHEN c.step_up_until <= now() THEN c.step_up_until ELSE '-infinity' END)
+       AND NOT EXISTS (SELECT 1 FROM coin_ledger r WHERE r.order_id = l.order_id AND r.reason = 'ORDER_PAYMENT_REFUND');
+    IF v_spent - NEW.amount > fn_setting_numeric('wallet_pin_threshold_tc') THEN
+        PERFORM fn_assert_step_up(NEW.user_id);
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER trg_05_coin_ledger_pin_guard
+    BEFORE INSERT ON coin_ledger
+    FOR EACH ROW WHEN (NEW.reason IN ('ORDER_PAYMENT', 'CHARACTER_CHANGE'))
+    EXECUTE FUNCTION fn_coin_ledger_pin_guard();
+
 CREATE FUNCTION fn_coin_balances_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -3281,11 +3575,30 @@ BEGIN
        AND created_at >= fn_local_midnight(fn_local_today()));
 END $$;
 
+-- Lo que ese estudiante puede ganar todavía jugando, sin pasar del día (game_daily_coin_cap) ni de lo que compra: en
+-- game_coin_spend_days días, los juegos le devuelven hasta game_coin_spend_pct % de lo que retiró pagado con dinero, sin el Pase, igual
+-- que los fragmentos (RF-GAM-06.13, RN-77). Sin compras en ese plazo juega y compite, pero no gana monedas: los juegos premian a quien
+-- compra, y jugar todos los días sin comprar no cuesta nada al negocio.
 CREATE FUNCTION fn_game_coin_cap_left(p_user_id uuid) RETURNS numeric
-LANGUAGE sql STABLE
-RETURN GREATEST(fn_setting_numeric('game_daily_coin_cap') - fn_game_coin_earned_today(p_user_id), 0);
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    v_since timestamptz := now() - make_interval(days => fn_setting_int('game_coin_spend_days'));
+    v_today numeric     := fn_setting_numeric('game_daily_coin_cap') - fn_game_coin_earned_today(p_user_id);
+BEGIN
+    IF v_today <= 0 THEN
+        RETURN 0;
+    END IF;
+    RETURN GREATEST(LEAST(v_today,
+        trunc(fn_usd_to_store_coin((SELECT COALESCE(SUM(oi.line_total), 0)
+                                      FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id
+                                     WHERE o.user_id = p_user_id AND o.status = 'DELIVERED' AND o.payment_method IN ('CASH', 'DEUNA')
+                                       AND o.total_amount > 0 AND o.dispatched_at >= v_since AND p.type <> 'PASS'))
+              * fn_setting_numeric('game_coin_spend_pct') / 100, 6)
+        - (SELECT COALESCE(SUM(c.amount), 0) FROM coin_ledger c
+            WHERE c.user_id = p_user_id AND c.reason = 'GAME_REWARD' AND c.created_at >= v_since)), 0);
+END $$;
 
--- Acredita TC ganado. Con p_apply_daily_cap recorta al tope diario de los juegos
+-- Acredita TC ganado. Con p_apply_daily_cap recorta a lo que todavía puede ganar jugando
 -- (serializado por usuario). Devuelve lo acreditado. INTERNA.
 CREATE FUNCTION fn_award_store_coin(
     p_user_id uuid, p_amount numeric, p_reason coin_reason_enum, p_key text,
@@ -3524,15 +3837,15 @@ BEGIN
     RETURN (SELECT price FROM products WHERE id = p_product_id);
 END $$;
 
--- Pedidos en efectivo no retirados que todavía cuentan para la penalización.
+-- Faltas que todavía cuentan para la penalización: un pedido en efectivo no retirado, o anulado con el turno ya empezado.
 CREATE FUNCTION fn_missed_pickups(p_user_id uuid) RETURNS int
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
     RETURN (
     SELECT count(*)::int FROM orders o JOIN users u ON u.id = o.user_id
-     WHERE o.user_id = p_user_id AND o.status = 'ABANDONED' AND o.payment_method = 'CASH' AND o.total_amount > 0
+     WHERE o.user_id = p_user_id AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL) AND o.payment_method = 'CASH' AND o.total_amount > 0
        AND o.service_date >= fn_local_today() - fn_setting_int('abandon_lookback_days')
-       AND (u.unblocked_at IS NULL OR o.abandoned_at > u.unblocked_at));
+       AND (u.unblocked_at IS NULL OR COALESCE(o.abandoned_at, o.late_cancelled_at) > u.unblocked_at));
 END $$;
 
 -- Comprobantes falsos que todavía cuentan para suspender la transferencia. La marca se quita si el dinero
@@ -3683,9 +3996,60 @@ BEGIN
     RETURN NEW;
 END $$;
 
+-- 9.1.1 Pedidos de invitado (RF-PED-02.7). No hay cuenta que suspender y la captura puede ser inventada: hasta que un administrador
+--       la valide, entre todos los invitados apartan solo una parte de cada producto de un carrito (guest_stock_pct).
+CREATE FUNCTION fn_orders_guest_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT fn_setting_bool('guest_orders_enabled') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP014', MESSAGE = 'Por ahora solo se pide con una cuenta: ingresa o regístrate';
+    END IF;
+    RETURN NEW;
+END $$;
+
+-- 9.1.2 Apartar primero, transferir después (RF-PED-01.22, RF-PAG-01.16 a RF-PAG-01.19): así nadie transfiere sin saber si queda
+--       producto. Va después de trg_10, que toma la cuenta: dos pedidos a la vez no pasan juntos el límite.
+CREATE FUNCTION fn_orders_receipt_hold() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.receipt_sha256 IS NOT NULL THEN
+        NEW.receipt_due_at  := NULL;
+        NEW.receipt_sent_at := now();
+        RETURN NEW;
+    END IF;
+    -- Apartar no cuesta nada: quien lo repite sin pagar espera. A los invitados los limita Java por IP, y a todos, los cupos.
+    IF NEW.user_id IS NOT NULL AND (SELECT count(*) FROM orders o
+                                     WHERE o.user_id = NEW.user_id AND o.created_at > now() - interval '1 hour' AND o.payment_method = 'DEUNA'
+                                       AND o.status = 'CANCELLED' AND o.receipt_sha256 IS NULL) >= fn_setting_int('deuna_max_unpaid_holds') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP003',
+            MESSAGE = 'Apartaste varios pedidos seguidos sin pagarlos: espera un rato, o paga en efectivo';
+    END IF;
+    NEW.receipt_due_at  := now() + make_interval(mins => fn_setting_int('deuna_hold_minutes'));
+    NEW.receipt_sent_at := NULL;
+    RETURN NEW;
+END $$;
+
+-- 9.1.3 Anular con el turno empezado es no retirar (RF-PED-03.9, RF-TUR-01.4). Antes del turno, anular libera el producto para otro
+--       estudiante y no cuesta nada. Después ya no le sirve a nadie. Va después de trg_10, que pone la hora del pedido.
+CREATE FUNCTION fn_free_cancel_until(p_schedule_id uuid, p_service_date date, p_created_at timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN (SELECT GREATEST((p_service_date + s.start_time) AT TIME ZONE fn_app_tz(),
+                            p_created_at + make_interval(mins => fn_setting_int('cancel_grace_minutes')))
+              FROM schedules s WHERE s.id = p_schedule_id);
+END $$;
+
+CREATE FUNCTION fn_orders_free_cancel() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.free_cancel_until := fn_free_cancel_until(NEW.schedule_id, NEW.service_date, NEW.created_at);
+    RETURN NEW;
+END $$;
+
 -- 9.2 Máquina de estados, campos inmutables, reembolsos y auditoría. Quién validó,
 --     despachó, anuló o reembolsó es SIEMPRE el actor de la transacción
---     (app.user_id): el valor que traiga la fila se ignora.
+--     (app.user_id): el valor que traiga la fila se ignora. Admite la captura que llega tarde, cambiarla una vez a tiempo, que el
+--     estudiante anule lo que apartó y todavía no pagó, y que un administrador corrija una validación.
 CREATE FUNCTION fn_orders_before_update() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -3693,6 +4057,10 @@ DECLARE
     v_final   boolean := OLD.status IN ('DELIVERED', 'CANCELLED', 'ABANDONED');
     v_actor   uuid    := fn_app_user_id();
     v_staff   boolean;
+    -- Una captura que llega cuando el apartado ya venció: el pedido no revive, pero el pago queda por revisar.
+    v_late    boolean := OLD.status = 'CANCELLED' AND OLD.payment_method = 'DEUNA' AND OLD.receipt_sha256 IS NULL AND NEW.receipt_sha256 IS NOT NULL;
+    v_retry   boolean := fn_receipt_can_change(OLD) AND NEW.status = OLD.status AND NEW.receipt_retry_until IS NULL;     -- usa su segundo intento
+    v_fix     boolean := NEW.validation_fixed_at IS DISTINCT FROM OLD.validation_fixed_at;
 BEGIN
     -- Campos inmutables.
     IF NEW.order_code <> OLD.order_code OR NEW.qr_token <> OLD.qr_token OR NEW.pickup_code <> OLD.pickup_code OR NEW.created_at <> OLD.created_at
@@ -3701,10 +4069,17 @@ BEGIN
        OR NEW.schedule_id IS DISTINCT FROM OLD.schedule_id OR NEW.service_date <> OLD.service_date
        OR NEW.payment_method <> OLD.payment_method OR NEW.total_coins IS DISTINCT FROM OLD.total_coins
        OR (NOT v_pending AND (NEW.total_amount <> OLD.total_amount
-                              OR (NEW.receipt_image_url IS DISTINCT FROM OLD.receipt_image_url AND NEW.receipt_purged_at IS NULL)
-                              OR NEW.receipt_sha256 IS DISTINCT FROM OLD.receipt_sha256))
-       OR (OLD.deuna_reference IS NOT NULL AND NEW.deuna_reference IS DISTINCT FROM OLD.deuna_reference)
-       OR (OLD.validated_at IS NOT NULL AND (NEW.validated_at IS DISTINCT FROM OLD.validated_at
+                              OR (NOT v_late AND NEW.receipt_image_url IS DISTINCT FROM OLD.receipt_image_url AND NEW.receipt_purged_at IS NULL)
+                              OR (NOT v_late AND NEW.receipt_sha256 IS DISTINCT FROM OLD.receipt_sha256)))
+       -- Hasta cuándo se apartó no cambia; cuándo llegó la captura y el número que escribió el cliente, tampoco.
+       OR NEW.receipt_due_at IS DISTINCT FROM OLD.receipt_due_at
+       OR (OLD.receipt_sha256 IS NOT NULL AND (NEW.receipt_sent_at IS DISTINCT FROM OLD.receipt_sent_at
+                                               OR (NOT v_retry AND (NEW.claimed_reference IS DISTINCT FROM OLD.claimed_reference
+                                                                    OR NEW.receipt_sha256 IS DISTINCT FROM OLD.receipt_sha256))
+                                               OR NEW.receipt_retry_until > OLD.receipt_retry_until
+                                               OR (OLD.receipt_retry_until IS NULL AND NEW.receipt_retry_until IS NOT NULL)))
+       OR (OLD.deuna_reference IS NOT NULL AND NOT v_fix AND NEW.deuna_reference IS DISTINCT FROM OLD.deuna_reference)
+       OR (OLD.validated_at IS NOT NULL AND NOT v_fix AND (NEW.validated_at IS DISTINCT FROM OLD.validated_at
                                              OR NEW.validated_by IS DISTINCT FROM OLD.validated_by))
        -- En un pedido cerrado no se reescribe quién validó, despachó o anuló.
        OR (v_final AND (NEW.dispatched_by IS DISTINCT FROM OLD.dispatched_by
@@ -3713,6 +4088,7 @@ BEGIN
                         OR NEW.cancelled_by IS DISTINCT FROM OLD.cancelled_by
                         OR NEW.cancelled_at IS DISTINCT FROM OLD.cancelled_at
                         OR NEW.cancel_reason IS DISTINCT FROM OLD.cancel_reason
+                        OR NEW.late_cancelled_at IS DISTINCT FROM OLD.late_cancelled_at
                         OR NEW.abandoned_at IS DISTINCT FROM OLD.abandoned_at))
        OR (OLD.refund_method IS NOT NULL AND (NEW.refund_method IS DISTINCT FROM OLD.refund_method
                                               OR NEW.refunded_at IS DISTINCT FROM OLD.refunded_at
@@ -3754,6 +4130,9 @@ BEGIN
         NEW.payment_missing_by := v_actor;
         NEW.payment_missing_at := now();
     END IF;
+    IF v_fix AND NOT fn_user_has_role(v_actor, 'ADMIN') THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Solo un administrador corrige una validación';
+    END IF;
     IF (NEW.receipt_is_fake <> OLD.receipt_is_fake OR (v_final AND NEW.deuna_reference IS DISTINCT FROM OLD.deuna_reference))
        AND NOT fn_user_has_role(v_actor, 'ADMIN') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'Solo un administrador decide si un comprobante era de un pago';
@@ -3768,6 +4147,7 @@ BEGIN
            (OLD.status = 'PENDING_VERIFICATION' AND NEW.status IN ('VERIFIED', 'CANCELLED'))
         OR (OLD.status = 'PENDING_CASH'         AND NEW.status IN ('DELIVERED', 'CANCELLED', 'ABANDONED'))
         OR (OLD.status = 'VERIFIED'             AND NEW.status IN ('DELIVERED', 'CANCELLED', 'ABANDONED'))
+        OR (OLD.status = 'VERIFIED'             AND NEW.status = 'PENDING_VERIFICATION' AND v_fix)
     ) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001',
             MESSAGE = format('Transición inválida %s -> %s (pedido %s)', OLD.status, NEW.status, OLD.order_code);
@@ -3823,12 +4203,19 @@ BEGIN
                 RAISE EXCEPTION USING ERRCODE = 'AP010',
                     MESSAGE = 'El cliente solo puede anular con el motivo CUSTOMER_REQUEST';
             END IF;
-            IF OLD.payment_method = 'DEUNA' THEN
+            IF OLD.payment_method = 'DEUNA' AND OLD.receipt_sha256 IS NOT NULL THEN
                 RAISE EXCEPTION USING ERRCODE = 'AP010',
                     MESSAGE = 'Ya transferiste: tu pedido se guarda para que lo retires. Para anularlo, habla con el administrador';
             END IF;
         END IF;
         NEW.cancelled_at := now();
+        -- Con el turno empezado cuenta como no retirarlo, salvo que el carrito no haya atendido o no hubiera nada guardado.
+        IF OLD.payment_method = 'CASH' AND NEW.total_amount > 0 AND NEW.cancelled_by = NEW.user_id AND now() > OLD.free_cancel_until
+            AND EXISTS (SELECT 1 FROM cash_sessions cs WHERE cs.schedule_id = NEW.schedule_id AND cs.service_date = NEW.service_date)
+            AND EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
+                         WHERE oi.order_id = NEW.id AND (p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL)) THEN
+            NEW.late_cancelled_at := NEW.cancelled_at;
+        END IF;
 
     WHEN 'ABANDONED' THEN
         NEW.abandoned_at := now();
@@ -3977,8 +4364,8 @@ BEGIN
                claimed_order_id = NULL
          WHERE claimed_order_id = NEW.id AND status = 'RESERVED';
 
-        -- Penalización gradual por no retirar un pedido en efectivo. Lo pagado no penaliza.
-        IF NEW.status = 'ABANDONED' AND NEW.payment_method = 'CASH' AND NEW.total_amount > 0 THEN
+        -- Penalización gradual por no retirar un pedido en efectivo, o por anularlo tarde. Lo pagado no penaliza.
+        IF (NEW.status = 'ABANDONED' OR NEW.late_cancelled_at IS NOT NULL) AND NEW.payment_method = 'CASH' AND NEW.total_amount > 0 THEN
             PERFORM 1 FROM users WHERE id = NEW.user_id FOR NO KEY UPDATE;     -- dos faltas a la vez se cuentan las dos
             v_recent := fn_missed_pickups(NEW.user_id);
             UPDATE users
@@ -3987,7 +4374,7 @@ BEGIN
                                                THEN GREATEST(cash_suspended_until, now() + make_interval(days => fn_setting_int('cash_suspension_days')))
                                                ELSE cash_suspended_until END,
                    blocked_reason = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
-                                         THEN format('Bloqueo automático: %s pedidos no retirados en %s días',
+                                         THEN format('Bloqueo automático: %s pedidos no retirados o anulados tarde en %s días',
                                                      v_recent, fn_setting_int('abandon_lookback_days'))
                                          ELSE blocked_reason END,
                    blocked_at     = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
@@ -4264,6 +4651,153 @@ BEGIN
         MESSAGE = 'Las líneas de pedido no se editan: elimina la línea y vuelve a agregarla';
 END $$;
 
+-- 9.5.1 Lo que puede apartar cada quien (RF-PED-01, RF-PED-02.7, RF-PED-01.21, RF-PED-01.23)
+-- Un pedido en efectivo o con la captura sin validar aparta stock sin que haya llegado dinero. Hay tres límites:
+--   · Por cuenta: student_max_units en total, sumando todos sus pedidos abiertos. Quien todavía no ha retirado ninguna
+--     compra, new_account_max_units.
+--   · Entre todos los que no han retirado ninguna compra, invitados incluidos: unproven_stock_pct de cada producto del
+--     carrito. Rige desde que unproven_cap_from_buyers clientes ya retiraron una compra ahí: el primer día todos son nuevos.
+--     Dentro de eso, los invitados conservan su propio tope, guest_stock_pct.
+--   · Nadie se lleva todo: person_stock_pct de lo que queda. De 10, una persona lleva hasta 6. Quedan 4, que son el 100 % para
+--     la siguiente. Rige para todos y con cualquier medio de pago, y cuenta lo que esa persona ya tiene por retirar: si no, en
+--     tres pedidos se llevaría los 10. Se redondea hacia arriba, porque si no la última unidad no se vendería nunca.
+-- Los premios no cuentan. Lo pagado con TiendaCoin y lo ya validado, solo en el tercero.
+
+-- Cuánto puede apartar todavía esa persona de cada producto de un carrito. Un límite vacío no se le aplica. Es la única
+-- definición: la usan el catálogo, para avisar antes de que alguien transfiera, y el trigger de abajo. INTERNA.
+-- Se llama por cada línea de cada pedido, así que cuenta de una sola vez lo de esa persona, no mira los pedidos de los demás si
+-- su tope no rige, y no vuelve a planear la consulta en cada llamada. Va siempre por índice: el primer día la tabla está vacía, y un plan
+-- hecho para cero pedidos se quedaría guardado mientras llegan los primeros miles.
+CREATE FUNCTION fn_unpaid_limits(p_user_id uuid, p_cart_id uuid, p_product_id uuid DEFAULT NULL, p_order_id uuid DEFAULT NULL)
+RETURNS TABLE (product_id uuid, stock int, account_max int, account_left int, shared_left int, guest_left int, person_left int)
+LANGUAGE plpgsql STABLE SET plan_cache_mode = force_generic_plan SET enable_seqscan = off AS $$
+#variable_conflict use_column
+DECLARE
+    v_new    boolean := p_user_id IS NULL OR NOT fn_has_money_purchase(p_user_id);
+    v_guest  boolean := p_user_id IS NULL;
+    v_max    int     := fn_setting_int(CASE WHEN p_user_id IS NULL THEN 'guest_max_units' ELSE 'student_max_units' END);
+    v_person numeric := fn_setting_int('person_stock_pct') / 100.0;
+    v_shared numeric;
+    v_guests numeric;
+    v_from   int;
+    v_cap    boolean := FALSE;                           -- ¿ya hay a quién guardarle el resto del stock?
+    v_open   uuid[];                                     -- los pedidos por retirar de esa persona
+    v_mine   int;                                        -- cuántas unidades suyas están sin pagar, en cualquier carrito
+    my_ids   uuid[]; my_units int[];                     -- lo suyo en este carrito, por producto
+    new_ids  uuid[]; new_units int[]; guest_units int[]; -- lo de todas las cuentas nuevas y los invitados
+BEGIN
+    IF v_new THEN
+        IF NOT v_guest THEN
+            v_max := LEAST(v_max, fn_setting_int('new_account_max_units'));
+        END IF;
+        v_from := fn_setting_int('unproven_cap_from_buyers');
+        v_cap := (SELECT count(*) FROM (SELECT DISTINCT y.user_id FROM orders y
+                                         WHERE y.cart_id = p_cart_id AND y.user_id IS NOT NULL AND y.status = 'DELIVERED'
+                                           AND y.payment_method IN ('CASH', 'DEUNA') AND y.total_amount > 0
+                                         LIMIT v_from) b) >= v_from;
+        v_shared := fn_setting_int('unproven_stock_pct') / 100.0;
+        v_guests := fn_setting_int('guest_stock_pct') / 100.0;
+    END IF;
+    IF NOT v_guest THEN
+        v_open := ARRAY(SELECT o.id FROM orders o
+                         WHERE o.user_id = p_user_id AND o.status IN ('PENDING_VERIFICATION', 'PENDING_CASH', 'VERIFIED')
+                           AND (o.pickup_until IS NULL OR o.pickup_until > now()));
+    ELSIF p_order_id IS NOT NULL THEN
+        v_open := ARRAY[p_order_id];                     -- de un invitado solo se conoce el pedido que está haciendo
+    END IF;
+    IF cardinality(v_open) > 0 THEN
+        SELECT SUM(x.unpaid), array_agg(x.product_id) FILTER (WHERE x.here > 0), array_agg(x.here) FILTER (WHERE x.here > 0)
+          INTO v_mine, my_ids, my_units
+          FROM (SELECT oi.product_id, SUM(oi.quantity) FILTER (WHERE o.status <> 'VERIFIED')::int AS unpaid,
+                       SUM(oi.quantity) FILTER (WHERE o.cart_id = p_cart_id)::int AS here
+                  FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id
+                 WHERE o.id = ANY (v_open) AND p.type = 'PHYSICAL' AND NOT oi.is_free_reward
+                 GROUP BY oi.product_id) x;
+    END IF;
+    IF v_cap OR v_guest THEN
+        SELECT array_agg(x.product_id), array_agg(x.units), array_agg(x.guests) INTO new_ids, new_units, guest_units
+          FROM (SELECT oi.product_id, SUM(oi.quantity)::int AS units,
+                       COALESCE(SUM(oi.quantity) FILTER (WHERE o.user_id IS NULL), 0)::int AS guests
+                  FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                 WHERE o.cart_id = p_cart_id AND o.status IN ('PENDING_VERIFICATION', 'PENDING_CASH')
+                   AND NOT oi.is_free_reward AND (p_product_id IS NULL OR oi.product_id = p_product_id)
+                   -- la condición de fn_has_money_purchase, para todos los pedidos de una vez
+                   AND NOT EXISTS (SELECT 1 FROM orders y WHERE y.user_id = o.user_id AND y.status = 'DELIVERED'
+                                      AND y.payment_method IN ('CASH', 'DEUNA') AND y.total_amount > 0)
+                 GROUP BY oi.product_id) x;
+    END IF;
+    RETURN QUERY
+    SELECT ci.product_id, ci.stock, v_max, GREATEST(v_max - COALESCE(v_mine, 0), 0),
+           CASE WHEN v_cap THEN GREATEST(ceil((ci.stock + h.units) * v_shared)::int - h.units, 0) END,
+           CASE WHEN v_guest THEN GREATEST(ceil((ci.stock + h.units) * v_guests)::int - h.guests, 0) END,
+           GREATEST(ceil((ci.stock + m.units) * v_person)::int - m.units, 0)
+      FROM cart_inventory ci
+     CROSS JOIN LATERAL (SELECT COALESCE(my_units[array_position(my_ids, ci.product_id)], 0) AS units) m
+     CROSS JOIN LATERAL (SELECT COALESCE(new_units[array_position(new_ids, ci.product_id)], 0) AS units,
+                                COALESCE(guest_units[array_position(new_ids, ci.product_id)], 0) AS guests) h
+     WHERE ci.cart_id = p_cart_id AND (p_product_id IS NULL OR ci.product_id = p_product_id);
+END $$;
+
+-- Lo mismo para quien consulta el catálogo, en un solo número por producto.
+CREATE FUNCTION fn_reservable_units(p_cart_id uuid) RETURNS TABLE (product_id uuid, units int)
+LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT l.product_id, LEAST(l.stock, l.account_left, l.shared_left, l.guest_left, l.person_left)
+    FROM fn_unpaid_limits(fn_app_user_id(), p_cart_id) l
+$$;
+
+-- Va antes que trg_order_items_before_insert, que descuenta el stock. Bloquea la cuenta y después la fila del inventario, el
+-- mismo orden de todo el esquema: dos pedidos a la vez no pasan juntos el tope.
+CREATE FUNCTION fn_order_items_unpaid_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    o      record;
+    l      record;
+    v_name text;
+BEGIN
+    IF NEW.is_free_reward OR NEW.reward_id IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT x.user_id, x.cart_id, x.status IN ('PENDING_VERIFICATION', 'PENDING_CASH') AS unpaid INTO o FROM orders x
+     WHERE x.id = NEW.order_id AND x.cart_id IS NOT NULL;
+    IF NOT FOUND THEN
+        RETURN NEW;                                      -- le falta el horario y lo dice el siguiente
+    END IF;
+    SELECT name INTO v_name FROM products WHERE id = NEW.product_id AND type = 'PHYSICAL';
+    IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+    PERFORM 1 FROM user_game_stats WHERE user_id = o.user_id FOR UPDATE;
+    PERFORM 1 FROM cart_inventory WHERE cart_id = o.cart_id AND product_id = NEW.product_id FOR UPDATE;
+    SELECT * INTO l FROM fn_unpaid_limits(o.user_id, o.cart_id, NEW.product_id, NEW.order_id);
+    IF NOT FOUND OR l.stock < NEW.quantity THEN
+        RETURN NEW;                                      -- no hay tantos: AP008, como a cualquiera
+    END IF;
+    IF NEW.quantity > l.person_left THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013',
+            MESSAGE = CASE WHEN l.person_left = 0
+                THEN format('Ya apartaste lo máximo de "%s": el resto queda para los demás', v_name)
+                ELSE format('Puedes llevar hasta %s de "%s": el resto queda para los demás', l.person_left, v_name) END;
+    END IF;
+    IF NOT o.unpaid THEN
+        RETURN NEW;
+    END IF;
+    IF o.user_id IS NOT NULL AND NEW.quantity > l.account_left THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013',
+            MESSAGE = CASE WHEN l.account_max < fn_setting_int('student_max_units')
+                THEN format('Hasta retirar tu primera compra puedes tener apartadas %s unidades', l.account_max)
+                ELSE format('Puedes tener apartadas hasta %s unidades entre todos tus pedidos sin pagar', l.account_max) END;
+    END IF;
+    IF NEW.quantity > l.guest_left THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013',
+            MESSAGE = format('Sin una cuenta no se pueden apartar más unidades de "%s" por ahora: pide menos o ingresa', v_name);
+    END IF;
+    IF NEW.quantity > l.shared_left THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013',
+            MESSAGE = format('Por ahora no se pueden apartar más unidades de "%s": pide menos o cómpralo en el carrito', v_name);
+    END IF;
+    RETURN NEW;
+END $$;
+
 -- 9.6 Al confirmar la transacción: el pedido tiene líneas, el total cuadra y,
 --     si se pagó con TC, el débito coincide con el total.
 -- SECURITY DEFINER: corre al confirmar, cuando ya no hay contexto de la API; sin
@@ -4318,9 +4852,21 @@ BEGIN
 END $$;
 
 -- Triggers de orders (el prefijo numérico fija el orden de ejecución).
+CREATE TRIGGER trg_05_orders_guest_guard
+    BEFORE INSERT ON orders
+    FOR EACH ROW WHEN (NEW.user_id IS NULL)
+    EXECUTE FUNCTION fn_orders_guest_guard();
 CREATE TRIGGER trg_10_orders_before_insert
     BEFORE INSERT ON orders
     FOR EACH ROW EXECUTE FUNCTION fn_orders_before_insert();
+CREATE TRIGGER trg_20_orders_receipt_hold
+    BEFORE INSERT ON orders
+    FOR EACH ROW WHEN (NEW.payment_method = 'DEUNA')
+    EXECUTE FUNCTION fn_orders_receipt_hold();
+CREATE TRIGGER trg_20_orders_free_cancel
+    BEFORE INSERT ON orders
+    FOR EACH ROW WHEN (NEW.payment_method = 'CASH')
+    EXECUTE FUNCTION fn_orders_free_cancel();
 CREATE TRIGGER trg_10_orders_before_update
     BEFORE UPDATE ON orders
     FOR EACH ROW EXECUTE FUNCTION fn_orders_before_update();
@@ -4356,6 +4902,9 @@ CREATE TRIGGER trg_orders_no_delete
     BEFORE DELETE ON orders
     FOR EACH ROW EXECUTE FUNCTION fn_forbid_modification();
 
+CREATE TRIGGER trg_05_order_items_unpaid_guard
+    BEFORE INSERT ON order_items
+    FOR EACH ROW EXECUTE FUNCTION fn_order_items_unpaid_guard();
 CREATE TRIGGER trg_order_items_before_insert
     BEFORE INSERT ON order_items
     FOR EACH ROW EXECUTE FUNCTION fn_order_items_before_insert();
@@ -4431,6 +4980,7 @@ DECLARE
     v_qty   int;
     v_user  uuid := fn_app_user_id();
     v_units int  := 0;
+    v_only  text;                                        -- lo que un invitado ve, pero solo se compra con una cuenta
     it      jsonb;
 BEGIN
     IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
@@ -4450,6 +5000,17 @@ BEGIN
     END IF;
     IF v_user IS NULL AND length(p_request_key) < 16 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'La clave de la solicitud de un invitado debe ser un secreto de 16 caracteres o más';
+    END IF;
+    -- Las promociones y los productos especiales también se le muestran a un invitado, pero se pagan solo con TiendaCoin, que se gana y
+    -- se guarda en una cuenta. Va antes de mirar el medio de pago y el precio: así la PWA lo lleva a crearla (RF-PED-02.11, RN-78).
+    IF v_user IS NULL THEN
+        SELECT COALESCE(p.name, 'esta promoción') INTO v_only
+          FROM jsonb_array_elements(p_items) e LEFT JOIN products p ON p.id = (e.value ->> 'product_id')::uuid
+         WHERE e.value ->> 'promotion_id' IS NOT NULL OR p.is_special OR p.requires_promotion LIMIT 1;
+        IF FOUND THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP022',
+                MESSAGE = format('Crea una cuenta para comprar "%s": solo se paga con %s, que ganas con tus compras', v_only, fn_coin_name());
+        END IF;
     END IF;
 
     -- Idempotencia: la misma clave del mismo cliente devuelve el pedido ya creado.
@@ -4576,11 +5137,134 @@ BEGIN
     RETURN v;
 END $$;
 
--- Validar (con el número de transacción) o rechazar un comprobante DeUna. Solo ADMIN. Rechazar cuenta
--- como comprobante falso; con p_fake = FALSE no (foto equivocada o borrosa).
-CREATE FUNCTION fn_validate_deuna_payment(p_order_id uuid, p_deuna_reference text) RETURNS order_ticket
+-- La captura (RF-PAG-01.16 a RF-PAG-01.21) ------------------------------------
+-- El pedido del que habla quien envía una captura, ya bloqueado: el estudiante, con su sesión; el invitado, con su QR. INTERNA.
+CREATE FUNCTION fn_receipt_order(p_order_id uuid, p_qr_token text) RETURNS orders
+LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; v_actor uuid := fn_app_user_id();
+BEGIN
+    IF v_actor IS NULL THEN
+        SELECT * INTO o FROM orders WHERE user_id IS NULL AND qr_token = trim(p_qr_token) FOR UPDATE;
+    ELSE
+        SELECT * INTO o FROM orders WHERE user_id = v_actor AND id = p_order_id FOR UPDATE;
+    END IF;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP010', MESSAGE = 'No encontramos ese pedido entre los tuyos';
+    END IF;
+    IF v_actor IS NOT NULL THEN
+        PERFORM fn_lock_accounts(ARRAY[v_actor]);            -- si la cuenta se está eliminando, espera y la ve cerrada
+        PERFORM fn_assert_self(v_actor);
+    END IF;
+    RETURN o;
+END $$;
+
+-- ¿Se recibe esa captura? Falso si es la misma que ya está guardada, porque el cliente reintentó. INTERNA.
+CREATE FUNCTION fn_receipt_accepted(o orders, p_receipt_sha256 text) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    IF o.payment_method <> 'DEUNA' THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = format('El pedido %s no se paga por transferencia', o.order_code);
+    END IF;
+    IF o.receipt_sha256 = lower(p_receipt_sha256) THEN
+        RETURN FALSE;
+    ELSIF fn_receipt_can_change(o) THEN
+        RETURN TRUE;                                     -- la cambia
+    ELSIF o.receipt_sha256 IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('Ya recibimos la captura del pedido %s', o.order_code);
+    END IF;
+    IF NOT fn_awaits_receipt(o) AND o.cancelled_at < now() - make_interval(days => fn_setting_int('late_receipt_days')) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP012',
+            MESSAGE = format('El pedido %s se anuló hace mucho: si transferiste, habla con el administrador', o.order_code);
+    END IF;
+    RETURN TRUE;
+END $$;
+
+-- Antes de guardar la imagen en Cloudinary: si no se va a recibir, no se sube.
+CREATE FUNCTION fn_receipt_expected(p_receipt_sha256 text, p_order_id uuid DEFAULT NULL, p_qr_token text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE o orders%ROWTYPE;
+BEGIN
+    RETURN fn_receipt_accepted(fn_receipt_order(p_order_id, p_qr_token), p_receipt_sha256);
+END $$;
+
+-- Guarda la captura y el número de transacción. Con el apartado vigente, el pedido pasa a la cola del ADMIN. Si ya venció, el
+-- pedido no revive, porque su producto pudo venderse: queda en devoluciones por revisar (is_late), con la captura como prueba.
+-- Un número ya validado en otro pedido no la rechaza: se guarda y se señala, igual que uno repetido, porque el equivocado puede
+-- ser el otro pedido y solo el ADMIN lo ve en su cuenta. Validar dos con el mismo número es imposible (uq_orders_deuna_reference, RN-11).
+-- Una captura equivocada se cambia una sola vez, en los primeros minutos; también sirve para corregir solo el número. La anterior se
+-- borra de Cloudinary enseguida; si no responde, queda anotada y se reintenta cada minuto. Su huella se libera: esa imagen pudo ser
+-- la de otro pedido suyo.
+CREATE FUNCTION fn_submit_deuna_receipt(p_receipt_image_url text, p_receipt_sha256 text, p_reference text,
+                                        p_order_id uuid DEFAULT NULL, p_qr_token text DEFAULT NULL)
+RETURNS TABLE (order_id uuid, receipt_image_url text, is_late boolean, discarded_url text)
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+#variable_conflict use_column
+DECLARE
+    o         orders%ROWTYPE := fn_receipt_order(p_order_id, p_qr_token);
+    v_ref     text           := fn_deuna_reference(p_reference);
+    v_minutes int            := fn_setting_int('receipt_retry_minutes');
+    v_new     boolean        := fn_receipt_accepted(o, p_receipt_sha256);
+    v_change  boolean        := o.receipt_sha256 IS NOT NULL AND (v_new OR (fn_receipt_can_change(o) AND v_ref IS DISTINCT FROM o.claimed_reference));
+BEGIN
+    IF (v_new OR v_change) AND (v_ref IS NULL OR p_receipt_sha256 IS NULL OR (v_new AND p_receipt_image_url IS NULL)) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Envía la captura y el número de transacción que muestra DeUna';
+    END IF;
+    IF v_change THEN
+        -- Cuándo llegó no cambia: su lugar en la cola es el de la primera.
+        PERFORM fn_audit_security('RECEIPT_REPLACED', o.user_id, jsonb_build_object('order', o.order_code, 'previous_sha256', o.receipt_sha256,
+                                                                                    'previous_reference', o.claimed_reference));
+        UPDATE orders SET receipt_image_url = CASE WHEN v_new THEN p_receipt_image_url ELSE o.receipt_image_url END,
+               receipt_sha256 = lower(p_receipt_sha256), claimed_reference = v_ref, receipt_retry_until = NULL,
+               discarded_receipt_url = CASE WHEN v_new THEN o.receipt_image_url END
+         WHERE id = o.id RETURNING * INTO o;
+    ELSIF v_new THEN
+        UPDATE orders SET receipt_image_url = p_receipt_image_url, receipt_sha256 = lower(p_receipt_sha256), receipt_sent_at = now(),
+               claimed_reference = v_ref,
+               receipt_retry_until = CASE WHEN o.status = 'PENDING_VERIFICATION' AND v_minutes > 0 THEN now() + make_interval(mins => v_minutes) END
+         WHERE id = o.id RETURNING * INTO o;
+    END IF;
+    RETURN QUERY SELECT o.id, o.receipt_image_url, COALESCE(o.receipt_sent_at > o.cancelled_at, FALSE), o.discarded_receipt_url;
+END $$;
+
+-- Cloudinary ya la borró. La dirección lleva un número al azar que nadie más conoce: es lo que prueba de cuál se habla.
+CREATE FUNCTION fn_forget_discarded_receipt(p_order_id uuid, p_url text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    UPDATE orders SET discarded_receipt_url = NULL WHERE id = p_order_id AND discarded_receipt_url = p_url;
+END $$;
+
+-- Las que Cloudinary no confirmó. No espera a quien está enviando una en ese instante.
+CREATE FUNCTION fn_admin_discarded_receipts(p_limit int DEFAULT 50) RETURNS TABLE (order_id uuid, url text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    IF fn_app_user_id() IS NOT NULL THEN
+        PERFORM fn_assert_actor_role('ADMIN');
+    END IF;
+    RETURN QUERY SELECT o.id, o.discarded_receipt_url FROM orders o WHERE o.discarded_receipt_url IS NOT NULL ORDER BY o.id LIMIT p_limit;
+END $$;
+
+-- Cuántas capturas esperan y cuántas son urgentes: llevan receipt_alert_minutes y su turno ya empezó o empieza en 2 horas. Las
+-- mismas que el ADMIN ve en la cola: la que todavía se puede cambiar no espera a nadie.
+CREATE FUNCTION fn_receipts_waiting() RETURNS TABLE (waiting int, oldest_minutes int, urgent int)
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    IF fn_app_user_id() IS NOT NULL THEN
+        PERFORM fn_assert_actor_role('ADMIN');
+    END IF;
+    RETURN QUERY
+    SELECT count(*)::int, COALESCE((extract(epoch FROM now() - min(o.receipt_sent_at)) / 60)::int, 0),
+           count(*) FILTER (WHERE fn_setting_int('receipt_alert_minutes') > 0
+                              AND o.receipt_sent_at <= now() - make_interval(mins => fn_setting_int('receipt_alert_minutes'))
+                              AND (s.id IS NULL OR (o.service_date + s.start_time) AT TIME ZONE fn_app_tz() <= now() + interval '2 hours'))::int
+      FROM orders o LEFT JOIN schedules s ON s.id = o.schedule_id
+     WHERE o.status = 'PENDING_VERIFICATION' AND o.receipt_sha256 IS NOT NULL AND NOT fn_receipt_can_change(o);
+END $$;
+
+-- Validar (con el número de transacción) o rechazar un comprobante DeUna que ya llegó. Solo ADMIN. Rechazar cuenta como comprobante
+-- falso; con p_fake = FALSE no (foto equivocada o borrosa). Validar avisa con AP021 si el número no es el que escribió ese cliente, o si
+-- otro pedido dice ese mismo: hay que confirmarlo (RF-PAG-01.22). Uno ya validado en otro pedido se rechaza siempre.
+CREATE FUNCTION fn_validate_deuna_payment(p_order_id uuid, p_deuna_reference text, p_confirmed boolean DEFAULT FALSE) RETURNS order_ticket
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE o orders%ROWTYPE; v_ref text := fn_deuna_reference(p_deuna_reference); v_other text;
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
     SELECT * INTO o FROM orders WHERE id = p_order_id FOR UPDATE;
@@ -4590,9 +5274,27 @@ BEGIN
     IF o.status <> 'PENDING_VERIFICATION' THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s ya no está por validar (%s)', o.order_code, o.status);
     END IF;
+    IF o.receipt_sha256 IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El cliente del pedido %s todavía no envía su captura', o.order_code);
+    END IF;
+    IF fn_receipt_can_change(o) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El cliente del pedido %s todavía puede cambiar su captura: espera un momento', o.order_code);
+    END IF;
+    IF NOT COALESCE(p_confirmed, FALSE) THEN
+        SELECT string_agg(x.order_code, ', ' ORDER BY x.created_at) INTO v_other FROM orders x
+         WHERE x.id <> o.id AND fn_reference_key(x.claimed_reference) = fn_reference_key(v_ref) AND x.deuna_reference IS NULL
+           AND (x.status = 'PENDING_VERIFICATION' OR fn_refund_pending(x));
+        IF v_other IS NOT NULL THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP021',
+                MESSAGE = format('Ese número también lo escribió otro pedido (%s): confirma que el pago es de %s', v_other, o.order_code);
+        ELSIF fn_reference_key(o.claimed_reference) <> fn_reference_key(v_ref) THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP021',
+                MESSAGE = format('El cliente de %s escribió el número %s, no %s: confirma que es su pago', o.order_code, o.claimed_reference, v_ref);
+        END IF;
+    END IF;
     PERFORM fn_lock_order_accounts(o.user_id);
     PERFORM fn_lock_editions(ARRAY(SELECT product_id FROM order_items WHERE order_id = o.id));
-    UPDATE orders SET status = 'VERIFIED', deuna_reference = fn_deuna_reference(p_deuna_reference) WHERE id = p_order_id;
+    UPDATE orders SET status = 'VERIFIED', deuna_reference = v_ref WHERE id = p_order_id;
     RETURN fn_order_ticket(p_order_id);
 END $$;
 
@@ -4608,10 +5310,63 @@ BEGIN
     IF o.status <> 'PENDING_VERIFICATION' THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s ya no está por validar (%s)', o.order_code, o.status);
     END IF;
+    IF o.receipt_sha256 IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El cliente del pedido %s todavía no envía su captura', o.order_code);
+    END IF;
+    IF fn_receipt_can_change(o) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El cliente del pedido %s todavía puede cambiar su captura: espera un momento', o.order_code);
+    END IF;
     -- Un comprobante falso marca la cuenta y además devuelve stock: la cuenta va antes (8.6).
     PERFORM fn_lock_accounts(ARRAY[o.user_id]);
     UPDATE orders SET status = 'CANCELLED', cancel_reason = 'INVALID_RECEIPT', receipt_is_fake = COALESCE(p_fake, TRUE) WHERE id = p_order_id;
     RETURN fn_order_ticket(p_order_id);
+END $$;
+
+-- Corregir una validación equivocada (RF-PAG-01.23). Con p_reference, el pago sí era suyo y solo cambia el número. Sin él, el dinero era
+-- de otro: el pedido vuelve a la cola, con una hora por lo menos para resolverlo, y uno ya anulado deja de figurar como pagado. Lo que
+-- ya se entregó no vuelve: solo se corrige su número.
+CREATE FUNCTION fn_admin_fix_validation(p_order_id uuid, p_note text, p_reference text DEFAULT NULL) RETURNS order_ticket
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE o orders%ROWTYPE; v_ref text := fn_deuna_reference(p_reference);
+BEGIN
+    PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('corregir una validación');
+    SELECT * INTO o FROM orders WHERE id = p_order_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El pedido no existe';
+    END IF;
+    IF o.payment_method <> 'DEUNA' OR o.validated_at IS NULL OR o.deuna_reference IS NULL OR o.refunded_at IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s no tiene una validación por corregir', o.order_code);
+    END IF;
+    IF NULLIF(trim(p_note), '') IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Escribe qué comprobaste antes de corregir la validación';
+    END IF;
+    IF v_ref IS NULL AND o.status = 'DELIVERED' THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s ya se entregó: escribe el número de su propio pago', o.order_code);
+    END IF;
+    IF v_ref IS NOT NULL THEN
+        UPDATE orders SET deuna_reference = v_ref, validation_fixed_at = clock_timestamp() WHERE id = o.id;
+    ELSE
+        UPDATE orders SET deuna_reference = NULL, validated_by = NULL, validated_at = NULL, validation_fixed_at = clock_timestamp(),
+               status = CASE WHEN o.status = 'VERIFIED' THEN 'PENDING_VERIFICATION' ELSE o.status END,
+               pickup_until = CASE WHEN o.status = 'VERIFIED' AND o.schedule_id IS NOT NULL
+                                   THEN GREATEST(fn_pickup_until(o.schedule_id, o.service_date, 'PENDING_VERIFICATION'), now() + interval '1 hour')
+                                   ELSE o.pickup_until END
+         WHERE id = o.id;
+    END IF;
+    PERFORM fn_audit_security('VALIDATION_FIXED', o.user_id,
+                              jsonb_strip_nulls(jsonb_build_object('order', o.order_code, 'previous_reference', o.deuna_reference,
+                                                                   'reference', v_ref, 'note', left(trim(p_note), 300))));
+    RETURN fn_order_ticket(o.id);
+END $$;
+
+-- ¿Otro pedido dice ese mismo número? Dentro de una función del propietario se usa el índice idx_orders_claimed_reference; en la vista,
+-- con RLS, PostgreSQL recorrería todos los pedidos por cada captura (RNF-REN-06).
+CREATE FUNCTION fn_admin_reference_repeated(p_order_id uuid, p_reference text) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM orders x WHERE x.id <> p_order_id AND fn_reference_key(x.claimed_reference) = fn_reference_key(p_reference))
+        OR EXISTS (SELECT 1 FROM orders x WHERE x.id <> p_order_id AND fn_reference_key(x.deuna_reference) = fn_reference_key(p_reference));
 END $$;
 
 -- Carrito que entrega: el del pedido o, si ya está pagado, cualquier otro que atienda hoy
@@ -4635,12 +5390,13 @@ BEGIN
      LIMIT 1);
 END $$;
 
--- Despacho por id (desde el panel) o por el código que muestra el cliente: su QR o su
--- código secreto. El de un invitado exige el código, porque nada más lo identifica.
+-- Despacho por id (desde el panel) o por el código que muestra el cliente: su QR o su código secreto. Toda compra se entrega con su
+-- código, también en efectivo (RF-DSP-01.11, RN-71): así nadie recibe, ni suma puntos y monedas, por el pedido de otro. La cédula solo
+-- sirve para encontrarlo.
 --   · Efectivo: en su carrito, el día del retiro y con la caja abierta.
 --   · Pagado: en cualquier carrito de la escuela, desde su turno hasta pickup_until. Si lo
 --     entrega otro carrito, el stock reservado vuelve al original y sale del que entrega.
--- Un administrador puede entregar fuera de fecha y sin código.
+-- Un administrador puede entregar fuera de fecha y sin código, por ejemplo si el cliente perdió su teléfono, y queda en la bitácora.
 CREATE FUNCTION fn_dispatch_order(p_order_id uuid DEFAULT NULL, p_code text DEFAULT NULL, p_cart_id uuid DEFAULT NULL)
 RETURNS order_ticket
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -4652,6 +5408,7 @@ DECLARE
     v_id    uuid    := COALESCE(p_order_id, fn_order_by_code(p_code));
     v_cart  uuid;
     v_start timestamptz;
+    v_paid  boolean;                                     -- no queda nada por cobrar
 BEGIN
     SELECT * INTO o FROM orders WHERE id = v_id FOR UPDATE;
     IF NOT FOUND OR (v_code IS NOT NULL AND v_code <> o.qr_token AND upper(v_code) <> o.pickup_code) THEN
@@ -4668,9 +5425,10 @@ BEGIN
     IF o.status NOT IN ('VERIFIED', 'PENDING_CASH') THEN
         RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = format('El pedido %s no está por entregar (%s)', o.order_code, o.status);
     END IF;
+    v_paid := NOT (o.payment_method = 'CASH' AND o.total_amount > 0);
     IF NOT v_admin THEN
-        IF o.user_id IS NULL AND v_code IS NULL THEN
-            RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Es de un invitado: pide su QR o su código secreto';
+        IF v_code IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Pide al cliente su QR o su código secreto';
         END IF;
         SELECT (o.service_date + start_time) AT TIME ZONE fn_app_tz() INTO v_start FROM schedules WHERE id = o.schedule_id;
         IF o.service_date > fn_local_today() OR (v_cart <> o.cart_id AND v_start > now()) THEN
@@ -4685,7 +5443,7 @@ BEGIN
     END IF;
     PERFORM fn_lock_order_accounts(o.user_id);
     PERFORM fn_lock_editions(ARRAY(SELECT product_id FROM order_items WHERE order_id = o.id));
-    IF o.payment_method = 'CASH' AND o.total_amount > 0 THEN
+    IF NOT v_paid THEN
         PERFORM 1 FROM cash_sessions
           WHERE schedule_id = o.schedule_id AND service_date = o.service_date AND closed_at IS NULL FOR SHARE;
         IF NOT FOUND THEN
@@ -4703,6 +5461,9 @@ BEGIN
          ORDER BY m.cart_id, i.product_id;
     END IF;
     UPDATE orders SET status = 'DELIVERED', dispatch_cart_id = v_cart WHERE id = o.id;
+    IF v_code IS NULL THEN                               -- solo un administrador llega aquí: queda quién fue
+        PERFORM fn_audit_security('DISPATCHED_WITHOUT_CODE', NULL, jsonb_build_object('order_code', o.order_code));
+    END IF;
     RETURN fn_order_ticket(o.id);
 END $$;
 
@@ -4712,6 +5473,8 @@ END $$;
 -- plazo vencido). NOT_VERIFIED_IN_TIME y NOT_PAID los pone el sistema. Vencido el plazo de retiro, solo el
 -- administrador anula: si no, bastaría anular antes de la revisión de cada 5 minutos para
 -- esquivar la falta.
+-- El estudiante anula también lo que apartó por DeUna y todavía no pagó; y en efectivo, con el turno empezado, cuenta como una falta.
+-- Por eso la cuenta se toma antes que el stock, en el orden de siempre (8.6).
 CREATE FUNCTION fn_cancel_order(p_order_id uuid, p_reason cancel_reason_enum DEFAULT 'CUSTOMER_REQUEST') RETURNS order_ticket
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
@@ -4741,6 +5504,7 @@ BEGIN
     IF v_overdue AND NOT v_admin THEN
         RAISE EXCEPTION USING ERRCODE = 'AP012', MESSAGE = 'El plazo de retiro de este pedido ya venció: ya no se puede anular';
     END IF;
+    PERFORM fn_lock_accounts(ARRAY[o.user_id]);
     UPDATE orders SET status = 'CANCELLED', cancel_reason = p_reason WHERE id = p_order_id;
     RETURN fn_order_ticket(p_order_id);
 END $$;
@@ -4810,6 +5574,36 @@ BEGIN
     RETURN fn_order_ticket(o.id);
 END $$;
 
+-- 9.8.2 El pedido propio, completo: una fila por línea, con lo del pedido repetido en todas. Se lee en la misma sentencia que lo crea o lo
+--       cambia: SELECT d.* FROM fn_create_order(...) r CROSS JOIN LATERAL fn_order_detail(r.id) d. Así el stock queda bloqueado solo
+--       mientras se confirma, y no durante los viajes de cada lectura (RNF-REN-01). Es VOLATILE a propósito: si no, usaría la foto de los
+--       datos de antes de esa sentencia y no vería el pedido. Con los permisos de quien llama.
+CREATE FUNCTION fn_order_detail(p_order_id uuid)
+RETURNS TABLE (order_id uuid, order_code varchar, status order_status_enum, payment_method payment_method_enum, total_amount numeric,
+               total_coins numeric, qr_token varchar, pickup_code varchar, created_at timestamptz, service_date date,
+               pickup_until timestamptz, location_name varchar, cart_name varchar, slot_name varchar, start_time time, end_time time,
+               cancel_reason cancel_reason_enum, refunded_at timestamptz, receipt_due_at timestamptz, receipt_sent_at timestamptz,
+               receipt_retry_until timestamptz, free_cancel_until timestamptz, item_id uuid, product_id uuid, product_name varchar,
+               quantity int, unit_price numeric, unit_coins numeric, line_total numeric, is_free_reward boolean)
+LANGUAGE plpgsql VOLATILE ROWS 5 AS $$
+#variable_conflict use_column
+BEGIN
+    RETURN QUERY
+    SELECT o.id, o.order_code, o.status, o.payment_method, o.total_amount, o.total_coins, o.qr_token, o.pickup_code, o.created_at,
+           o.service_date, o.pickup_until, l.name, c.name, s.slot_name, s.start_time, s.end_time, o.cancel_reason, o.refunded_at,
+           CASE WHEN fn_awaits_receipt(o) THEN o.receipt_due_at END, o.receipt_sent_at,
+           CASE WHEN o.status = 'PENDING_VERIFICATION' THEN o.receipt_retry_until END,
+           CASE WHEN o.status = 'PENDING_CASH' THEN o.free_cancel_until END,
+           i.id, i.product_id, i.product_name, i.quantity, i.unit_price, i.unit_coins, i.line_total, i.is_free_reward
+      FROM orders o
+      JOIN order_items i ON i.order_id = o.id
+      LEFT JOIN schedules s ON s.id = o.schedule_id
+      LEFT JOIN locations l ON l.id = o.location_id
+      LEFT JOIN carts c ON c.id = o.cart_id
+     WHERE o.id = p_order_id AND o.user_id = fn_app_user_id()
+     ORDER BY i.product_name, i.id;
+END $$;
+
 -- 9.9 API de devoluciones en dinero (solo ADMIN).
 -- Pedido DeUna que se cobró y no se entregó: se devuelve por DeUna o en efectivo.
 CREATE FUNCTION fn_register_refund(p_order_id uuid, p_reference text, p_method refund_method_enum DEFAULT 'DEUNA')
@@ -4836,10 +5630,11 @@ END $$;
 -- pudo llegar; no, si ya se devolvió, si el comprobante era inválido o si se comprobó que el
 -- dinero nunca llegó, salvo que un reclamo lo encontrara después (queda su número de transacción). Única
 -- definición: la usan la lista, el borrado de capturas y la anonimización.
+-- Un apartado que venció sin captura no tiene nada que devolver.
 CREATE FUNCTION fn_refund_pending(o orders) RETURNS boolean
 LANGUAGE sql STABLE
 RETURN o.payment_method = 'DEUNA' AND o.status IN ('CANCELLED', 'ABANDONED')
-   AND o.refunded_at IS NULL
+   AND o.refunded_at IS NULL AND o.receipt_sha256 IS NOT NULL
    AND (o.deuna_reference IS NOT NULL OR (o.payment_missing_at IS NULL AND o.cancel_reason IS DISTINCT FROM 'INVALID_RECEIPT'));
 
 -- El administrador revisó su cuenta DeUna y el dinero de un pedido anulado sin validar nunca
@@ -5002,22 +5797,29 @@ BEGIN
     RETURN fn_order_ticket(o.id);
 END $$;
 
--- 9.11 Un invitado consulta su pedido sin sesión: el QR es un secreto de 128 bits.
+-- 9.11 Un invitado consulta su pedido sin sesión: el QR es un secreto de 128 bits. Ve también hasta cuándo tiene para enviar su
+--      captura, si ya llegó y hasta cuándo puede cambiarla. Es VOLATILE para leer el pedido en la misma sentencia que lo crea (9.8.2).
 CREATE FUNCTION fn_guest_order(p_qr_token text)
 RETURNS TABLE (order_code varchar, status order_status_enum, cancel_reason cancel_reason_enum, total_amount numeric,
                pickup_code varchar, service_date date, slot_name varchar, start_time time, end_time time,
                location_name varchar, cart_name varchar, pickup_until timestamptz, refunded_at timestamptz, items_summary text,
-               claim_until timestamptz, claim_status receipt_claim_status_enum, claim_answer varchar)
-LANGUAGE sql STABLE SECURITY DEFINER AS $$
+               claim_until timestamptz, claim_status receipt_claim_status_enum, claim_answer varchar,
+               receipt_due_at timestamptz, receipt_sent boolean, receipt_retry_until timestamptz)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER ROWS 1 AS $$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
   SELECT o.order_code, o.status, o.cancel_reason, o.total_amount, o.pickup_code, o.service_date,
          s.slot_name, s.start_time, s.end_time, l.name, c.name, o.pickup_until, o.refunded_at,
          (SELECT string_agg(oi.quantity || 'x ' || oi.product_name, ', ' ORDER BY oi.product_name)
             FROM order_items oi WHERE oi.order_id = o.id),
-         CASE WHEN rc.id IS NULL THEN fn_receipt_claim_until(o) END, rc.status, rc.answer
+         CASE WHEN rc.id IS NULL THEN fn_receipt_claim_until(o) END, rc.status, rc.answer,
+         CASE WHEN fn_awaits_receipt(o) THEN o.receipt_due_at END, o.receipt_sha256 IS NOT NULL,
+         CASE WHEN fn_receipt_can_change(o) THEN o.receipt_retry_until END
     FROM orders o JOIN schedules s ON s.id = o.schedule_id JOIN locations l ON l.id = o.location_id JOIN carts c ON c.id = o.cart_id
     LEFT JOIN receipt_claims rc ON rc.order_id = o.id
-   WHERE o.user_id IS NULL AND o.qr_token = trim(p_qr_token)
-$$;
+   WHERE o.user_id IS NULL AND o.qr_token = trim(p_qr_token);
+END $$;
 
 -- 9.12 Caja de cada turno -----------------------------------------------------
 -- Abrir: el vendedor del carrito, el día del turno y antes de que termine.
@@ -5047,6 +5849,7 @@ END $$;
 -- Vender en el carrito sin pedido: baja el stock y suma a la caja abierta del turno. El precio es el del
 -- catálogo. Lo que es solo para miembros se vende por la app, que sabe quién tiene el Pase.
 -- p_items: [{"product_id": "...", "quantity": 2}]. Repetir la misma clave devuelve la misma venta.
+-- Una caja que nadie cerró ya no vende al día siguiente: mezclaría el dinero de dos días.
 CREATE FUNCTION fn_register_direct_sale(p_session_id uuid, p_items jsonb, p_request_key text) RETURNS SETOF direct_sales
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE c cash_sessions%ROWTYPE; d direct_sales%ROWTYPE; it record; v_actor uuid := fn_assert_actor_role('VENDOR', 'ADMIN');
@@ -5062,6 +5865,10 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM direct_sales WHERE cash_session_id = c.id AND request_key = p_request_key) THEN
         IF c.closed_at IS NOT NULL THEN
             RAISE EXCEPTION USING ERRCODE = 'AP001', MESSAGE = 'Esa caja ya se cerró';
+        END IF;
+        IF c.service_date < fn_local_today() THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP012',
+                MESSAGE = format('Esa caja es del %s y nadie la cerró: ciérrala y vende en la de hoy', to_char(c.service_date, 'DD/MM/YYYY'));
         END IF;
         FOR it IN SELECT (e ->> 'product_id')::uuid AS product_id, SUM(COALESCE((e ->> 'quantity')::int, 1))::int AS units, p.id, p.price, p.unit_cost
                     FROM jsonb_array_elements(p_items) e
@@ -5145,6 +5952,22 @@ BEGIN
     RETURN c;
 END $$;
 
+-- Las que siguen abiertas una hora después de su turno, para avisar (RF-TUR-02.9).
+CREATE FUNCTION fn_admin_forgotten_cash_sessions()
+RETURNS TABLE (cart_name varchar, slot_name varchar, service_date date, opened_by_name varchar)
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+#variable_conflict use_column
+BEGIN
+    IF fn_app_user_id() IS NOT NULL THEN
+        PERFORM fn_assert_actor_role('ADMIN');
+    END IF;
+    RETURN QUERY
+    SELECT c.name, s.slot_name, cs.service_date, u.full_name
+      FROM cash_sessions cs JOIN schedules s ON s.id = cs.schedule_id JOIN carts c ON c.id = cs.cart_id JOIN users u ON u.id = cs.opened_by
+     WHERE cs.closed_at IS NULL AND (cs.service_date + s.end_time) AT TIME ZONE fn_app_tz() < now() - interval '1 hour'
+     ORDER BY cs.service_date, c.name;
+END $$;
+
 CREATE TRIGGER trg_cash_sessions_closed
     BEFORE UPDATE ON cash_sessions
     FOR EACH ROW WHEN (OLD.closed_at IS NOT NULL) EXECUTE FUNCTION fn_forbid_modification();
@@ -5158,7 +5981,8 @@ CREATE TRIGGER trg_cash_sessions_audit
 -- 9.13 El negocio cambia un turno: feriado, suspensión, franja con otra hora o día, o franja,
 --      carrito o escuela desactivados. Una sola función vuelve a revisar los pedidos abiertos:
 --        en efectivo: se anula sin falta si ese turno ya no atiende; si solo cambió la hora, se
---                     ajusta su plazo (y si la hora nueva ya pasó, también se anula sin falta);
+--                     ajusta su plazo y hasta cuándo se anula sin falta (y si la hora nueva
+--                     ya pasó, también se anula sin falta);
 --        pagado o por validar: el plazo solo se amplía, nunca se acorta.
 --      INTERNA. Sin escuelas (NULL), revisa todas. Varias van juntas: por separado se bloquearían
 --      pedidos después de stock, al revés que el resto.
@@ -5183,6 +6007,9 @@ BEGIN
     UPDATE orders o SET pickup_until = fn_pickup_until(o.schedule_id, o.service_date, o.status)
      WHERE o.id = ANY (v_open) AND o.status = 'PENDING_CASH' AND o.pickup_until > now()
        AND o.pickup_until <> fn_pickup_until(o.schedule_id, o.service_date, o.status);
+    UPDATE orders o SET free_cancel_until = fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at)
+     WHERE o.id = ANY (v_open) AND o.status = 'PENDING_CASH'
+       AND o.free_cancel_until IS DISTINCT FROM fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at);
     UPDATE orders o SET pickup_until = fn_pickup_until(o.schedule_id, o.service_date, o.status)
      WHERE o.id = ANY (v_open) AND o.status IN ('VERIFIED', 'PENDING_VERIFICATION') AND o.pickup_until > now()
        AND o.pickup_until < fn_pickup_until(o.schedule_id, o.service_date, o.status);
@@ -5217,7 +6044,8 @@ END $$;
 
 CREATE TRIGGER trg_schedules_service_change
     AFTER UPDATE ON schedules
-    FOR EACH ROW WHEN ((OLD.is_active, OLD.day_of_week, OLD.end_time) IS DISTINCT FROM (NEW.is_active, NEW.day_of_week, NEW.end_time))
+    FOR EACH ROW WHEN (OLD.is_active IS DISTINCT FROM NEW.is_active OR OLD.day_of_week IS DISTINCT FROM NEW.day_of_week
+                       OR OLD.start_time IS DISTINCT FROM NEW.start_time OR OLD.end_time IS DISTINCT FROM NEW.end_time)
     EXECUTE FUNCTION fn_service_changes_after_update();
 CREATE TRIGGER trg_locations_service_change
     AFTER UPDATE ON locations
@@ -5529,6 +6357,7 @@ CREATE TRIGGER trg_physical_codes_before_write
 
 -- Genera códigos legibles tipo "AC-7KQ2-XH9D" (sin 0/O/1/I para evitar confusiones).
 -- p_reward_product_id NULL + p_reward_store_coin = código de fragmentos de TC.
+-- Un código con TiendaCoin es dinero: exige el ingreso reciente y el PIN, igual que ajustar monedas.
 CREATE FUNCTION fn_generate_physical_codes(
     p_reward_product_id uuid, p_count int,
     p_reward_quantity int DEFAULT 1, p_expires_at timestamptz DEFAULT NULL,
@@ -5543,6 +6372,9 @@ DECLARE
     v_made  int := 0;
     v_admin uuid := fn_assert_actor_role('ADMIN');
 BEGIN
+    IF p_reward_store_coin IS NOT NULL THEN
+        PERFORM fn_assert_recent_login('crear códigos con TiendaCoin');
+    END IF;
     IF p_count IS NULL OR p_count NOT BETWEEN 1 AND 5000 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Un lote tiene de 1 a 5000 códigos';
     END IF;
@@ -5777,7 +6609,19 @@ CREATE TRIGGER trg_game_sessions_no_delete
     BEFORE DELETE ON game_sessions
     FOR EACH ROW EXECUTE FUNCTION fn_forbid_modification();
 
+-- La primera compra abre los juegos (RF-GAM-06.12, RN-70): si no, bastaría con abrir varias cuentas para cobrar en cada una. ¿Le falta
+-- esa compra a este estudiante? La misma condición que ya usan los referidos y los cupos sin pagar: un pedido entregado, en
+-- efectivo o por DeUna, de más de 0. Lo digital pagado por transferencia se entrega al validar el comprobante, así que unos
+-- corazones o el Pase también sirven como primera compra.
+CREATE FUNCTION fn_games_need_purchase(p_user_id uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    PERFORM fn_assert_self(p_user_id);
+    RETURN fn_setting_bool('games_require_purchase') AND NOT fn_has_money_purchase(p_user_id);
+END $$;
+
 -- Empezar una ronda en un nivel ya abierto esta semana (sin nivel: el más alto que abrió).
+-- Exige la primera compra solo aquí: una partida en curso se termina igual.
 CREATE FUNCTION fn_game_start(p_user_id uuid, p_game_code text, p_level game_level_enum DEFAULT NULL) RETURNS game_sessions
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
@@ -5799,6 +6643,10 @@ BEGIN
     SELECT * INTO v_g FROM games WHERE code = lower(p_game_code) AND is_active;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'AP015', MESSAGE = 'Este juego no está disponible';
+    END IF;
+    IF fn_games_need_purchase(p_user_id) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP015',
+            MESSAGE = 'Para jugar, primero retira una compra pagada en efectivo o por transferencia';
     END IF;
     SELECT count(*), count(*) FILTER (WHERE game_code = v_g.code) INTO v_today, v_here
       FROM game_sessions WHERE user_id = p_user_id AND started_at >= fn_local_midnight(v_day);
@@ -5852,7 +6700,7 @@ BEGIN
     RETURN v_s;
 END $$;
 
--- Toma la partida en curso del propio estudiante, o explica por qué no se puede. INTERNA.
+-- Toma la partida del propio estudiante. Puede haber terminado ya: quien la llama decide qué hacer con ella. INTERNA.
 CREATE FUNCTION fn_game_open_session(p_session_id uuid, p_user_id uuid) RETURNS game_sessions
 LANGUAGE plpgsql AS $$
 DECLARE v_s game_sessions%ROWTYPE;
@@ -5862,9 +6710,6 @@ BEGIN
     SELECT * INTO v_s FROM game_sessions WHERE id = p_session_id AND user_id = p_user_id FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'AP015', MESSAGE = 'La partida no existe';
-    END IF;
-    IF v_s.status <> 'STARTED' THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP015', MESSAGE = 'La partida ya terminó';
     END IF;
     RETURN v_s;
 END $$;
@@ -5946,7 +6791,8 @@ END $$;
 
 -- Terminar la ronda. p_won lo dice la PWA y aquí se exige lo mínimo para creerle: el tiempo de la
 -- ronda, corazones y puntaje. p_hearts_left son los corazones con los que terminó. p_details guarda lo propio de
--- cada juego (líneas, pares, movimientos), sin datos personales.
+-- cada juego (líneas, pares, movimientos), sin datos personales. Repetirla devuelve el mismo resultado y no premia otra vez: con mala
+-- señal, la PWA reintenta sin saber si la primera llegó. La que se abandonó ya no se puede terminar.
 CREATE FUNCTION fn_game_finish(p_session_id uuid, p_user_id uuid, p_won boolean, p_score int,
                                p_hearts_left int DEFAULT NULL, p_details jsonb DEFAULT NULL)
 RETURNS game_sessions
@@ -5960,6 +6806,11 @@ DECLARE
     v_kept    boolean;                                   -- no perdió todos sus corazones: los recupera
     v_adv     record;
 BEGIN
+    IF v_s.status IN ('FINISHED', 'EXPIRED') THEN
+        RETURN v_s;
+    ELSIF v_s.status <> 'STARTED' THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP015', MESSAGE = 'Saliste de esa partida: ya no se puede terminar';
+    END IF;
     IF p_won IS NULL OR p_score IS NULL OR p_score < 0 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP015', MESSAGE = 'Falta si ganó o el puntaje es inválido';
     END IF;
@@ -6007,12 +6858,14 @@ BEGIN
 END $$;
 
 -- Salir de una partida sin terminarla: libera al estudiante para empezar otra. Cuenta como perdida y
--- en el tope del día.
+-- en el tope del día. Si ya había terminado, la devuelve como quedó.
 CREATE FUNCTION fn_game_abandon(p_session_id uuid, p_user_id uuid) RETURNS game_sessions
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_s game_sessions%ROWTYPE := fn_game_open_session(p_session_id, p_user_id);
 BEGIN
-    UPDATE game_sessions SET status = 'ABANDONED' WHERE id = v_s.id RETURNING * INTO v_s;
+    IF v_s.status = 'STARTED' THEN
+        UPDATE game_sessions SET status = 'ABANDONED' WHERE id = v_s.id RETURNING * INTO v_s;
+    END IF;
     RETURN v_s;
 END $$;
 
@@ -6071,7 +6924,7 @@ BEGIN
     RETURN v_new;
 END $$;
 
--- 10.8 Votos del mejor avatar del mes.
+-- 10.8 Votos del mejor avatar del mes. Solo se vota por quien sale en vw_public_profiles.
 CREATE FUNCTION fn_avatar_votes_before_insert() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_month date := fn_month_start(fn_local_today());
@@ -6085,11 +6938,13 @@ BEGIN
     END IF;
     BEGIN
         PERFORM fn_assert_eligible_student(NEW.voter_id);
-        PERFORM fn_assert_eligible_student(NEW.target_user_id);
     EXCEPTION WHEN SQLSTATE 'AP003' THEN
         RAISE EXCEPTION USING ERRCODE = 'AP005',
             MESSAGE = 'Votante y candidato deben ser estudiantes activos y no bloqueados';
     END;
+    IF NOT EXISTS (SELECT 1 FROM vw_public_profiles WHERE user_id = NEW.target_user_id) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP005', MESSAGE = 'Ese estudiante no participa en el concurso';
+    END IF;
     -- Serializa los votos del mismo votante para que el límite no tenga carreras
     -- (candado de transacción: no exige permisos sobre ninguna tabla).
     PERFORM pg_advisory_xact_lock(hashtextextended('vote:' || NEW.voter_id, 0));
@@ -6482,6 +7337,7 @@ CREATE FUNCTION fn_admin_grant_pass(p_user_id uuid, p_note text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('regalar el Pase');
     IF NULLIF(trim(p_note), '') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Indica el motivo del regalo';
     END IF;
@@ -6607,6 +7463,7 @@ BEGIN
 END $$;
 
 -- Regalo (ADMIN_GRANT) o corrección (ADMIN_ADJUSTMENT, ±) de TiendaCoin.
+-- Ajustar o regalar algo que vale dinero exige el ingreso reciente y el PIN: con un panel abierto se podría hacer sin él.
 CREATE FUNCTION fn_coin_admin_adjust(
     p_user_id uuid, p_amount numeric, p_note text,
     p_reason coin_reason_enum DEFAULT 'ADMIN_ADJUSTMENT', p_request_key text DEFAULT NULL
@@ -6614,6 +7471,7 @@ CREATE FUNCTION fn_coin_admin_adjust(
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('ajustar o regalar monedas');
     IF p_reason NOT IN ('ADMIN_GRANT', 'ADMIN_ADJUSTMENT') OR NULLIF(trim(p_note), '') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Un ajuste administrativo exige motivo y nota';
     END IF;
@@ -6634,6 +7492,7 @@ RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('ajustar giros, corazones o puntos');
     IF NULLIF(trim(p_note), '') IS NULL OR p_delta IS NULL OR p_delta = 0 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Un ajuste administrativo exige cantidad y nota';
     END IF;
@@ -6659,6 +7518,7 @@ RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('regalar un premio');
     IF NULLIF(trim(p_note), '') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'AP013', MESSAGE = 'Indica el motivo del regalo';
     END IF;
@@ -6710,6 +7570,18 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El usuario no existe';
     END IF;
     RETURN v_u;
+END $$;
+
+-- A quién avisar de un cambio delicado o de las capturas que esperan: a todos los administradores activos, también al que lo hizo. La
+-- llama también una tarea programada, que no tiene actor.
+CREATE FUNCTION fn_admin_alert_recipients() RETURNS TABLE (email varchar, full_name varchar, is_actor boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+#variable_conflict use_column
+BEGIN
+    IF fn_app_user_id() IS NOT NULL THEN                 -- sin nadie: una tarea programada
+        PERFORM fn_assert_actor_role('ADMIN');
+    END IF;
+    RETURN QUERY SELECT u.email, u.full_name, u.id = fn_app_user_id() FROM users u WHERE u.role = 'ADMIN' AND u.is_active ORDER BY u.created_at;
 END $$;
 
 
@@ -6866,6 +7738,21 @@ BEGIN
     -- Partidas que nadie terminó: cuentan como perdidas (el corazón ya se descontó al empezar).
     UPDATE game_sessions SET status = 'EXPIRED'
      WHERE id IN (SELECT id FROM game_sessions WHERE status = 'STARTED' AND expires_at <= now() FOR UPDATE SKIP LOCKED);
+END $$;
+
+-- 13.2 Suelta lo apartado que nadie pagó. Corre cada minuto y no toca lo que alguien está enviando en ese instante.
+CREATE PROCEDURE sp_expire_receipt_holds()
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_ids uuid[];
+BEGIN
+    SELECT array_agg(x.id) INTO v_ids
+      FROM (SELECT id FROM orders WHERE status = 'PENDING_VERIFICATION' AND receipt_sha256 IS NULL AND receipt_due_at <= now()
+             ORDER BY id FOR UPDATE SKIP LOCKED) x;
+    IF v_ids IS NULL THEN
+        RETURN;
+    END IF;
+    PERFORM fn_lock_order_stock(v_ids);
+    UPDATE orders SET status = 'CANCELLED', cancel_reason = 'NOT_PAID' WHERE id = ANY (v_ids);
 END $$;
 
 -- 13.3 Vencimiento de premios físicos no retirados. No recibe parámetros ni depende
@@ -7046,11 +7933,13 @@ END $$;
 --      saldos, el Admin documenta cómo se liquidaron y quedan en cero con un ajuste auditado.
 --      Antes se anulan sus pedidos abiertos en efectivo o TiendaCoin (así ninguna moneda vuelve
 --      después a la cuenta) y se exige resolver lo pagado por DeUna: hay dinero de por medio.
+--      Exige el ingreso reciente y el PIN: no se puede deshacer, y deja en cero el saldo de esa persona.
 CREATE FUNCTION fn_anonymize_user(p_user_id uuid, p_balance_note text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE v_balance numeric; v_orders uuid[];
 BEGIN
     PERFORM fn_assert_actor_role('ADMIN');
+    PERFORM fn_assert_recent_login('eliminar los datos de una cuenta');
     IF NOT EXISTS (SELECT 1 FROM users WHERE id = p_user_id AND anonymized_at IS NULL) THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El usuario no existe o ya fue anonimizado';
     END IF;
@@ -7107,20 +7996,62 @@ BEGIN
 END $$;
 
 
--- 13.8 Minimización de datos de seguridad (LOPDP): borra intentos de ingreso al
---      vencer su plazo, enlaces usados o vencidos y sesiones cerradas hace más de
---      30 días.
-CREATE PROCEDURE sp_purge_security_data()
+-- 13.8 Minimización de datos de seguridad (LOPDP), por lotes: el backend las llama hasta que devuelven menos de p_limit. Cada llamada es
+--      su propia transacción, así que lo borrado queda borrado aunque la siguiente falle. Van por separado: que una se atrase no detiene
+--      a la otra.
+-- Intentos de ingreso al vencer su plazo, enlaces usados o vencidos y sesiones cerradas hace más de 30 días. Devuelve cuántas filas
+-- borró de la tabla que más tenía.
+CREATE FUNCTION fn_purge_security_data(p_limit int) RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE v_days int := fn_setting_int('login_attempts_retention_days');
+DECLARE
+    v_days     int := fn_setting_int('login_attempts_retention_days');
+    v_sessions int;
+    v_attempts int;
+    v_tokens   int;
 BEGIN
-    DELETE FROM user_sessions s
-     WHERE LEAST(COALESCE(s.revoked_at, 'infinity'), COALESCE(s.rotated_at, 'infinity'), s.expires_at)
-           < now() - interval '30 days';
-    DELETE FROM login_attempts a
-     WHERE a.created_at < now() - make_interval(days => v_days)
-       AND NOT EXISTS (SELECT 1 FROM user_sessions s WHERE s.login_attempt_id = a.id);
-    DELETE FROM auth_tokens WHERE COALESCE(used_at, revoked_at, expires_at) < now() - interval '7 days';
+    DELETE FROM user_sessions WHERE id IN (
+        SELECT s.id FROM user_sessions s
+         WHERE LEAST(COALESCE(s.revoked_at, 'infinity'), COALESCE(s.rotated_at, 'infinity'), s.expires_at) < now() - interval '30 days'
+         LIMIT p_limit);
+    GET DIAGNOSTICS v_sessions = ROW_COUNT;
+    DELETE FROM login_attempts WHERE id IN (
+        SELECT a.id FROM login_attempts a
+         WHERE a.created_at < now() - make_interval(days => v_days)
+           AND NOT EXISTS (SELECT 1 FROM user_sessions s WHERE s.login_attempt_id = a.id)
+         ORDER BY a.created_at LIMIT p_limit);
+    GET DIAGNOSTICS v_attempts = ROW_COUNT;
+    DELETE FROM auth_tokens WHERE id IN (
+        SELECT t.id FROM auth_tokens t
+         WHERE COALESCE(t.used_at, t.revoked_at, t.expires_at) < now() - interval '7 days'
+         LIMIT p_limit);
+    GET DIAGNOSTICS v_tokens = ROW_COUNT;
+    RETURN GREATEST(v_sessions, v_attempts, v_tokens);
+END $$;
+
+-- Los datos de las cuentas que nunca confirmaron su correo. Nadie entró nunca a ellas, así que no tienen pedidos ni saldo. El
+-- correo queda libre para registrarse otra vez. Devuelve cuántas borró.
+CREATE FUNCTION fn_purge_unverified_accounts(p_limit int) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_user uuid; v_count int := 0;
+BEGIN
+    FOR v_user IN SELECT u.id FROM users u
+                   WHERE u.role = 'STUDENT' AND u.email_verified_at IS NULL AND u.anonymized_at IS NULL
+                     AND u.google_sub IS NULL AND u.last_login_at IS NULL
+                     AND u.created_at < now() - make_interval(days => fn_setting_int('unverified_account_days'))
+                     AND NOT EXISTS (SELECT 1 FROM auth_tokens t WHERE t.user_id = u.id AND t.used_at IS NULL AND t.revoked_at IS NULL
+                                        AND t.expires_at > now())
+                     AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
+                     AND NOT EXISTS (SELECT 1 FROM coin_balances b WHERE b.user_id = u.id AND b.balance > 0)
+                   ORDER BY u.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED LOOP
+        UPDATE users SET full_name = 'Usuario eliminado', display_name = NULL, email = 'anon+' || id || '@invalid.local',
+                         cedula = NULL, is_active = FALSE, anonymized_at = now()
+         WHERE id = v_user;
+        UPDATE auth_tokens SET created_ip = NULL WHERE user_id = v_user;
+        DELETE FROM user_avatar_equipped WHERE user_id = v_user;
+        PERFORM fn_audit_security('UNVERIFIED_ACCOUNT_PURGED', v_user);
+        v_count := v_count + 1;
+    END LOOP;
+    RETURN v_count;
 END $$;
 
 -- ============================================================================
@@ -7129,13 +8060,15 @@ END $$;
 
 -- Productos físicos disponibles en una escuela en un instante (por defecto, ahora).
 -- Los productos que solo se venden en promoción salen en fn_get_promotions.
+-- reservable_units dice cuántas puede apartar quien lo mira: sin eso, alguien transferiría y después recibiría AP013.
+-- available_stock es lo que queda en el carrito.
 CREATE FUNCTION fn_get_active_catalog(p_location_id uuid, p_at timestamptz DEFAULT now())
 RETURNS TABLE (
     cart_id uuid, cart_name varchar, schedule_id uuid, slot_name varchar,
     start_time time, end_time time,
     product_id uuid, product_name varchar, description text, image_url text,
     price numeric, coin_price numeric, points_reward int, is_special boolean, members_only boolean,
-    available_stock int
+    available_stock int, reservable_units int
 )
 LANGUAGE plpgsql STABLE AS $$
 #variable_conflict use_column
@@ -7146,18 +8079,24 @@ DECLARE
     v_pass   boolean   := fn_pass_active(fn_app_user_id());                 -- lo exclusivo, solo a quien tiene el Pase
 BEGIN
     RETURN QUERY
+    WITH turnos AS MATERIALIZED (
+        SELECT x.* FROM schedules x
+         WHERE x.location_id = p_location_id AND x.day_of_week = extract(isodow FROM v_local) AND x.is_active
+           AND v_local::time >= x.start_time AND v_local::time < x.end_time     -- semiabierto: sin duplicados
+           AND fn_schedule_serves(x.id, v_local::date)),
+    limites AS MATERIALIZED (                                                   -- una vez por carrito
+        SELECT t.cart_id, r.product_id, r.units
+          FROM (SELECT DISTINCT cart_id FROM turnos) t CROSS JOIN LATERAL fn_reservable_units(t.cart_id) r)
     SELECT c.id, c.name, s.id, s.slot_name, s.start_time, s.end_time,
            p.id, p.name, p.description, p.image_url, p.price,
            COALESCE(p.coin_price, round(p.price / v_value, 6)),
            COALESCE(p.points_reward, floor(p.price * v_points)::int),
-           p.is_special, p.members_only, ci.stock
-      FROM (SELECT x.* FROM schedules x
-             WHERE x.location_id = p_location_id AND x.day_of_week = extract(isodow FROM v_local) AND x.is_active
-               AND v_local::time >= x.start_time AND v_local::time < x.end_time     -- semiabierto: sin duplicados
-               AND fn_schedule_serves(x.id, v_local::date)) s
+           p.is_special, p.members_only, ci.stock, r.units
+      FROM turnos s
       JOIN carts c           ON c.id = s.cart_id
       JOIN cart_inventory ci ON ci.cart_id = c.id
       JOIN products p        ON p.id = ci.product_id
+      JOIN limites r         ON r.cart_id = ci.cart_id AND r.product_id = ci.product_id
      WHERE ci.stock > 0 AND p.is_active AND NOT p.is_exclusive AND NOT p.requires_promotion
        AND (v_pass OR NOT p.members_only)
      ORDER BY s.start_time, p.name;
@@ -7166,8 +8105,8 @@ END $$;
 -- Productos digitales a la venta para el estudiante de la sesión: personajes, prendas, corazones, cambio de
 -- personaje y el Pase, si la temporada sigue a la venta y no lo tiene (giros, solo si su salvaguarda lo
 -- permite). money_allowed dice si se puede pagar por transferencia o en efectivo; si no, solo con TC. Un
--- invitado no recibe nada. Excluye las prendas que ya tiene y lo exclusivo del Pase
--- si no lo tiene; informa las copias restantes de las ediciones limitadas.
+-- invitado recibe solo los productos especiales: para comprarlos crea una cuenta (AP022). Excluye las prendas que ya tiene y lo
+-- exclusivo del Pase si no lo tiene; informa las copias restantes de las ediciones limitadas.
 CREATE FUNCTION fn_get_digital_catalog()
 RETURNS TABLE (product_id uuid, product_name varchar, description text, image_url text,
                price numeric, coin_price numeric, points_reward int,
@@ -7186,7 +8125,7 @@ DECLARE
     v_pass   boolean := fn_pass_active(v_me);
     v_sale   boolean;                                    -- el Pase está a la venta para él
 BEGIN
-    IF NOT fn_user_has_role(v_me, 'STUDENT') THEN
+    IF v_me IS NOT NULL AND NOT fn_user_has_role(v_me, 'STUDENT') THEN
         RETURN;
     END IF;
     v_sale := NOT v_pass AND EXISTS (SELECT 1 FROM pass_seasons s WHERE s.id = fn_pass_season_id()
@@ -7201,6 +8140,7 @@ BEGIN
            NOT p.is_special AND (p.type <> 'DIGITAL_HEART' OR v_money)
       FROM products p
      WHERE p.type <> 'PHYSICAL' AND p.is_active AND NOT p.is_exclusive AND NOT p.requires_promotion AND p.price > 0
+       AND (v_me IS NOT NULL OR p.is_special)
        AND (v_pass OR NOT p.members_only)
        AND (p.type <> 'PASS' OR v_sale)
        AND (p.type <> 'DIGITAL_SPIN' OR v_spins)
@@ -7211,17 +8151,19 @@ BEGIN
 END $$;
 
 -- Promociones vigentes con sus productos, precio en TC y los cupos que le quedan al
--- estudiante de la sesión. Las exclusivas del Pase, solo a quien lo tiene.
+-- estudiante de la sesión. Las exclusivas del Pase, solo a quien lo tiene. Un invitado ve las demás: para comprarlas crea una
+-- cuenta (AP022).
+-- La imagen de la promoción y la de cada producto van en columnas distintas.
 CREATE FUNCTION fn_get_promotions(p_at timestamptz DEFAULT now())
 RETURNS TABLE (promotion_id uuid, promotion_code varchar, promotion_name varchar, description text,
-               image_url text, ends_at timestamptz, product_id uuid, product_name varchar,
+               promotion_image_url text, image_url text, ends_at timestamptz, product_id uuid, product_name varchar,
                product_type product_type_enum, list_price numeric, coin_price numeric,
                max_units_per_user int, units_left_for_user int, units_left_total int, members_only boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
 #variable_conflict use_column
 BEGIN
     RETURN QUERY
-    SELECT pr.id, pr.code, pr.name, pr.description, COALESCE(pr.image_url, p.image_url), pr.ends_at,
+    SELECT pr.id, pr.code, pr.name, pr.description, pr.image_url, p.image_url, pr.ends_at,
            p.id, p.name, p.type, p.price, pp.coin_price,
            pp.max_units_per_user,
            CASE WHEN pp.max_units_per_user IS NOT NULL AND fn_app_user_id() IS NOT NULL THEN
@@ -7245,17 +8187,19 @@ END $$;
 
 -- Juegos encendidos y lo que le toca al estudiante de la sesión: los corazones que tiene ahora (hearts) y
 -- cuántos de ellos son extra, su nivel y su racha de esta semana, cuándo se reinicia cada cosa, las
--- partidas que le quedan hoy, su récord y su puesto. Sin sesión, lo personal sale vacío. Las reglas de
--- cada nivel están en fn_get_game_levels.
+-- partidas que le quedan hoy, su récord y su puesto. coins_left_today es cuánto TiendaCoin puede ganar todavía hoy entre todos los
+-- juegos: la PWA lo dice antes de jugar, para que nadie espere un premio que no le llegaría. Sin sesión, lo personal sale vacío. Las
+-- reglas de cada nivel están en fn_get_game_levels.
 CREATE FUNCTION fn_get_games()
 RETURNS TABLE (game_code varchar, game_name varchar, description varchar, image_url text, daily_hearts int,
                hearts int, extra_hearts int, hearts_reset_at timestamptz, unlocked_level game_level_enum, win_streak int, wins_to_level_up int, level_resets_at timestamptz,
                ranking_top_n int, ranking_prize_name varchar, ranking_reward_quantity int, ranking_reward_tc numeric,
-               sessions_left_today int, best_score int, week_best_score int, week_position int)
+               sessions_left_today int, best_score int, week_best_score int, week_position int, coins_left_today numeric)
 LANGUAGE plpgsql STABLE AS $$
 #variable_conflict use_column
 DECLARE
     v_me   uuid := fn_app_user_id();
+    v_coins numeric := CASE WHEN v_me IS NOT NULL THEN fn_game_coin_cap_left(v_me) END;
     v_day  date := fn_local_today();
     v_week date := fn_game_week_start(v_day);
     v_max  int  := fn_setting_int('game_max_sessions_per_day');
@@ -7273,7 +8217,7 @@ BEGIN
            g.ranking_top_n, p.name, CASE WHEN p.id IS NOT NULL THEN g.ranking_reward_quantity END, g.ranking_reward_tc,
            CASE WHEN v_me IS NOT NULL THEN
                 GREATEST(LEAST(v_max - (SELECT COALESCE(sum(t.n), 0)::int FROM t), COALESCE(g.max_sessions_per_day, v_max) - COALESCE(h.n, 0)), 0) END,
-           NULLIF(pr.best_score, 0), w.best_score, w.rank_position
+           NULLIF(pr.best_score, 0), w.best_score, w.rank_position, v_coins
       FROM games g
       LEFT JOIN user_game_progress pr ON pr.user_id = v_me AND pr.game_code = g.code
       JOIN game_levels l ON l.game_code = g.code AND l.level = fn_week_level(pr, v_week)
@@ -7400,18 +8344,18 @@ SELECT u.id AS user_id,
   ) wp ON TRUE;
 
 -- 15.3 Billetera del estudiante: saldo, lo ganado hoy en los juegos, el
---      vencimiento, el estado del PIN y si puede usar la moneda.
+--      vencimiento, el estado del PIN y si puede usar la moneda. La confirmación del PIN que muestra es la de esta sesión.
 CREATE FUNCTION fn_wallet_security_status(p_user_id uuid)
 RETURNS TABLE (has_pin boolean, pin_locked boolean, step_up_until timestamptz)
 LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
 #variable_conflict use_column
+DECLARE c user_credentials%ROWTYPE;
 BEGIN
-    RETURN QUERY
-    SELECT c.pin_hash IS NOT NULL, c.pin_locked_at IS NOT NULL,
-           CASE WHEN c.step_up_until > now() THEN c.step_up_until END
-      FROM (SELECT p_user_id AS uid) x
-      LEFT JOIN user_credentials c ON c.user_id = x.uid
-     WHERE p_user_id = fn_app_user_id() OR fn_app_is_admin();
+    IF p_user_id IS DISTINCT FROM fn_app_user_id() AND NOT fn_app_is_admin() THEN
+        RETURN;
+    END IF;
+    SELECT * INTO c FROM user_credentials WHERE user_id = p_user_id;
+    RETURN QUERY SELECT c.pin_hash IS NOT NULL, fn_pin_locked(c), CASE WHEN fn_step_up_active(c) THEN c.step_up_until END;
 END $$;
 
 CREATE VIEW vw_user_wallet AS
@@ -7419,7 +8363,7 @@ SELECT u.id AS user_id,
        fn_coin_name() AS store_coin_name,
        cb.balance,
        fn_game_coin_earned_today(u.id) AS game_earned_today,
-       fn_setting_numeric('game_daily_coin_cap') AS game_daily_cap,
+       fn_game_coin_earned_today(u.id) + fn_game_coin_cap_left(u.id) AS game_daily_cap,   -- hasta cuánto llega hoy
        CASE WHEN cb.balance > 0 AND fn_setting_int('coin_inactivity_days') > 0 THEN
             fn_last_coin_activity(u.id) + make_interval(days => fn_setting_int('coin_inactivity_days'))
        END AS coins_expire_at,
@@ -7473,6 +8417,7 @@ SELECT s.rank_position, s.user_id,
 -- 15.7 Panel del vendedor: lo que hoy se retira en sus carritos, más lo ya pagado de esa
 --      escuela que quedó de otro turno. No muestra el QR ni el código: los da el cliente.
 --      El vendedor no lee la tabla orders: solo este panel.
+--      Saber cuáles son solo digitales lee únicamente las líneas de esos pedidos, y una vez: si no, recorrería toda la historia.
 CREATE VIEW vw_vendor_active_orders AS
 SELECT o.id AS order_id, o.order_code, o.cart_id, o.schedule_id, o.service_date,
        COALESCE(u.full_name, 'Invitado') AS customer_name,
@@ -7486,18 +8431,20 @@ SELECT o.id AS order_id, o.order_code, o.cart_id, o.schedule_id, o.service_date,
        CASE WHEN o.payment_method = 'CASH' THEN o.total_amount ELSE 0 END AS amount_to_collect,
        l.name AS location_name, c.name AS cart_name, s.slot_name, s.start_time, s.end_time, o.created_at, o.pickup_until,
        ((o.service_date + s.end_time) AT TIME ZONE fn_app_tz() <= now()) AS carried_over,   -- quedó de un turno anterior
-       NOT EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
-                    WHERE oi.order_id = o.id AND p.type = 'PHYSICAL') AS digital_only,       -- solo cobrar: llega a su cuenta
-       (SELECT string_agg(oi.quantity || 'x ' || oi.product_name
-                          || CASE WHEN oi.is_free_reward THEN ' (premio)'
-                                  WHEN oi.promotion_id IS NOT NULL THEN ' (promoción)' ELSE '' END,
-                          ', ' ORDER BY oi.product_name)
-          FROM order_items oi WHERE oi.order_id = o.id) AS items_summary
+       NOT COALESCE(i.has_physical, FALSE) AS digital_only,                                 -- solo cobrar: llega a su cuenta
+       i.items_summary
   FROM orders o
   LEFT JOIN users u ON u.id = o.user_id
   JOIN locations l ON l.id = o.location_id
   JOIN carts c ON c.id = o.cart_id
   JOIN schedules s ON s.id = o.schedule_id
+  LEFT JOIN LATERAL (
+        SELECT bool_or(p.type = 'PHYSICAL') AS has_physical,
+               string_agg(oi.quantity || 'x ' || oi.product_name
+                          || CASE WHEN oi.is_free_reward THEN ' (premio)'
+                                  WHEN oi.promotion_id IS NOT NULL THEN ' (promoción)' ELSE '' END,
+                          ', ' ORDER BY oi.product_name) AS items_summary
+          FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = o.id) i ON TRUE
  WHERE o.status IN ('VERIFIED', 'PENDING_CASH')
    AND o.service_date <= fn_local_today() AND o.pickup_until > now()
    AND ((SELECT fn_app_is_admin())
@@ -7528,6 +8475,7 @@ BEGIN
 END $$;
 
 -- 15.9 Auditoría completa de pedidos para el administrador.
+--      Dice también si se anuló tarde, que es una falta, y si se corrigió su validación.
 CREATE VIEW vw_admin_orders_audit AS
 SELECT o.id AS order_id, o.order_code, o.created_at, o.service_date,
        CASE WHEN o.user_id IS NOT NULL THEN 'REGISTRADO' ELSE 'INVITADO' END AS customer_type,
@@ -7549,7 +8497,8 @@ SELECT o.id AS order_id, o.order_code, o.created_at, o.service_date,
                           || CASE WHEN oi.is_free_reward THEN ' (premio)'
                                   WHEN oi.promotion_id IS NOT NULL THEN ' (promoción)' ELSE '' END,
                           ', ' ORDER BY oi.product_name)
-          FROM order_items oi WHERE oi.order_id = o.id) AS items_detail
+          FROM order_items oi WHERE oi.order_id = o.id) AS items_detail,
+       o.late_cancelled_at, o.validation_fixed_at
   FROM orders o
   LEFT JOIN users u      ON u.id = o.user_id
   LEFT JOIN users val_u  ON val_u.id = o.validated_by
@@ -7563,18 +8512,23 @@ SELECT o.id AS order_id, o.order_code, o.created_at, o.service_date,
   LEFT JOIN receipt_claims rc ON rc.order_id = o.id;
 
 -- 15.10 Comprobantes DeUna por validar (más antiguos primero).
+--       Solo lo que ya tiene captura, con el número que escribió el cliente: el ADMIN lo busca en su DeUna en vez de copiarlo de
+--       la imagen (RF-PAG-01.3, RF-PAG-01.20).
 CREATE VIEW vw_admin_pending_verifications AS
 SELECT o.id AS order_id, o.order_code, o.created_at,
-       (extract(epoch FROM now() - o.created_at) / 60)::int AS minutes_waiting,
+       (extract(epoch FROM now() - o.receipt_sent_at) / 60)::int AS minutes_waiting,
        o.service_date, s.slot_name, s.end_time,
        COALESCE(u.full_name, 'Invitado') AS customer_name,
        o.total_amount, o.receipt_image_url, o.receipt_sha256, o.pickup_until AS verify_before,
-       fn_fake_receipts(o.user_id) AS previous_fakes                  -- comprobantes falsos recientes de ese estudiante
+       fn_fake_receipts(o.user_id) AS previous_fakes,                 -- comprobantes falsos recientes de ese estudiante
+       o.receipt_sent_at, o.claimed_reference,
+       fn_admin_reference_repeated(o.id, o.claimed_reference) AS reference_repeated                                      -- otro pedido lo dijo o ya se validó con él: uno de los dos no es suyo
   FROM orders o
   LEFT JOIN users u ON u.id = o.user_id
   LEFT JOIN schedules s ON s.id = o.schedule_id
- WHERE o.status = 'PENDING_VERIFICATION'
- ORDER BY o.created_at;
+ WHERE o.status = 'PENDING_VERIFICATION' AND o.receipt_sha256 IS NOT NULL
+   AND NOT fn_receipt_can_change(o)                                    -- mientras el cliente la pueda cambiar, no se revisa
+ ORDER BY o.receipt_sent_at;
 
 -- 15.10.1 Pagado por DeUna y no retirado dentro del plazo. El producto sigue guardado: el
 --         administrador amplía el plazo, lo entrega, o anula (UNCLAIMED) y devuelve el dinero.
@@ -7603,7 +8557,9 @@ SELECT o.id AS order_id, o.order_code, o.status, o.cancel_reason,
        u.email AS customer_email,
        CASE WHEN o.deuna_reference IS NOT NULL THEN 'PAGO CONFIRMADO'     -- validado, o encontrado por un reclamo
             ELSE 'REVISAR SI LLEGÓ EL DINERO' END AS refund_check,
-       COALESCE(o.abandoned_at, o.cancelled_at) AS closed_at
+       COALESCE(o.abandoned_at, o.cancelled_at) AS closed_at,
+       o.claimed_reference, o.receipt_sent_at > o.cancelled_at AS receipt_was_late,     -- pagó, pero su captura llegó con el apartado ya vencido
+       fn_admin_reference_repeated(o.id, o.claimed_reference) AS reference_repeated                                      -- el mismo aviso que en la cola: que no se devuelva dos veces una transferencia
   FROM orders o
   LEFT JOIN users u ON u.id = o.user_id
  WHERE o.payment_method = 'DEUNA'
@@ -7755,11 +8711,12 @@ SELECT rp.id AS prize_id, rp.label, rp.tier, rp.product_id, rp.quantity,
 --       "Nombre I."; el avatar se lee de user_avatar_equipped, que es público. security_invoker = false a propósito: muestra a
 --       otros estudiantes sin exponer su correo, cédula ni saldos. Sin los bloqueados, igual que los rankings: tampoco
 --       se puede votar por ellos.
+--       Sale quien confirmó su correo: registrarse no exige abrirlo, y cualquiera pondría un nombre en el concurso.
 CREATE VIEW vw_public_profiles AS
 SELECT u.id AS user_id, fn_public_name(u.full_name, u.display_name) AS public_name, gs.best_streak
   FROM users u
   JOIN user_game_stats gs ON gs.user_id = u.id
- WHERE u.role = 'STUDENT' AND u.is_active AND NOT u.is_blocked AND u.anonymized_at IS NULL;
+ WHERE u.role = 'STUDENT' AND u.is_active AND NOT u.is_blocked AND u.anonymized_at IS NULL AND u.email_verified_at IS NOT NULL;
 
 -- 15.24 Panel de seguridad del administrador: cuentas con contraseña o PIN
 --       bloqueados, con fallos en 24 horas o con eventos de los últimos 30 días. Vista del propietario
@@ -7808,12 +8765,12 @@ SELECT m.user_id, 'ADMIN_GRANT', 'Pase AmaiCoin: ' || s.name, 1, m.premium_at
 -- ============================================================================
 -- 16. TRIGGERS DE updated_at RESTANTES
 -- ============================================================================
-CREATE TRIGGER trg_90_locations_touch      BEFORE UPDATE ON locations       FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
-CREATE TRIGGER trg_90_carts_touch          BEFORE UPDATE ON carts           FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
-CREATE TRIGGER trg_90_schedules_touch      BEFORE UPDATE ON schedules       FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
+CREATE TRIGGER trg_90_locations_touch      BEFORE UPDATE ON locations       FOR EACH ROW EXECUTE FUNCTION fn_touch_versioned();
+CREATE TRIGGER trg_90_carts_touch          BEFORE UPDATE ON carts           FOR EACH ROW EXECUTE FUNCTION fn_touch_versioned();
+CREATE TRIGGER trg_90_schedules_touch      BEFORE UPDATE ON schedules       FOR EACH ROW EXECUTE FUNCTION fn_touch_versioned();
 CREATE TRIGGER trg_90_avatar_slots_touch   BEFORE UPDATE ON avatar_slots    FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
 CREATE TRIGGER trg_90_roulette_touch       BEFORE UPDATE ON roulette_prizes FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
-CREATE TRIGGER trg_90_promotions_touch     BEFORE UPDATE ON promotions      FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
+CREATE TRIGGER trg_90_promotions_touch     BEFORE UPDATE ON promotions      FOR EACH ROW EXECUTE FUNCTION fn_touch_versioned();
 CREATE TRIGGER trg_90_pass_seasons_touch   BEFORE UPDATE ON pass_seasons    FOR EACH ROW EXECUTE FUNCTION fn_touch_updated_at();
 
 -- Historiales que no se corrigen: se insertan una vez y quedan.
@@ -7869,10 +8826,18 @@ CREATE INDEX idx_orders_pickup_until      ON orders (pickup_until) WHERE status 
 CREATE INDEX idx_orders_location_paid     ON orders (location_id, service_date) WHERE status = 'VERIFIED';
 CREATE INDEX idx_orders_receipts          ON orders (created_at) WHERE receipt_image_url IS NOT NULL;
 CREATE INDEX idx_orders_dispatched_at     ON orders (dispatched_at) WHERE status = 'DELIVERED';
-CREATE INDEX idx_orders_user_abandoned    ON orders (user_id, service_date) WHERE status = 'ABANDONED';
+CREATE INDEX idx_orders_user_missed       ON orders (user_id, service_date) WHERE status = 'ABANDONED' OR late_cancelled_at IS NOT NULL;   -- faltas
 CREATE INDEX idx_orders_pending_refunds   ON orders (created_at)
     WHERE payment_method = 'DEUNA' AND status IN ('CANCELLED', 'ABANDONED') AND refunded_at IS NULL;
 CREATE INDEX idx_orders_user_fake         ON orders (user_id) WHERE receipt_is_fake;
+CREATE INDEX idx_orders_unpaid_by_cart    ON orders (cart_id) WHERE status IN ('PENDING_VERIFICATION', 'PENDING_CASH');   -- topes sin pagar
+CREATE INDEX idx_orders_user_paid         ON orders (user_id) WHERE status = 'DELIVERED' AND payment_method IN ('CASH', 'DEUNA') AND total_amount > 0;
+CREATE INDEX idx_orders_cart_buyers       ON orders (cart_id, user_id) WHERE status = 'DELIVERED' AND payment_method IN ('CASH', 'DEUNA') AND total_amount > 0;
+CREATE INDEX idx_orders_receipt_due       ON orders (receipt_due_at) WHERE status = 'PENDING_VERIFICATION' AND receipt_sha256 IS NULL;
+CREATE INDEX idx_orders_receipt_sent      ON orders (receipt_sent_at) WHERE status = 'PENDING_VERIFICATION' AND receipt_sha256 IS NOT NULL;
+CREATE INDEX idx_orders_discarded_receipt ON orders (id) WHERE discarded_receipt_url IS NOT NULL;
+-- Completo a propósito: con uno parcial no se guarda cuántos valores distintos hay, y con una mala estimación PostgreSQL no lo elige.
+CREATE INDEX idx_orders_claimed_reference ON orders (fn_reference_key(claimed_reference));
 CREATE INDEX idx_receipt_claims_open      ON receipt_claims (created_at) WHERE status = 'OPEN';   -- cola del panel
 CREATE INDEX idx_order_items_order        ON order_items (order_id);
 CREATE INDEX idx_order_items_product      ON order_items (product_id);
@@ -7924,6 +8889,8 @@ CREATE INDEX idx_users_referred_by        ON users (referred_by, referral_reward
 CREATE INDEX idx_orders_user_open         ON orders (user_id) WHERE status IN ('PENDING_VERIFICATION', 'PENDING_CASH', 'VERIFIED');
 CREATE INDEX idx_cash_sessions_cart       ON cash_sessions (cart_id, service_date);
 CREATE INDEX idx_auth_tokens_user_purpose ON auth_tokens (user_id, purpose, created_at);
+CREATE INDEX idx_auth_tokens_verify_created ON auth_tokens (created_at) WHERE purpose = 'EMAIL_VERIFY';
+CREATE INDEX idx_users_unverified         ON users (created_at) WHERE email_verified_at IS NULL AND anonymized_at IS NULL;
 CREATE INDEX idx_login_attempts_user      ON login_attempts (user_id, created_at);
 CREATE INDEX idx_login_attempts_created   ON login_attempts (created_at);
 CREATE INDEX idx_login_attempts_ip        ON login_attempts (ip, created_at) WHERE NOT success;
@@ -7949,7 +8916,7 @@ END $$;
 -- 18. DATOS SEMILLA
 -- ============================================================================
 -- Los valores de la economía son iniciales: el negocio debe calibrarlos con
--- el simulador y los reportes de Java (consultas_reportes_v16.sql). is_sensitive = mueve
+-- el simulador y los reportes de Java (consultas_reportes.sql). is_sensitive = mueve
 -- dinero, topes o seguridad; is_locked = solo lo cambia el propietario con una migración.
 INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensitive, is_locked, description) VALUES
     -- Operación
@@ -7962,11 +8929,26 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('deuna_fake_threshold',             '2',     'INT',     1,    20,     TRUE,  FALSE, 'Comprobantes DeUna falsos en la ventana que suspenden el pago por transferencia'),
     ('deuna_suspension_days',            '30',    'INT',     1,    365,    TRUE,  FALSE, 'Días sin poder pagar por transferencia tras la suspensión'),
     ('receipt_claim_days',               '30',    'INT',     1,    90,     TRUE,  FALSE, 'Días para reclamar por un comprobante rechazado; mientras tanto su captura no se borra'),
+    ('deuna_hold_minutes',               '10',    'INT',     3,    60,     TRUE,  FALSE, 'Minutos que se aparta un pedido DeUna mientras el cliente transfiere y envía su captura'),
+    ('deuna_max_unpaid_holds',           '5',     'INT',     1,    100,    TRUE,  FALSE, 'Pedidos DeUna apartados sin enviar captura que admite una cuenta en una hora; pasado eso, espera'),
+    ('late_receipt_days',                '7',     'INT',     1,    60,     TRUE,  FALSE, 'Días tras vencer un apartado en que todavía se recibe la captura, para devolver ese dinero'),
+    ('receipt_retry_minutes',            '2',     'INT',     0,    10,     TRUE,  FALSE, 'Minutos en que se puede cambiar, una sola vez, la captura de una transferencia. El administrador la ve después. 0 = no se puede cambiar'),
+    ('receipt_alert_minutes',            '10',    'INT',     0,    1440,   TRUE,  FALSE, 'Minutos que puede esperar una captura, con su turno cerca, antes de avisar por correo a los administradores. 0 = no avisar'),
+    ('deuna_account_name',               '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Nombre que ve en DeUna quien transfiere, para comprobar que es la cuenta correcta'),
+    ('deuna_phone',                      '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Celular de la cuenta DeUna que recibe los pagos'),
+    ('deuna_qr_url',                     '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Imagen del QR de cobro de DeUna (dirección https)'),
     ('max_preorder_days',                '7',     'INT',     0,    60,     FALSE, FALSE, 'Con cuántos días de anticipación se puede pedir'),
     ('deuna_unscheduled_expiry_hours',   '48',    'INT',     1,    720,    FALSE, FALSE, 'Horas para validar un pedido DeUna solo digital antes de anularlo'),
     ('max_open_orders_per_user',         '3',     'INT',     1,    20,     TRUE,  FALSE, 'Pedidos abiertos (sin retirar) que puede tener un estudiante a la vez'),
     ('guest_max_units',                  '10',    'INT',     1,    100,    TRUE,  FALSE, 'Unidades que puede pedir un invitado en un pedido'),
-    ('student_max_units',                '20',    'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede pedir un estudiante en un pedido (nadie aparta todo el stock sin pagar)'),
+    ('guest_orders_enabled',             'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si se puede pedir sin cuenta. Apagado, los pedidos de invitado ya hechos siguen su curso'),
+    ('guest_stock_pct',                  '30',    'INT',     1,    100,    TRUE,  FALSE, '% del stock de cada producto de un carrito que pueden apartar, entre todos, los invitados con el pago sin validar'),
+    ('student_max_units',                '20',    'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede apartar un estudiante sin pago validado, sumando sus pedidos abiertos. También es el máximo de un pedido'),
+    ('new_account_max_units',            '10',    'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede apartar sin pago validado, sumando sus pedidos abiertos, quien aún no ha retirado ninguna compra'),
+    ('unproven_stock_pct',               '60',    'INT',     1,    100,    TRUE,  FALSE, '% del stock de cada producto de un carrito que pueden apartar sin pago validado, entre todos, los invitados y las cuentas que aún no han retirado ninguna compra'),
+    ('unproven_cap_from_buyers',         '30',    'INT',     0,    10000,  TRUE,  FALSE, 'Clientes distintos que deben haber retirado una compra en un carrito para que rija unproven_stock_pct. Antes, todos son nuevos y ese tope solo dejaría producto sin vender'),
+    ('person_stock_pct',                 '60',    'INT',     1,    100,    TRUE,  FALSE, '% de lo que queda de un producto en un carrito que puede llevarse una sola persona, contando lo que ya tiene por retirar. 100 = sin límite'),
+    ('cancel_grace_minutes',             '2',     'INT',     0,    60,     TRUE,  FALSE, 'Minutos desde que se hace un pedido en efectivo en que se puede anular sin falta aunque el turno ya haya empezado'),
     ('receipt_retention_days',           '90',    'INT',     30,   3650,   TRUE,  FALSE, 'Días que se conserva la captura de DeUna tras cerrar el pedido (LOPDP)'),
     -- Gamificación
     ('hearts_per_order',                 '1',     'INT',     0,    10,     TRUE,  FALSE, 'Corazones extra de regalo, en cada juego, por cada compra física entregada'),
@@ -7980,6 +8962,7 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('streak_bonus_every_days',          '7',     'INT',     0,    365,    TRUE,  FALSE, 'Cada cuántos días seguidos de giro gratis se gana 1 giro extra (0 = nunca)'),
     ('game_max_sessions_per_day',        '20',    'INT',     1,    100,    TRUE,  FALSE, 'Partidas por estudiante y día, sumando todos los juegos (juego responsable)'),
     ('game_grace_seconds',               '120',   'INT',     10,   600,    TRUE,  FALSE, 'Segundos extra, además de la ronda, para cargar, pausar y enviar el resultado'),
+    ('games_require_purchase',           'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si para jugar hay que haber retirado antes una compra pagada en efectivo o por transferencia. No cuentan las pagadas con TiendaCoin ni los premios'),
     ('weekly_ranking_top_n',             '3',     'INT',     1,    50,     TRUE,  FALSE, 'Puestos premiados del ranking semanal'),
     ('weekly_ranking_reward_product_id', '',      'UUID',    NULL, NULL,   TRUE,  FALSE, 'Producto premio del ranking semanal (vacío = sin producto)'),
     ('weekly_ranking_reward_quantity',   '1',     'INT',     1,    10,     TRUE,  FALSE, 'Unidades del producto premio por puesto'),
@@ -7992,6 +8975,8 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('store_coin_usd_value',             '1.10',  'NUMERIC', 0.01, 100,    TRUE,  TRUE,  'Valor en USD de 1 TiendaCoin, el mismo al ganarlo y al gastarlo. Cambiarlo cambia lo que ya tienen los estudiantes'),
     ('cashback_pct',                     '2',     'NUMERIC', 0,    20,     TRUE,  FALSE, '% de cada compra pagada con dinero, salvo el Pase, que vuelve como TiendaCoin'),
     ('game_daily_coin_cap',              '0.10',  'NUMERIC', 0,    5,      TRUE,  FALSE, 'Máximo de TiendaCoin por estudiante y día, sumando todos los juegos'),
+    ('game_coin_spend_pct',              '5',     'NUMERIC', 0,    100,    TRUE,  FALSE, '% de lo que un estudiante retiró pagado con dinero, salvo el Pase, que puede recuperar jugando dentro de game_coin_spend_days. 0 = los juegos no dan TiendaCoin'),
+    ('game_coin_spend_days',             '30',    'INT',     1,    365,    TRUE,  FALSE, 'Días hacia atrás en que se cuentan esas compras y lo ganado jugando'),
     ('coin_inactivity_days',             '180',   'INT',     0,    3650,   TRUE,  FALSE, 'Días sin actividad tras los que vence el TiendaCoin (0 = nunca)'),
     -- Pase AmaiCoin y referidos
     ('pass_season_months',               '3',     'INT',     1,    12,     TRUE,  FALSE, 'Meses que dura una temporada del Pase'),
@@ -8002,23 +8987,27 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('pass_cashback_bonus_pct',          '1',     'NUMERIC', 0,    20,     TRUE,  FALSE, '% extra de fragmentos por compra pagada con dinero con el Pase'),
     ('pass_hearts_per_order',            '1',     'INT',     0,    10,     TRUE,  FALSE, 'Corazones extra de regalo que suma el Pase, en cada juego, por compra física entregada'),
     ('referral_enabled',                 'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Programa de referidos activo'),
-    ('referral_bonus_tc',                '0.50',  'NUMERIC', 0,    20,     TRUE,  FALSE, 'TiendaCoin para quien invita y para el invitado'),
+    ('referral_bonus_tc',                '0.25',  'NUMERIC', 0,    20,     TRUE,  FALSE, 'TiendaCoin para cada uno, quien invita y el invitado. Los dos juntos no superan la mitad de la compra mínima'),
     ('referral_min_order_usd',           '2.00',  'NUMERIC', 0,    100,    TRUE,  FALSE, 'Compra mínima pagada con dinero que activa el premio del referido'),
     ('referral_window_days',             '7',     'INT',     1,    90,     TRUE,  FALSE, 'Días desde el registro para ingresar el código de quien invitó'),
     ('referral_max_per_month',           '5',     'INT',     0,    100,    TRUE,  FALSE, 'Premios por referir que cobra un estudiante al mes'),
     -- Seguridad y autenticación (los valores de contraseña los aplica el backend)
     ('local_login_enabled',              'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Permite crear cuentas e ingresar con correo y contraseña además de Google'),
+    ('one_account_per_mailbox',          'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si ana+1@gmail.com y a.na@gmail.com cuentan como ana@gmail.com, porque llegan al mismo buzón. Apagado, cada variante puede tener su cuenta'),
+    ('unverified_account_days',          '7',     'INT',     1,    365,    TRUE,  FALSE, 'Días tras los que se borran los datos de una cuenta de estudiante que nunca confirmó su correo'),
+    ('registration_emails_per_day',      '250',   'INT',     1,    100000, TRUE,  FALSE, 'Correos de confirmación que se envían en 24 horas. Déjalo por debajo del límite de tu plan de Brevo: lo que sobra es para contraseñas, desbloqueos y PIN'),
     ('google_allowed_domains',           '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Dominios de correo admitidos con Google, separados por comas (vacío = cualquiera)'),
     ('login_max_failed_attempts',        '3',     'INT',     1,    10,     TRUE,  FALSE, 'Contraseñas incorrectas seguidas que bloquean el ingreso con contraseña'),
     ('login_lockout_minutes',            '5',     'INT',     1,    60,     TRUE,  FALSE, 'Minutos del primer bloqueo de la contraseña; cada bloqueo seguido dura el doble'),
     ('login_lockout_max_minutes',        '60',    'INT',     5,    1440,   TRUE,  FALSE, 'Lo máximo que dura un bloqueo de la contraseña, por muchos que se acumulen'),
-    ('recent_login_minutes',             '5',     'INT',     1,    30,     TRUE,  FALSE, 'Minutos desde un ingreso correcto para crear el primer PIN o unir una cuenta de Google'),
+    ('recent_login_minutes',             '5',     'INT',     1,    30,     TRUE,  FALSE, 'Minutos desde el ingreso en esta sesión para crear el primer PIN o unir Google y, junto con el PIN del administrador, para los cambios delicados: parámetros sensibles, personal, monedas, regalos, corregir un pago validado y eliminar una cuenta'),
     ('password_min_length',              '10',    'INT',     8,    64,     TRUE,  FALSE, 'Longitud mínima de la contraseña (la valida el backend)'),
     ('auth_token_ttl_minutes',           '30',    'INT',     5,    1440,   TRUE,  FALSE, 'Vigencia de los enlaces de verificación, desbloqueo y restablecimiento'),
     ('auth_token_max_per_hour',          '3',     'INT',     1,    20,     TRUE,  FALSE, 'Enlaces por usuario, propósito y hora (evita bombardear un correo)'),
     ('pin_max_failed_attempts',          '3',     'INT',     1,    10,     TRUE,  FALSE, 'PIN incorrectos seguidos que bloquean las operaciones de dinero'),
+    ('admin_pin_lockout_minutes',        '15',    'INT',     5,    1440,   TRUE,  FALSE, 'Minutos que se bloquea el PIN de un administrador tras 3 fallos seguidos'),
     ('wallet_pin_required',              'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Pagar montos altos con TiendaCoin exige confirmar el PIN'),
-    ('wallet_pin_threshold_tc',          '5',     'NUMERIC', 0,    1000,   TRUE,  FALSE, 'Pagos con TiendaCoin por encima de este monto piden el PIN'),
+    ('wallet_pin_threshold_tc',          '5',     'NUMERIC', 0,    1000,   TRUE,  FALSE, 'TiendaCoin que se puede gastar en 24 horas sin confirmar el PIN, en un pago o en varios'),
     ('wallet_step_up_minutes',           '5',     'INT',     1,    60,     TRUE,  FALSE, 'Minutos que dura la confirmación del PIN'),
     ('session_refresh_days',             '30',    'INT',     1,    90,     TRUE,  FALSE, 'Vigencia del refresh token (se renueva al usarlo)'),
     ('session_absolute_days',            '90',    'INT',     1,    365,    TRUE,  FALSE, 'Días que dura como mucho una sesión desde el ingreso, aunque se renueve'),
@@ -8040,8 +9029,11 @@ SELECT 'DECLARACION_EDAD', 1, t, 'https://amaicoin.app/legal/declaracion-edad-v1
 -- tablero y se sigue) o al llegar a fallos_por_corazon parejas falladas (Cartas pares).
 -- Juegos. Nacen apagados: el ADMIN enciende cada uno cuando su pantalla esté publicada en la PWA. Sus
 -- niveles se crean solos y aquí se calibran: son un punto de partida para ajustar en el piloto con el
--- reporte resumen_juegos. En los tres juegos ganar da 0,005, 0,015 y 0,03 TC. Los tres primeros de cada
--- ranking semanal ganan 3 corazones de ese juego: un puntaje falseado no da monedas ni productos.
+-- reporte resumen_juegos. En los tres juegos ganar da 0,005, 0,015 y 0,03 TC, hasta el tope de cada estudiante
+-- (fn_game_coin_cap_left). Los tres primeros de cada ranking semanal ganan 3 corazones de ese juego: un puntaje falseado no da
+-- monedas ni productos.
+-- Cartas pares vale 100 puntos por pareja encontrada: la meta es encontrarlas todas. Esquiva y corre no tiene meta porque se gana al
+-- llegar al final: por eso su tiempo mínimo es casi toda la ronda.
 INSERT INTO games (code, name, description, sort_order) VALUES
     ('bloques',    'Bloques',           'Encaja las piezas que caen y llega al puntaje antes de que acabe el tiempo', 10),
     ('parejas',    'Cartas pares',      'Encuentra todas las parejas antes de que acabe el tiempo',                   20),
@@ -8057,9 +9049,9 @@ UPDATE game_levels l
     ('bloques',    'EASY',   120, 3,    20,  1000, 10000, 100, 0.005, '{"velocidad": 1.0}'),
     ('bloques',    'MEDIUM', 180, 3,    40,  2500, 15000, 100, 0.015, '{"velocidad": 1.4}'),
     ('bloques',    'HARD',   240, 2,    60,  5000, 20000, 100, 0.03,  '{"velocidad": 1.8}'),
-    ('parejas',    'EASY',   60,  3,    10,  0,    1000,  100, 0.005, '{"parejas": 6, "fallos_por_corazon": 4}'),
-    ('parejas',    'MEDIUM', 90,  3,    20,  0,    2000,  100, 0.015, '{"parejas": 10, "fallos_por_corazon": 6}'),
-    ('parejas',    'HARD',   120, 2,    30,  0,    3000,  100, 0.03,  '{"parejas": 15, "fallos_por_corazon": 8}')
+    ('parejas',    'EASY',   60,  3,    15,  600,  1000,  100, 0.005, '{"parejas": 6, "fallos_por_corazon": 4}'),
+    ('parejas',    'MEDIUM', 90,  3,    30,  1000, 2000,  100, 0.015, '{"parejas": 10, "fallos_por_corazon": 6}'),
+    ('parejas',    'HARD',   120, 2,    45,  1500, 3000,  100, 0.03,  '{"parejas": 15, "fallos_por_corazon": 8}')
   ) AS v (game, lvl, secs, hearts, min_s, goal, max_s, rate, tc, dif)
  WHERE l.game_code = v.game AND l.level = v.lvl::game_level_enum;
 

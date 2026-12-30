@@ -29,6 +29,7 @@ public class BrevoMailSender implements MailSender {
 
     private static final Logger log = LoggerFactory.getLogger(BrevoMailSender.class);
     private static final int INTENTOS = 3;
+    private static final int NOMBRE_MAXIMO = 70;                 // Brevo rechaza el correo entero si pasa
     private static final Pattern CODIGO = Pattern.compile("\"code\"\\s*:\\s*\"(\\w{1,60})\"");
 
     private final RestClient http;
@@ -70,7 +71,7 @@ public class BrevoMailSender implements MailSender {
     private Map<String, Object> cuerpo(MailMessage correo) {
         Map<String, Object> cuerpo = new LinkedHashMap<>();
         cuerpo.put("sender", Map.of("email", propiedades.from(), "name", propiedades.fromName()));
-        cuerpo.put("to", List.of(Map.of("email", correo.to(), "name", correo.name())));
+        cuerpo.put("to", List.of(Map.of("email", correo.to(), "name", nombre(correo.name()))));
         if (StringUtils.hasText(propiedades.replyTo())) {
             cuerpo.put("replyTo", Map.of("email", propiedades.replyTo()));
         }
@@ -84,6 +85,12 @@ public class BrevoMailSender implements MailSender {
         cuerpo.put("tags", List.of(correo.tag()));
         cuerpo.put("headers", Map.of("idempotencyKey", UUID.randomUUID().toString()));
         return cuerpo;
+    }
+
+    /** Un nombre puede tener hasta 120 caracteres. Se corta sin partir un emoji. */
+    private static String nombre(String completo) {
+        return completo.codePointCount(0, completo.length()) <= NOMBRE_MAXIMO ? completo
+                : completo.substring(0, completo.offsetByCodePoints(0, NOMBRE_MAXIMO)).strip();
     }
 
     private static boolean seArreglaSolo(HttpStatusCode estado) {

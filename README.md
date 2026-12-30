@@ -12,7 +12,9 @@ Necesitas JDK 21 y PostgreSQL. Para las pruebas, también Docker.
 1. Crea la base: `createdb -U postgres amaicoin`
 2. Crea los dos usuarios del backend, una sola vez:
    `psql -U postgres -d amaicoin -v clave_app=amaicoin_dev -v clave_admin=amaicoin_dev_admin -f database/crear_roles.sql`
-3. Arranca: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` (en Windows, `mvnw.cmd`). Flyway crea las tablas.
+3. Arranca: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` (en Windows, `mvnw.cmd`). Flyway crea las tablas. Si se queja de
+   que una migración aplicada cambió o falta, tu base es de antes de que se unieran en una sola V1: bórrala con
+   `dropdb -U postgres amaicoin` y vuelve al paso 1. Los usuarios del paso 2 ya existen.
 4. Comprueba: `http://localhost:8080/actuator/health` responde `UP`.
 5. Mira y prueba las rutas en `http://localhost:8080/swagger-ui.html`. La PWA puede generar sus tipos de TypeScript desde
    `http://localhost:8080/v3/api-docs`. Las dos páginas existen solo en desarrollo.
@@ -57,6 +59,18 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   dato está mal, `errors` dice cuál, como `items[0].quantity`, y por qué. Un 429
   trae además la cabecera `Retry-After` con los segundos que faltan, y un error inesperado (`INTERNAL_ERROR`), un
   `errorId`: búscalo en los registros del backend para saber qué pasó.
+
+## Quién paga con qué
+
+| | Transferencia DeUna | Efectivo | TiendaCoin | Promociones y productos especiales |
+|---|---|---|---|---|
+| Invitado | Sí | No | No | Los ve; para comprarlos crea una cuenta |
+| Estudiante con cuenta | Sí | Sí | Sí | Sí, solo con TiendaCoin |
+
+- Las promociones se ven sin sesión en `GET /api/public/promotions`, menos las que son solo para quien tiene el Pase. Los productos
+  especiales, en `GET /api/public/catalog` (los que se retiran, con `isSpecial`) y en `GET /api/public/digital-catalog` (los digitales).
+- Si un invitado los pide, `POST /api/guest/orders` responde 403 con `AP022` y no aparta nada. En `detail` viene el texto para mostrarle,
+  y la PWA debe llevarlo a crear la cuenta.
 
 ## Pagar con DeUna
 
@@ -140,14 +154,23 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 ## Jugar
 
-- Los juegos nacen apagados y sus niveles, sin premio. El administrador los calibra en
+- Los tres juegos iniciales nacen apagados y con sus reglas y premios puestos: 0,005, 0,015 y 0,03 TC por ganar en fácil, medio y
+  difícil. Uno que crees tú nace también apagado, y sin premio. El administrador los calibra en
   `PUT /api/admin/games/{code}/levels` y los enciende en `PUT /api/admin/games/{code}`. El estudiante necesita haber
   aceptado el reglamento y haber retirado una compra pagada en efectivo o por transferencia. Mientras le falte,
   `GET /api/student/games` trae `needsPurchase: true` y empezar responde `AP015`. Lo pagado con TiendaCoin no cuenta;
   unos corazones o el Pase pagados por transferencia, sí. Se apaga con el parámetro `games_require_purchase`.
+- **Los juegos devuelven una parte de lo que se compra.** En 30 días (`game_coin_spend_days`), un estudiante gana jugando hasta el 5 %
+  (`game_coin_spend_pct`) de lo que retiró pagado con dinero, sin contar el Pase, y nunca más de 0,10 TC al día
+  (`game_daily_coin_cap`). Quien compró 10 USD puede ganar hasta 0,45 TC. Sin compras en ese plazo juega, sube de nivel y compite, pero
+  no gana monedas. `GET /api/student/games` trae en `coinsLeftToday` cuánto le falta por ganar hoy: **la PWA debe decirlo antes de
+  empezar**, y no solo al terminar.
+- En «Cartas pares» cada pareja vale 100 puntos y se gana al encontrarlas todas: 600, 1.000 o 1.500. La PWA debe llevar así el
+  puntaje. Si prefieres otra cuenta, cambia `goalScore` en sus niveles.
 - La PWA empieza con `POST /api/student/games/{code}/sessions` y `{"level"}` opcional, y termina con
   `POST /api/student/games/sessions/{id}/finish` y `{"won", "score", "heartsLeft", "details"}`. Si la página se cerró,
-  `GET /api/student/games/sessions/current` devuelve la partida en curso.
+  `GET /api/student/games/sessions/current` devuelve la partida en curso. Si `finish` se queda sin respuesta, se repite: devuelve el
+  mismo resultado y no premia otra vez.
 - La base decide si se ganó: un puntaje imposible queda sin premio y aparece en `GET /api/admin/games/reports/sessions`.
   Conviene revisarlo antes del cierre, que es el domingo a las 00:30.
 - La ruleta se gira con `POST /api/student/roulette/spin` y `{"extra": false}`; el sorteo ocurre en la base y la PWA solo
@@ -234,7 +257,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Los parámetros se ven y se cambian en `/api/admin/settings`. Cada uno dice su rango y qué hace; el valor de la moneda y
   la venta de giros están bloqueados y solo cambian con una migración.
 - Antes de subir un premio, prueba el efecto en `POST /api/admin/profitability/simulation`. Después, revisa
-  `GET /api/admin/profitability/guardrails`: siete reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`.
+  `GET /api/admin/profitability/guardrails`: ocho reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`. La última compara lo que
+  pagaron los juegos con lo que compraron los estudiantes.
 - El premio por referido se paga dos veces, a quien invita y al invitado: los dos juntos no pasan de la mitad de la compra
   mínima. Con 2,00 USD de compra mínima, el tope es 0,45 TC para cada uno.
 - El concurso de avatares no exige haber comprado, ni para ganar ni para votar: con varias cuentas alguien se puede votar a sí mismo.
@@ -265,11 +289,12 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
   reiniciar el backend no ayuda. Las dos cuentan en el límite por IP de las rutas sin JWT.
 - Define `ALERT_EMAIL`: el backend te escribe si algo falla (sección Vigilar).
-- Lo que es igual para todos sin sesión (el catálogo de un invitado, las escuelas, los turnos, los textos legales y la configuración)
-  se recuerda 5 segundos en la memoria, para no preguntarle a la base lo mismo cientos de veces a la entrada. Un cambio del panel tarda
-  eso en verse. Se ajusta con `PUBLIC_CACHE_TTL`; con `0s` se apaga.
+- Lo que es igual para todos sin sesión (el catálogo y las promociones de un invitado, las escuelas, los turnos, los textos legales y
+  la configuración) se recuerda 5 segundos en la memoria, para no preguntarle a la base lo mismo cientos de veces a la entrada. Un
+  cambio del panel tarda eso en verse. Se ajusta con `PUBLIC_CACHE_TTL`; con `0s` se apaga.
 - Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
-  `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
+  `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo. Los pedidos sin cuenta, 120 por hora desde una misma IP
+  (`RATE_LIMIT_GUEST_ORDERS`), y sus capturas, el triple.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
   hosting. Compruébalo después de publicar: ingresa y mira tu IP en `GET /api/account/sessions`. Si todos aparecen con la
   misma, el proxy llega desde una IP pública: pon su red en `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`, en el formato
@@ -280,8 +305,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 Para un servidor con Ubuntu y Docker, como el KVM 1 de Hostinger. Todo está en `despliegue/`.
 
 **Elige la misma región para el servidor y para Supabase, y hazlo antes de crear los dos.** Supabase no se puede mover después. Una
-petición va y viene unas cinco veces a la base: con el servidor en Brasil y Supabase en Virginia, cada viaje tarda más de 100 ms y la
-meta de 350 ms no se cumple ni con una sola persona. Para Ecuador sirve Virginia (`us-east-1` en Supabase) o São Paulo (`sa-east-1`),
+petición va y viene unas tres veces a la base, y mientras un pedido se confirma nadie más puede apartar ese producto: con el servidor en
+Brasil y Supabase en Virginia, cada viaje tarda más de 100 ms, los pedidos de lo más vendido hacen fila y la meta de 350 ms no se
+cumple. Para Ecuador sirve Virginia (`us-east-1` en Supabase) o São Paulo (`sa-east-1`),
 según dónde tenga centros de datos tu hosting. Al encender, el backend mide ese viaje, lo escribe en el registro («La base responde
 en … ms») y te avisa por correo si pasa de 30 ms.
 
@@ -318,11 +344,6 @@ despliegue/publicar.sh --lista           # las que siguen guardadas en el servid
 
 - **La base no vuelve.** Una migración aplicada no se deshace: por eso cada una debe servir también para el código anterior (sección
   Cambiar la base). Restaurar un respaldo borraría los pedidos que llegaron después: es solo para cuando los datos se dañaron.
-- La V9 cumple esa regla con una excepción: con el código anterior se sigue pidiendo, pagando y entregando, pero nadie puede
-  confirmar su PIN, porque ese código no dice desde qué sesión actúa. Mientras tanto no se gastan más de 5 TC al día ni se hacen
-  cambios delicados. No importa si la V9 ya está cuando se publique por primera vez.
-- La V11 también sirve para el código anterior, con dos diferencias: al validar un número que no es el del cliente responde un error y no
-  hay cómo confirmarlo, y una captura cambiada tarda en borrarse hasta que vuelva la versión nueva.
 - Después, corrige, y publica una versión nueva. No borres la que falló: así queda en el historial.
 
 ### Vigilar
@@ -347,7 +368,8 @@ Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
 
 1. Crea, una sola vez, un usuario que solo lee:
    `psql "<conexión directa>" -v clave_respaldo='<clave larga>' -f database/crear_rol_respaldo.sql`
-2. Crea `despliegue/respaldo.env`; las variables están explicadas al inicio de `despliegue/respaldar.sh`.
+2. Crea `despliegue/respaldo.env`. Al inicio de `despliegue/respaldar.sh` hay un ejemplo listo para copiar. Define también `AVISO_URL`,
+   con una dirección gratuita de healthchecks.io: es lo único que te avisa si un día el respaldo no se hizo.
 3. Pon el servidor en la hora de Ecuador: `timedatectl set-timezone America/Guayaquil && systemctl restart cron`. Suele venir en
    UTC, y ahí las 02:30 son las 21:30 de Ecuador. Al backend no le afecta: sus tareas ya usan la hora de Ecuador.
 4. Pruébalo con `despliegue/respaldar.sh`, y programa las 02:30 con `crontab -e`:
@@ -431,8 +453,8 @@ y la ataca con los dos usuarios del backend, también con muchas personas a la v
 número, CP-NN, va en el nombre de cada sección). Tarda alrededor de un minuto. Necesita Docker y
 `pip install "psycopg[binary]"`; con `--url` usa un PostgreSQL que ya tengas, en una base aparte que borra al terminar.
 
-GitHub hace las dos cosas en cada push a `main`: el resultado sale en la pestaña Actions. Ahí queda también, como archivo
-`esquema-vigente`, la base completa con todas las migraciones aplicadas; en tu computadora sale con
+GitHub hace las dos cosas en cada push a `main`, y la de la base, en PostgreSQL 15 a 19: el resultado sale en la pestaña Actions.
+Ahí queda también, como archivo `esquema-vigente`, la base completa con todas las migraciones aplicadas; en tu computadora sale con
 `python3 database/esquema_vigente.py`.
 
 Los lunes, y cada vez que cambia `pom.xml`, GitHub busca fallas de seguridad conocidas en las bibliotecas (Actions,
@@ -454,7 +476,7 @@ propia copia del backend con una base aparte, que borran al terminar.
 
 | Carpeta | Qué contiene |
 |---|---|
-| `database` | `schema_v16.sql` (la fuente de V1 y de R), `crear_roles.sql`, `generar_migraciones.py`, `esquema_vigente.py` y `probar_base.py` |
+| `database` | `schema.sql` (la fuente de V1 y de R), `crear_roles.sql`, `generar_migraciones.py`, `esquema_vigente.py` y `probar_base.py` |
 | `carga` | `medir_base.py` (la base, con pgbench), el plan de JMeter y `preparar.py` |
 | `despliegue` | Lo del servidor: `compose.yml`, `Caddyfile`, `publicar.sh` y los respaldos |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
@@ -469,9 +491,10 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V12__agregar_columna.sql`.
-   Nunca edites uno que ya se aplicó. Lo que hay hoy en la base está en `esquema-vigente` (sección Probar): `schema_v16.sql` solo
-   trae lo de V1 y la seguridad.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V3__agregar_columna.sql`.
+   Nunca edites uno que ya se aplicó en una base con datos que importan. Lo que hay hoy en la base está en `esquema-vigente` (sección
+   Probar): `schema.sql` solo trae lo de V1 y la seguridad. Mientras no haya ninguna base publicada, puedes cambiar `schema.sql`
+   directamente y volver a crear las de prueba.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la
    seguridad junto con tu cambio.
 3. Agrega la regla nueva a `database/probar_base.py` y ejecútalo.

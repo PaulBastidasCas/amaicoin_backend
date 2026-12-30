@@ -56,6 +56,17 @@ class BrevoMailSenderTest {
         brevo.verify();
     }
 
+    /** Brevo rechaza el correo entero si el nombre pasa de 70, y una cuenta admite 120. */
+    @Test
+    void unNombreLargoSeRecortaSinPartirUnEmoji() {
+        MailSender correos = correos(0);
+        String largo = "Ana ".repeat(17) + "A🍭🍭🍭🍭🍭";                      // 74 caracteres
+        brevo.expect(requestTo(URL)).andExpect(jsonPath("$.to[0].name").value("Ana ".repeat(17) + "A🍭"))
+                .andRespond(withStatus(HttpStatus.CREATED));
+        correos.send(correo(0, largo));
+        brevo.verify();
+    }
+
     @Test
     void conPlantillaPasaLosDatosYNoElHtml() {
         MailSender correos = correos(7);
@@ -108,8 +119,12 @@ class BrevoMailSenderTest {
     }
 
     private static MailMessage correo(long plantilla) {
+        return correo(plantilla, "Ana <b>");
+    }
+
+    private static MailMessage correo(long plantilla, String nombre) {
         return new AuthMailTemplates(new WebProperties("https://app.example", List.of()), propiedades(plantilla))
-                .render(new AuthMail(AuthTokenPurpose.PASSWORD_RESET, "ana@example.com", "Ana <b>", TOKEN, 30));
+                .render(new AuthMail(AuthTokenPurpose.PASSWORD_RESET, "ana@example.com", nombre, TOKEN, 30));
     }
 
     private static MailProperties propiedades(long plantilla) {

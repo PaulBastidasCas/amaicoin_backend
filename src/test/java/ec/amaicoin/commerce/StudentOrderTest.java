@@ -79,10 +79,23 @@ class StudentOrderTest extends StoreTest {
         pedir(ana, "CASH", 2, "0.75", clave).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(valor(creado, "id")));
         catalogo().andExpect(jsonPath("$[0].availableStock").value(3));
+        // La lista lee el pedido por otro camino: debe decir lo mismo.
         api.perform(con(ana, get("/api/student/orders"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(valor(creado, "id")))
+                .andExpect(jsonPath("$.items[0].qrToken").value(valor(creado, "qrToken")))
+                .andExpect(jsonPath("$.items[0].pickupCode").value(valor(creado, "pickupCode")))
+                .andExpect(jsonPath("$.items[0].totalAmount").value(1.5))
+                .andExpect(jsonPath("$.items[0].pickup.startTime").value(startsWith("08:00")))
+                .andExpect(jsonPath("$.items[0].freeCancelUntil").isNotEmpty())
+                .andExpect(jsonPath("$.items[0].receiptDueAt").isEmpty())
                 .andExpect(jsonPath("$.items[0].items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].items[0].lineTotal").value(1.5))
                 .andExpect(jsonPath("$.hasNext").value(false));
+        api.perform(con(ana, get("/api/student/orders/{id}", valor(creado, "id")))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.pickup.startTime").value(startsWith("08:00")))
+                .andExpect(jsonPath("$.freeCancelUntil").isNotEmpty()).andExpect(jsonPath("$.receiptDueAt").isEmpty())
+                .andExpect(jsonPath("$.items[0].lineTotal").value(1.5));
     }
 
     /** RF-PAG-02.6: lo que se le dijo antes de confirmar es lo que rige después. */

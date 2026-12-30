@@ -1,5 +1,5 @@
 /**
  * Servicios de «Pedidos», con sus transacciones.
- * <p>OrderService y GuestOrderService: llaman a la base una sola vez y vuelven a leer el pedido.
+ * <p>OrderService y GuestOrderService: la base cambia el pedido y lo devuelve completo en una sola llamada.
  */
 package ec.amaicoin.commerce.order.application;

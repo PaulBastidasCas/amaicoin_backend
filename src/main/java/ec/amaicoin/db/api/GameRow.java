@@ -9,5 +9,5 @@ public record GameRow(String gameCode, String gameName, String description, Stri
         Integer hearts, Integer extraHearts, OffsetDateTime heartsResetAt, GameDifficulty unlockedLevel,
         Integer winStreak, int winsToLevelUp, OffsetDateTime levelResetsAt, int rankingTopN, String rankingPrizeName,
         Integer rankingRewardQuantity, BigDecimal rankingRewardTc, Integer sessionsLeftToday, Integer bestScore,
-        Integer weekBestScore, Integer weekPosition) {
+        Integer weekBestScore, Integer weekPosition, BigDecimal coinsLeftToday) {
 }

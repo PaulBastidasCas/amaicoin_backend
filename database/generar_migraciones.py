@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenera V1 y R de db/migration desde schema_v16.sql, que es la fuente.
+"""Regenera V1 y R de db/migration desde schema.sql, que es la fuente.
 
 Uso:  python generar_migraciones.py             escribe V1 y R
       python generar_migraciones.py --revisar   no escribe: falla si alguna quedó desactualizada
@@ -12,9 +12,9 @@ una migración V nueva, y después se ejecuta este programa.
 import hashlib, pathlib, sys
 D = pathlib.Path(__file__).resolve().parent; RAYA = "-- " + "=" * 76 + "\n"
 M = next((p for p in (D / "db/migration", D.parent / "src/main/resources/db/migration") if p.is_dir()), D / "db/migration")   # suelto o dentro del backend
-s = (D / "schema_v16.sql").read_text(encoding="utf-8")
+s = (D / "schema.sql").read_text(encoding="utf-8")
 a, b = s.index(RAYA + "-- 19. SEGURIDAD"), s.index(RAYA + "-- 20. DICCIONARIO")
-cab = lambda t, extra="": f"{RAYA}--  AMAICOIN V16 · {t}\n--  Archivo generado desde schema_v16.sql, que es la fuente: no lo edites aquí.\n{extra}{RAYA}\n"
+cab = lambda t, extra="": f"{RAYA}--  AMAICOIN · {t}\n--  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.\n{extra}{RAYA}\n"
 V1, R = "V1__amaicoin_esquema.sql", "R__amaicoin_seguridad.sql"
 nuevo = {V1: cab("V1: ESQUEMA (secciones 1 a 18 y 20)") + s[:a] + s[b:]}
 texto = {p.name: p.read_text(encoding="utf-8") for p in M.glob("V*.sql")} | nuevo

@@ -18,7 +18,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 
 /**
@@ -63,7 +65,7 @@ public class DbApi {
     public record GameWeek(int bestScore, int rankPosition) {
     }
 
-    public record CreatedOrder(UUID id, String qrToken) {
+    public record CreatedGuestOrder(String qrToken, GuestOrderRow order) {
     }
 
     /**
@@ -287,18 +289,36 @@ public class DbApi {
     }
 
     /**
-     * Crea el pedido del actor, o de un invitado si no hay actor. Con una clave repetida devuelve el que ya existe. Uno por
+     * Crea el pedido del actor y lo devuelve completo, una fila por línea. Con una clave repetida devuelve el que ya existe. Uno por
      * DeUna queda apartado unos minutos, hasta que llegue su captura con {@link #submitReceipt}.
      */
-    public CreatedOrder createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
+    public List<OrderDetailRow> createOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
+            LocalDate serviceDate) {
+        return pedir(method, itemsJson, requestKey, scheduleId, serviceDate).andRead("fn_order_detail", "id")
+                .list(jdbc, OrderDetailRow.class);
+    }
+
+    /** Igual que {@link #createOrder}, sin actor. */
+    public CreatedGuestOrder createGuestOrder(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
+            LocalDate serviceDate) {
+        RowMapper<GuestOrderRow> pedido = DataClassRowMapper.newInstance(GuestOrderRow.class);
+        return pedir(method, itemsJson, requestKey, scheduleId, serviceDate).andRead("fn_guest_order", "qr_token")
+                .one(jdbc, (fila, n) -> new CreatedGuestOrder(fila.getString("read_by"), pedido.mapRow(fila, n)));
+    }
+
+    private static DbCall pedir(PaymentMethod method, String itemsJson, String requestKey, UUID scheduleId,
             LocalDate serviceDate) {
         return DbCall.of("fn_create_order")
                 .withEnum("p_payment_method", "payment_method_enum", method)
                 .withCast("p_items", "jsonb", itemsJson)
                 .with("p_request_key", requestKey)
                 .withOptional("p_schedule_id", scheduleId)
-                .withOptional("p_service_date", serviceDate)
-                .one(jdbc, (fila, n) -> new CreatedOrder(fila.getObject("id", UUID.class), fila.getString("qr_token")));
+                .withOptional("p_service_date", serviceDate);
+    }
+
+    /** El pedido propio, una fila por línea. Vacío si no existe o es de otra persona. */
+    public List<OrderDetailRow> orderDetail(UUID orderId) {
+        return DbCall.of("fn_order_detail").with("p_order_id", orderId).list(jdbc, OrderDetailRow.class);
     }
 
     /**
@@ -372,17 +392,21 @@ public class DbApi {
                 .withOptional("p_reference", reference).run(jdbc);
     }
 
-    public void addOrderItem(UUID orderId, String itemJson) {
-        DbCall.of("fn_add_order_item").with("p_order_id", orderId).withCast("p_item", "jsonb", itemJson).run(jdbc);
+    /** Devuelve el pedido como quedó, igual que las dos siguientes. */
+    public List<OrderDetailRow> addOrderItem(UUID orderId, String itemJson) {
+        return DbCall.of("fn_add_order_item").with("p_order_id", orderId).withCast("p_item", "jsonb", itemJson)
+                .andRead("fn_order_detail", "order_id").list(jdbc, OrderDetailRow.class);
     }
 
-    public void removeOrderItem(UUID orderItemId) {
-        DbCall.of("fn_remove_order_item").with("p_order_item_id", orderItemId).run(jdbc);
+    public List<OrderDetailRow> removeOrderItem(UUID orderItemId) {
+        return DbCall.of("fn_remove_order_item").with("p_order_item_id", orderItemId)
+                .andRead("fn_order_detail", "order_id").list(jdbc, OrderDetailRow.class);
     }
 
     /** Con el motivo que rige por defecto: lo pidió el cliente. */
-    public void cancelOrder(UUID orderId) {
-        DbCall.of("fn_cancel_order").with("p_order_id", orderId).run(jdbc);
+    public List<OrderDetailRow> cancelOrder(UUID orderId) {
+        return DbCall.of("fn_cancel_order").with("p_order_id", orderId)
+                .andRead("fn_order_detail", "order_id").list(jdbc, OrderDetailRow.class);
     }
 
     public OrderTicketRow cancelOrder(UUID orderId, CancelReason reason) {

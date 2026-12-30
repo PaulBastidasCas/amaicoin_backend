@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
-/** Las contraseñas más usadas de las filtraciones conocidas (SecLists, licencia MIT): son las primeras que se prueban. */
+/** Las contraseñas más usadas de las filtraciones conocidas (SecLists, licencia MIT: AVISOS.md): son las primeras que se prueban. */
 @Component
 public class LeakedPasswords {
 

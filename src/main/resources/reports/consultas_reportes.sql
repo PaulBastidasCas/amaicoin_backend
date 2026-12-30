@@ -1,5 +1,5 @@
 -- ============================================================================
---  AMAICOIN V16 · CONSULTAS QUE EJECUTA JAVA (NamedParameterJdbcTemplate o JdbcClient)
+--  AMAICOIN · CONSULTAS QUE EJECUTA JAVA (NamedParameterJdbcTemplate o JdbcClient)
 -- ============================================================================
 --  No crean nada en la base. Van en src/main/resources/reports/ y se ejecutan dentro de
 --  una transacción con el actor declarado: por RLS, solo un ADMIN ve los datos de
@@ -128,7 +128,7 @@ SELECT round(ventas, 2) AS ventas_usd, round(margen, 2) AS margen_bruto_usd, rou
   FROM b;
 
 -- name: guardarrailes
--- Siete reglas que mantienen la economía sana y lejos del juego de azar: OK, REVISAR o ALERTA (RF-MON-08.8).
+-- Ocho reglas que mantienen la economía sana y lejos del juego de azar: OK, REVISAR o ALERTA (RF-MON-08.8).
 WITH s AS (
     SELECT fn_setting_numeric('store_coin_usd_value') AS usd,
            2 * fn_setting_numeric('referral_bonus_tc') * fn_setting_numeric('store_coin_usd_value') AS ref_bonus,   -- lo cobran los dos
@@ -156,6 +156,14 @@ WITH s AS (
 ), f AS (            -- marcos que ninguna temporada ha usado
     SELECT count(*) AS libres FROM products p
      WHERE p.avatar_slot = 'FRAME' AND p.is_active AND NOT EXISTS (SELECT 1 FROM pass_rewards r WHERE r.product_id = p.id)
+), d AS (            -- desde cuándo se cuentan las compras y lo ganado jugando
+    SELECT now() - make_interval(days => fn_setting_int('game_coin_spend_days')) AS desde
+), g AS (            -- lo que pagan los juegos frente a lo que compraron los estudiantes con dinero, sin el Pase
+    SELECT (SELECT COALESCE(SUM(c.amount), 0) FROM coin_ledger c WHERE c.reason = 'GAME_REWARD' AND c.created_at >= d.desde) * s.usd AS pagado,
+           (SELECT COALESCE(SUM(oi.line_total), 0) FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id
+             WHERE o.user_id IS NOT NULL AND o.status = 'DELIVERED' AND o.payment_method IN ('CASH', 'DEUNA') AND p.type <> 'PASS'
+               AND o.dispatched_at >= d.desde) AS ventas
+      FROM d, s
 )
 SELECT 1 AS rule_no, 'En ningún nivel una victoria paga más de lo que cuestan los corazones que arriesga' AS rule,
        COALESCE(malos, 'todos los juegos encendidos cumplen') AS current_value,
@@ -183,6 +191,14 @@ SELECT 6, 'Hay una temporada del Pase en curso o programada',
 UNION ALL
 SELECT 7, 'Hay un marco sin usar para la siguiente temporada del Pase',
        format('%s marcos sin usar', libres), CASE WHEN libres = 0 THEN 'REVISAR' ELSE 'OK' END FROM f
+UNION ALL
+-- Puede pasar un poco del tope al terminar una temporada de clases: las compras salen de la cuenta antes que lo ganado con ellas.
+SELECT 8, 'Los juegos devuelven a los estudiantes, como mucho, game_coin_spend_pct de lo que compran con dinero',
+       format('%s USD en monedas por %s USD en compras de %s días; el tope es %s %%', round(pagado, 2), round(ventas, 2),
+              fn_setting_int('game_coin_spend_days'), trim_scale(fn_setting_numeric('game_coin_spend_pct'))),
+       CASE WHEN ventas = 0 THEN 'SIN DATOS'
+            WHEN pagado <= ventas * fn_setting_numeric('game_coin_spend_pct') / 100 THEN 'OK'
+            WHEN pagado <= ventas * fn_setting_numeric('game_coin_spend_pct') / 50 THEN 'REVISAR' ELSE 'ALERTA' END FROM g
  ORDER BY rule_no;
 
 -- name: indicadores_mensuales

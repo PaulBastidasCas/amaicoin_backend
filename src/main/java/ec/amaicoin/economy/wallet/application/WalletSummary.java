@@ -5,7 +5,8 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /**
- * La billetera del estudiante. {@code coinsExpireAt} es cuándo vence el saldo si no hay actividad. {@code pinConfirmedUntil}
+ * La billetera del estudiante. {@code gameDailyCap} es hasta cuánto puede llegar hoy jugando, según lo que compró en los últimos
+ * días. {@code coinsExpireAt} es cuándo vence el saldo si no hay actividad. {@code pinConfirmedUntil}
  * es hasta cuándo puede pagar montos altos sin volver a escribir el PIN.
  */
 public record WalletSummary(String coinName, BigDecimal balance, BigDecimal gameEarnedToday, BigDecimal gameDailyCap,

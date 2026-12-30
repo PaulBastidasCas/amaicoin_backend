@@ -87,7 +87,7 @@ class ProfitabilityTest extends StoreTest {
                 .andExpect(jsonPath("$[0].month").value(consultaComoPropietario("SELECT fn_month_start(fn_local_today())")));
         ver("indicators").andExpect(jsonPath("$[0].ordersDelivered").value(greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$[0].newUsers").value(greaterThanOrEqualTo(1)));
-        ver("guardrails").andExpect(jsonPath("$.length()").value(7)).andExpect(jsonPath("$[1].status").value("OK"))
+        ver("guardrails").andExpect(jsonPath("$.length()").value(8)).andExpect(jsonPath("$[1].status").value("OK"))
                 .andExpect(jsonPath("$[3].status").value("OK"));
     }
 

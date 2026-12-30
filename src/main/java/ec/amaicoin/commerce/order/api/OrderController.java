@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+/** De quién es cada pedido lo comprueba la base, con el usuario de la sesión. */
 @RestController
 @RequestMapping("/api/student/orders")
 public class OrderController {
@@ -50,45 +51,41 @@ public class OrderController {
     /** Con DeUna queda apartado: la PWA muestra a dónde transferir solo después de esta respuesta. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public OrderDetail create(@Valid @RequestBody NewOrder datos, JwtAuthenticationToken sesion) {
-        return pedidos.create(usuario(sesion), datos);
+    public OrderDetail create(@Valid @RequestBody NewOrder datos) {
+        return pedidos.create(datos);
     }
 
     /** La captura de un pedido por DeUna: la parte «data» lleva el número en JSON, y «receipt», la imagen. Se puede repetir. */
     @PostMapping(path = "/{id}/receipt", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public SentReceipt sendReceipt(@PathVariable UUID id, @Valid @RequestPart("data") ReceiptData datos,
-            @RequestPart("receipt") MultipartFile captura, JwtAuthenticationToken sesion) {
+            @RequestPart("receipt") MultipartFile captura) {
         boolean tarde = capturas.send(id, datos.reference(), ImageFile.of(captura)).late();
-        return new SentReceipt(tarde, pedidos.get(usuario(sesion), id));
+        return new SentReceipt(tarde, pedidos.get(id));
     }
 
     @GetMapping
     public PageResponse<OrderDetail> list(@RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size, JwtAuthenticationToken sesion) {
-        return pedidos.list(usuario(sesion), PageResponse.request(page, size));
+        return pedidos.list(CurrentSession.of(sesion).userId(), PageResponse.request(page, size));
     }
 
     @GetMapping("/{id}")
-    public OrderDetail get(@PathVariable UUID id, JwtAuthenticationToken sesion) {
-        return pedidos.get(usuario(sesion), id);
+    public OrderDetail get(@PathVariable UUID id) {
+        return pedidos.get(id);
     }
 
     @PostMapping("/{id}/items")
-    public OrderDetail addItem(@PathVariable UUID id, @Valid @RequestBody OrderLine linea, JwtAuthenticationToken sesion) {
-        return pedidos.addItem(usuario(sesion), id, linea);
+    public OrderDetail addItem(@PathVariable UUID id, @Valid @RequestBody OrderLine linea) {
+        return pedidos.addItem(id, linea);
     }
 
     @DeleteMapping("/{id}/items/{itemId}")
-    public OrderDetail removeItem(@PathVariable UUID id, @PathVariable UUID itemId, JwtAuthenticationToken sesion) {
-        return pedidos.removeItem(usuario(sesion), id, itemId);
+    public OrderDetail removeItem(@PathVariable UUID id, @PathVariable UUID itemId) {
+        return pedidos.removeItem(id, itemId);
     }
 
     @PostMapping("/{id}/cancel")
-    public OrderDetail cancel(@PathVariable UUID id, JwtAuthenticationToken sesion) {
-        return pedidos.cancel(usuario(sesion), id);
-    }
-
-    private static UUID usuario(JwtAuthenticationToken sesion) {
-        return CurrentSession.of(sesion).userId();
+    public OrderDetail cancel(@PathVariable UUID id) {
+        return pedidos.cancel(id);
     }
 }

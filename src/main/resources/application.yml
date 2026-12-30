@@ -102,7 +102,7 @@ amaicoin:
   rate-limit:                      # en la red Wi-Fi de una escuela, todos comparten la misma IP
     logins-per-minute: ${RATE_LIMIT_LOGINS:30}
     links-per-hour: ${RATE_LIMIT_LINKS:60}            # un curso que se registra a la vez; por cuenta, la base admite 3
-    guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:20}
+    guest-orders-per-hour: ${RATE_LIMIT_GUEST_ORDERS:120}   # por IP. El stock lo cuida la base: guest_stock_pct
     public-requests-per-minute: ${RATE_LIMIT_PUBLIC:1200}   # por IP en las rutas sin JWT: toda la escuela a la vez
     requests-per-minute: ${RATE_LIMIT_REQUESTS:300}      # por cuenta, como los dos siguientes
     codes-per-hour: ${RATE_LIMIT_CODES:20}

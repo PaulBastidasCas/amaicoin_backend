@@ -49,7 +49,9 @@ class GameTest extends StoreTest {
 
     @Test
     void ganarPagaYDevuelveLosCorazones() throws Exception {
+        // Compró 0,75 USD: jugando recupera hasta el 5 %, que son 0,034090 TC.
         juegos(ana).andExpect(jsonPath(suJuego + ".hearts").value(hasItem(3)))
+                .andExpect(jsonPath(suJuego + ".coinsLeftToday").value(hasItem(0.03409)))
                 .andExpect(jsonPath(suJuego + ".levels[0].unlocked").value(hasItem(true)))
                 .andExpect(jsonPath(suJuego + ".levels[1].unlocked").value(hasItem(false)))
                 .andExpect(jsonPath(suJuego + ".levels[0].difficulty.velocidad").value(hasItem(1.5)));
@@ -68,12 +70,29 @@ class GameTest extends StoreTest {
                 .andExpect(jsonPath("$.storeCoin").value(0.005)).andExpect(jsonPath("$.heartsLeft").value(2));
         juegos(ana).andExpect(jsonPath(suJuego + ".hearts").value(hasItem(3)))
                 .andExpect(jsonPath(suJuego + ".winStreak").value(hasItem(1)))
+                .andExpect(jsonPath(suJuego + ".coinsLeftToday").value(hasItem(0.02909)))
                 .andExpect(jsonPath(suJuego + ".weekPosition").value(hasItem(1)));
         api.perform(con(ana, get("/api/student/rankings/games/{codigo}", codigo))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.top[0].me").value(true)).andExpect(jsonPath("$.top[0].score").value(100))
                 .andExpect(jsonPath("$.mine.position").value(1));
+        // Sin señal, la PWA repite el envío: el mismo resultado y ni una moneda más.
+        terminar(ana, partida, true, 100).andExpect(status().isOk()).andExpect(jsonPath("$.won").value(true))
+                .andExpect(jsonPath("$.storeCoin").value(0.005));
         // 1 que tenía, 0,013636 que le devolvió su compra de 0,75 y 0,005 del juego.
         api.perform(con(ana, get("/api/student/wallet"))).andExpect(jsonPath("$.balance").value(1.018636));
+    }
+
+    /** RF-GAM-06.13: los juegos premian a quien compra. Con la última compra fuera de los 30 días, juega sin ganar monedas. */
+    @Test
+    void sinComprasRecientesSeJuegaSinGanarMonedas() throws Exception {
+        sinReglas("UPDATE orders SET dispatched_at = dispatched_at - interval '31 days' WHERE user_id = ?::uuid RETURNING id",
+                ana.usuario().toString());
+        juegos(ana).andExpect(jsonPath(suJuego + ".needsPurchase").value(hasItem(false)))
+                .andExpect(jsonPath(suJuego + ".coinsLeftToday").value(hasItem(0.0)));
+        String partida = valor(empezar(ana, "{}").andExpect(status().isCreated()).andReturn().getResponse(), "id");
+        pasarUnMinuto(partida);
+        terminar(ana, partida, true, 100).andExpect(status().isOk()).andExpect(jsonPath("$.won").value(true))
+                .andExpect(jsonPath("$.storeCoin").value(0.0));
     }
 
     @Test

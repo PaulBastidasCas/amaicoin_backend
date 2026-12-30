@@ -1,5 +1,6 @@
 package ec.amaicoin.commerce.order.application;
 
+import ec.amaicoin.db.api.OrderDetailRow;
 import ec.amaicoin.domain.entity.commerce.CustomerOrder;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
 import ec.amaicoin.domain.enums.CancelReason;
@@ -38,6 +39,22 @@ public record OrderDetail(UUID id, String orderCode, OrderStatus status, Payment
             return new Line(linea.getId(), linea.getProductId(), linea.getProductName(), linea.getQuantity(),
                     linea.getUnitPrice(), linea.getUnitCoins(), linea.getLineTotal(), linea.isFreeReward());
         }
+
+        static Line of(OrderDetailRow fila) {
+            return new Line(fila.itemId(), fila.productId(), fila.productName(), fila.quantity(), fila.unitPrice(),
+                    fila.unitCoins(), fila.lineTotal(), fila.isFreeReward());
+        }
+    }
+
+    /** @param filas las líneas de un mismo pedido. La base ya dejó vacíos los plazos que no le tocan: son las reglas de abajo. */
+    static OrderDetail of(List<OrderDetailRow> filas) {
+        OrderDetailRow o = filas.getFirst();
+        Pickup retiro = o.slotName() == null ? null : new Pickup(o.locationName(), o.cartName(), o.slotName(), o.startTime(),
+                o.endTime());
+        return new OrderDetail(o.orderId(), o.orderCode(), o.status(), o.paymentMethod(), o.totalAmount(), o.totalCoins(),
+                o.qrToken(), o.pickupCode(), o.createdAt(), o.serviceDate(), o.pickupUntil(), retiro, o.cancelReason(),
+                o.refundedAt(), o.receiptDueAt(), o.receiptSentAt(), o.receiptRetryUntil(), o.freeCancelUntil(),
+                filas.stream().map(Line::of).toList());
     }
 
     static OrderDetail of(PlacedOrder pedido, List<OrderItem> lineas) {

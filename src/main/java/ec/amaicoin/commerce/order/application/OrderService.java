@@ -1,6 +1,7 @@
 package ec.amaicoin.commerce.order.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.OrderDetailRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.OrderItem;
 import ec.amaicoin.domain.repository.commerce.CustomerOrderRepository;
@@ -19,8 +20,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Los pedidos del estudiante. La base crea el pedido entero en una llamada: precios, stock, topes y cobro. Después de
- * cada cambio se vuelve a leer, porque los triggers completan estados y plazos.
+ * Los pedidos del estudiante. La base crea el pedido entero en una llamada: precios, stock, topes y cobro. Cada cambio devuelve el
+ * pedido como quedó en esa misma llamada, porque los triggers completan estados y plazos: leerlo aparte dejaría el producto bloqueado
+ * para los demás durante esos viajes (RNF-REN-01).
  */
 @Service
 @DbRetry
@@ -38,9 +40,9 @@ public class OrderService {
     }
 
     /** Uno por DeUna queda apartado hasta {@code receiptDueAt}: después de crearlo, el estudiante transfiere y envía su captura. */
-    public OrderDetail create(UUID userId, NewOrder nuevo) {
-        return leer(userId, db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()), nuevo.requestKey(),
-                nuevo.scheduleId(), nuevo.serviceDate()).id());
+    public OrderDetail create(NewOrder nuevo) {
+        return completo(db.createOrder(nuevo.paymentMethod(), OrderLine.toJson(nuevo.items()), nuevo.requestKey(),
+                nuevo.scheduleId(), nuevo.serviceDate()));
     }
 
     @Transactional(readOnly = true)
@@ -54,31 +56,30 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
-    public OrderDetail get(UUID userId, UUID orderId) {
-        return leer(userId, orderId);
+    public OrderDetail get(UUID orderId) {
+        return completo(db.orderDetail(orderId));
     }
 
-    public OrderDetail addItem(UUID userId, UUID orderId, OrderLine linea) {
-        db.addOrderItem(orderId, linea.toJson());
-        return leer(userId, orderId);
+    public OrderDetail addItem(UUID orderId, OrderLine linea) {
+        return completo(db.addOrderItem(orderId, linea.toJson()));
     }
 
-    public OrderDetail removeItem(UUID userId, UUID orderId, UUID itemId) {
+    public OrderDetail removeItem(UUID orderId, UUID itemId) {
         if (!lineas.existsByIdAndOrderId(itemId, orderId)) {
             throw noExiste();
         }
-        db.removeOrderItem(itemId);
-        return leer(userId, orderId);
+        return completo(db.removeOrderItem(itemId));
     }
 
-    public OrderDetail cancel(UUID userId, UUID orderId) {
-        db.cancelOrder(orderId);
-        return leer(userId, orderId);
+    public OrderDetail cancel(UUID orderId) {
+        return completo(db.cancelOrder(orderId));
     }
 
-    private OrderDetail leer(UUID userId, UUID orderId) {
-        PlacedOrder pedido = pedidos.findPlaced(userId, orderId).orElseThrow(OrderService::noExiste);
-        return OrderDetail.of(pedido, lineas.findByOrderIdInOrderByProductName(List.of(orderId)));
+    private static OrderDetail completo(List<OrderDetailRow> filas) {
+        if (filas.isEmpty()) {
+            throw noExiste();
+        }
+        return OrderDetail.of(filas);
     }
 
     /** También si es de otra persona: no se dice que existe. */

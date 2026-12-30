@@ -51,6 +51,8 @@ public enum DbErrorCode {
     AP020(HttpStatus.UNAUTHORIZED),
     /** Se puede hacer, pero hay que confirmarlo: la PWA pregunta y repite la llamada con {@code confirmed}. */
     AP021(HttpStatus.CONFLICT),
+    /** Un invitado pide algo que solo se compra con una cuenta: la PWA lo lleva a crearla. */
+    AP022(HttpStatus.FORBIDDEN),
 
     /** Unicidad o franjas que se cruzan. */
     DUPLICATE(HttpStatus.CONFLICT, "Ese dato ya está registrado o se cruza con otro", "23505", "23P01"),

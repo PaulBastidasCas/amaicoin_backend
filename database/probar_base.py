@@ -806,18 +806,20 @@ def _():
     ana.uno("SELECT id FROM fn_game_abandon(%s, %s)", partida, ana.id)
 
     antes = saldo(leo)
+    parte = parametro("game_coin_spend_pct", "100")                      # aquí se prueba el tope del día; el de sus compras, en CP-207
 
-    def jugar(puntaje):
+    def jugar(puntaje=None):
         partida = leo.uno(empezar, leo.id)
         sin_reglas("UPDATE game_sessions SET started_at = started_at - interval '40 seconds' WHERE id = %s", partida)
-        return leo.fila(terminar, partida, leo.id, puntaje)
-    igual(jugar(100), (True, 0.005, False), "ganar en fácil")
+        return leo.fila(terminar, partida, leo.id, puntaje or dueno("SELECT goal_score FROM game_sessions WHERE id = %s", partida))
+    igual(jugar(), (True, 0.005, False), "ganar en fácil")
     igual(jugar(99_999_999)[0::2], (False, True), "un puntaje imposible no gana y queda marcado")
     igual(round(saldo(leo) - antes, 6), 0.005, "lo que se ganó")
     sin_reglas("UPDATE games SET daily_hearts = 20 WHERE code = 'parejas'")
-    ganado = sum(jugar(100)[1] for _ in range(19) if saldo(leo) < antes + 0.1)
+    ganado = sum(jugar()[1] for _ in range(19) if saldo(leo) < antes + 0.1)
     ver(ganado + 0.005 <= 0.100001, f"el tope diario de monedas: {ganado + 0.005:.3f}")
     sin_reglas("UPDATE games SET daily_hearts = 3 WHERE code = 'parejas'")
+    parametro("game_coin_spend_pct", parte)
 
     salidas = a_la_vez(10, lambda i, c: ana.uno("SELECT prize_label FROM fn_spin_roulette(%s)", ana.id, con=c[COMUN]))
     igual(salidas.count("AP009"), 9, f"10 giros gratis a la vez ({salidas})")
@@ -1133,7 +1135,10 @@ def pasaron(partida, segundos):
     sin_reglas("UPDATE game_sessions SET started_at = started_at - make_interval(secs => %s) WHERE id = %s", segundos, partida)
 
 
-def terminar(quien, partida, gana=True, puntaje=100, quedan=1, detalle=None, con=None):
+def terminar(quien, partida, gana=True, puntaje=None, quedan=1, detalle=None, con=None):
+    """Sin puntaje, la meta de su nivel."""
+    if puntaje is None:
+        puntaje = max(dueno("SELECT goal_score FROM game_sessions WHERE id = %s", partida), 100)
     fila = quien.fila(
         "SELECT won, status::text, reward_store_coin::float, unlocked_level::text, bonus_product_id, flagged, hearts_left, score"
         " FROM fn_game_finish(%s, %s, %s, %s, %s, %s::jsonb)",
@@ -1151,9 +1156,13 @@ def terminar(quien, partida, gana=True, puntaje=100, quedan=1, detalle=None, con
 def ronda(quien, juego="parejas", cual=None, gana=True, puntaje=None, quedan=None):
     """Una ronda completa: se empieza, pasa el tiempo del nivel y se termina."""
     partida = empezar(quien, juego, cual)
-    dura, meta = conexion(DUENO).execute("SELECT round_seconds, goal_score FROM game_sessions WHERE id = %s", (partida,)).fetchone()
-    pasaron(partida, dura)
-    return terminar(quien, partida, gana, max(meta, 100) if puntaje is None else puntaje, (1 if gana else 0) if quedan is None else quedan) | {"id": partida}
+    pasaron(partida, dueno("SELECT round_seconds FROM game_sessions WHERE id = %s", partida))
+    return terminar(quien, partida, gana, puntaje, (1 if gana else 0) if quedan is None else quedan) | {"id": partida}
+
+
+def puede_ganar(quien):
+    """Cuánto TiendaCoin le falta por ganar hoy jugando, como lo ve la PWA."""
+    return float(quien.uno("SELECT DISTINCT coins_left_today FROM fn_get_games()"))
 
 
 def mover_partidas(dias, quienes, juegos=JUEGOS):
@@ -2204,10 +2213,10 @@ def _():
     # La partida conserva las reglas con las que empezó, aunque cambien o se apague el juego.
     otro_dia(ana)
     partida = empezar(ana)
-    antes = nivel("parejas", "EASY", reward_tc=0.01, goal_score=500)
+    antes = nivel("parejas", "EASY", reward_tc=0.01, goal_score=900)
     ADMIN.filas("UPDATE games SET is_active = FALSE WHERE code = 'parejas'")
     pasaron(partida, 60)
-    igual(terminar(ana, partida, puntaje=100)["monedas"], 0.005, "cambiar las reglas y apagar el juego a mitad de la partida")
+    igual(terminar(ana, partida, puntaje=600)["monedas"], 0.005, "cambiar las reglas y apagar el juego a mitad de la partida")
     rechaza("AP015", lambda: empezar(ana), "empezar otra con el juego apagado")
     ADMIN.filas("UPDATE games SET is_active = TRUE WHERE code = 'parejas'")
     nivel("parejas", "EASY", **antes)
@@ -2222,7 +2231,7 @@ def _():
     pasaron(partida, 60)
     antes = saldo(leo)
     salidas = a_la_vez(5, lambda i, c: terminar(leo, partida, con=c[COMUN])["monedas"])
-    igual((salidas.count("AP015"), round(saldo(leo) - antes, 6), corazones(leo)), (4, 0.005, (0, 3)), f"terminarla 5 veces a la vez ({salidas})")
+    igual((salidas, round(saldo(leo) - antes, 6), corazones(leo)), ([0.005] * 5, 0.005, (0, 3)), "terminarla 5 veces a la vez: el mismo resultado, un premio")
     igual(leo.uno("SELECT status::text FROM fn_game_abandon(%s, %s)", empezar(leo), leo.id), "ABANDONED", "abandonar")
     igual(corazones(leo), (0, 0), "cuesta los corazones que arriesgó")
 
@@ -2285,7 +2294,7 @@ def _():
 def _():
     encender("parejas")
     antes_tope = parametro("game_max_sessions_per_day", "100")
-    antes_cap = parametro("game_daily_coin_cap", "5")
+    antes_cap, antes_parte = parametro("game_daily_coin_cap", "5"), parametro("game_coin_spend_pct", "100")
     antes_facil = nivel("parejas", "EASY", bonus_product_id=None)
     antes_dificil = nivel("parejas", "HARD", bonus_product_id=dueno("SELECT bonus_product_id FROM game_levels WHERE game_code = 'parejas' AND level = 'HARD'"))
     tienda = Tienda(60)
@@ -2376,7 +2385,7 @@ def _():
             .fetchone()
         )
         igual((facil["sessions"], facil["won"], facil["flagged"]), cuenta, "el uso de cada nivel")
-        normal, justa = (ronda(dos[0], cual="EASY", puntaje=n)["id"] for n in (100, 950))
+        normal, justa = (ronda(dos[0], cual="EASY", puntaje=n)["id"] for n in (600, 950))
         sospechosas = {f["session_id"] for f in reporte("partidas_por_revisar", dias=1)}
         igual((justa in sospechosas, normal in sospechosas), (True, False), "solo salen las que rozan el límite")
 
@@ -2393,7 +2402,9 @@ def _():
         leo = con_compra(tienda, monedas=1)
         dar_corazones(leo, 30)
         nivel("parejas", "EASY", wins_to_level_up=2)
+        meta = nivel("parejas", "MEDIUM", goal_score=100)
         ronda(leo), ronda(leo, puntaje=700), ronda(leo)
+        nivel("parejas", "MEDIUM", **meta)
         nivel("parejas", "EASY", wins_to_level_up=10)
         igual(avance(leo), ("MEDIUM", 1), "nivel medio y una victoria")
         extras = corazones(leo)[1]
@@ -2427,6 +2438,7 @@ def _():
         nivel("parejas", "HARD", **antes_dificil)
         parametro("game_max_sessions_per_day", antes_tope)
         parametro("game_daily_coin_cap", antes_cap)
+        parametro("game_coin_spend_pct", antes_parte)
 
 
 @seccion("El ranking de cada juego (CP-103, CP-104, CP-113)")
@@ -2982,7 +2994,7 @@ def _():
     simulado = reporte("simulador_economico", ventas=1000, margen_pct=40, no_usado_pct=20, tc_extra=0, miembros=0, ventas_miembros_pct=0, referidos=0)[0]
     igual(float(simulado["costo_pct_ventas"]), 0.96, "el costo de la fidelización, en % de las ventas")
     reglas = {f["rule_no"]: f["status"] for f in reporte("guardarrailes")}
-    igual(len(reglas), 7, "siete reglas")
+    igual(len(reglas), 8, "ocho reglas")
     igual(set(reglas.values()), {"OK"}, f"con los valores de fábrica y una temporada en curso ({reglas})")
     en_curso, empieza, termina = conexion(DUENO).execute("SELECT id, starts_on, ends_on FROM pass_seasons WHERE id = fn_pass_season_id()").fetchone()
     sin_reglas("UPDATE pass_seasons SET starts_on = NULL, ends_on = NULL WHERE id = %s", en_curso)
@@ -4226,7 +4238,7 @@ def _():
         " AND prorettype <> 'trigger'::regtype AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1",
         (COMUN, PANEL),
     ).fetchall()
-    conocidos = re.compile(r"AP0(0[1-9]|1\d|20)|42501|2350[235]|23514|22...")
+    conocidos = re.compile(r"AP0(0[1-9]|1\d|2[0-2])|42501|2350[235]|23514|22...")
     raros, llamadas, probadas = {}, 0, 0
     for nombre, clase, variable, tipos, comun, panel in funciones:
         canales = [c for c, puede in ((COMUN, comun), (PANEL, panel)) if puede]
@@ -4313,7 +4325,7 @@ def _():
         igual(revisar("--revisar"), 0, "y queda al día al regenerarla")
 
 
-# ------------------------------------------------------------------------------------------------ V9
+# ------------------------------------------------------------------------------------------------ apartar, transferir y confirmar por sesión
 
 def apartar(quien, tienda, cantidad=1, con=None, columna="id", clave=None):
     """El primer paso de un pago con DeUna: el pedido, todavía sin captura."""
@@ -4974,6 +4986,178 @@ def filas_de(tabla, consulta):
         if paso.get("Relation Name") == tabla:
             total += paso["Actual Rows"] * paso["Actual Loops"]
     return total
+
+
+@seccion("Los juegos devuelven una parte de lo comprado (CP-207)")
+def _():
+    encender("parejas")
+    tienda = Tienda(200)
+    facil = lambda quien: ronda(quien, cual="EASY")
+    ana = con_compra(tienda, monedas=9)                                  # retiró 1,00 USD: 5 % son 0,05 USD, que son 0,045454 TC
+    igual(puede_ganar(ana), 0.045454, "el 5 % de lo que compró, en monedas")
+    dar_corazones(ana, 40)
+    pagos = [facil(ana)["monedas"] for _ in range(11)]
+    igual((round(sum(pagos), 6), pagos[8], pagos[9:]), (0.045454, 0.005, [0.000454, 0.0]), "gana hasta ahí, y después juega sin ganar")
+    igual((puede_ganar(ana), facil(ana)["gana"]), (0.0, True), "la PWA lo sabe antes de jugar, y la victoria igual cuenta")
+    igual(
+        [float(x) for x in ana.fila("SELECT game_earned_today, game_daily_cap FROM vw_user_wallet WHERE user_id = %s", ana.id)],
+        [0.045454, 0.045454],
+        "y su billetera muestra ese tope, no el general",
+    )
+
+    # Qué compras cuentan: las que retiró y pagó con dinero. El Pase, no.
+    entregar(tienda, pedir(ana, tienda, "STORE_COIN", 2))
+    pendiente = pedir(ana, tienda, cantidad=2)
+    igual(puede_ganar(ana), 0.0, "ni lo pagado con TiendaCoin ni lo que no ha retirado")
+    entregar(tienda, pendiente)
+    igual(puede_ganar(ana), 0.054546, "al retirar 2,00 USD más, vuelve a ganar: lo que falta para el tope del día")
+    corazones_ = digital("Corazones", "DIGITAL_HEART", "1.00", digital_amount=3, game_code="parejas")
+    leo = con_compra(tienda, monedas=1)
+    validar(comprar_digital(leo, corazones_, "DEUNA"))
+    igual(puede_ganar(leo), 0.090909, "lo digital pagado por transferencia también suma")
+    temporada()
+    validar(comprar_digital(leo, dueno("SELECT id FROM products WHERE type = 'PASS' AND is_active"), "DEUNA"))
+    igual(puede_ganar(leo), 0.090909, "el Pase, no")
+
+    # Los días que se miran: pasan la compra y lo ganado.
+    hace = lambda quien, dias: sin_reglas("UPDATE orders SET dispatched_at = dispatched_at - make_interval(days => %s) WHERE user_id = %s", dias, quien.id)
+    hace(leo, 29)
+    igual(puede_ganar(leo), 0.090909, "a los 29 días todavía cuenta")
+    hace(leo, 2)
+    igual((puede_ganar(leo), facil(leo)["monedas"]), (0.0, 0.0), "a los 31, ya no")
+    entregar(tienda, pedir(leo, tienda))
+    igual(puede_ganar(leo), 0.045454, "y una compra nueva lo abre otra vez")
+    antes = parametro("game_coin_spend_pct", "0")
+    igual(puede_ganar(leo), 0.0, "con 0 % los juegos no dan monedas")
+    parametro("game_coin_spend_pct", "100")
+    igual(puede_ganar(leo), 0.1, "con 100 % manda el tope del día")
+    parametro("game_coin_spend_pct", antes)
+    rechaza("AP016", lambda: parametro("game_coin_spend_pct", "101"), "más de lo que compró")
+
+    # En dos teléfonos no pasa del tope.
+    eva = con_compra(tienda, monedas=1)
+    dar_corazones(eva, 20)
+    [facil(eva) for _ in range(9)]
+    partida = empezar(eva, cual="EASY")
+    pasaron(partida, 60)
+    a_la_vez(4, lambda i, c: terminar(eva, partida, con=c[COMUN]))
+    igual(float(dueno("SELECT sum(amount) FROM coin_ledger WHERE user_id = %s AND reason = 'GAME_REWARD'", eva.id)), 0.045454, "ni terminándola 4 veces a la vez")
+
+    regla = lambda: {f["rule_no"]: (f["status"], f["current_value"]) for f in reporte("guardarrailes")}[8]
+    igual(regla()[0], "OK", f"el guardarraíl de los juegos ({regla()})")
+    antes = parametro("game_coin_spend_pct", "0.01")
+    igual(regla()[0], "ALERTA", f"avisa si pagan de más ({regla()})")
+    parametro("game_coin_spend_pct", antes)
+
+
+@seccion("Terminar otra vez la misma partida (CP-208)")
+def _():
+    encender("parejas")
+    tienda = Tienda(20)
+    ana = con_compra(tienda, monedas=1)
+    primera = ronda(ana)
+    otra = terminar(ana, primera["id"], False, 1, 0)
+    igual(otra | {"id": primera["id"]}, primera, "el mismo resultado, aunque la segunda diga otra cosa")
+    igual(avance(ana), ("EASY", 1), "la racha no cambia")
+    igual(ana.uno("SELECT status::text FROM fn_game_abandon(%s, %s)", primera["id"], ana.id), "FINISHED", "salir de una que ya terminó no la cambia")
+    partida = empezar(ana)
+    abandonar = lambda: ana.uno("SELECT status::text FROM fn_game_abandon(%s, %s)", partida, ana.id)
+    igual([abandonar(), abandonar()], ["ABANDONED"] * 2, "salir dos veces")
+    ver("Saliste" in rechaza("AP015", lambda: terminar(ana, partida), "terminar la que abandonó"), "y dice por qué")
+    dar_corazones(ana, 3)
+    partida = empezar(ana)
+    sin_reglas("UPDATE game_sessions SET started_at = started_at - interval '1 hour', expires_at = now() - interval '1 second' WHERE id = %s", partida)
+    igual([terminar(ana, partida)["estado"] for _ in range(2)], ["EXPIRED"] * 2, "la vencida, dos veces")
+    rechaza("AP015", lambda: terminar(estudiante(monedas=1), partida, puntaje=600), "la de otra persona")
+
+
+@seccion("Lo que un invitado ve y no puede comprar (CP-209)")
+def _():
+    tienda = Tienda(20)
+    invitado, ana = Quien(), con_compra(tienda, monedas=9)
+    especial, en_promo, solo_promo = (tienda.nuevo_producto(10, nombre=n) for n in ("Peluche", "Chupetín", "Tarjeta"))
+    ADMIN.filas("UPDATE products SET coin_price = 2, is_special = TRUE WHERE id = %s", especial)
+    ADMIN.filas("UPDATE products SET requires_promotion = TRUE WHERE id = %s", solo_promo)
+    gorra = digital("Gorra dorada", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="g_" + uuid.uuid4().hex[:8], is_special=True, coin_price=1)
+    comun = digital("Gorra común", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="g_" + uuid.uuid4().hex[:8])
+    de_miembros = digital("Gorra de miembros", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="g_" + uuid.uuid4().hex[:8], is_special=True, coin_price=1,
+                          members_only=True)
+    promo, promo_solo = promocion(en_promo, "0.5", por_persona=2), promocion(solo_promo, "0.25")
+    exclusiva = promocion(en_promo, "0.1")
+    ADMIN.filas("UPDATE promotions SET members_only = TRUE WHERE id = %s", exclusiva)
+
+    promociones = lambda quien: {str(f[0]): (float(f[1]), f[2]) for f in quien.filas("SELECT promotion_id, coin_price, units_left_for_user FROM fn_get_promotions()")}
+    vistas = promociones(invitado)
+    igual((vistas.get(str(promo)), vistas.get(str(promo_solo)), str(exclusiva) in vistas), ((0.5, None), (0.25, None), False), "ve las promociones, menos las del Pase")
+    igual(promociones(ana)[str(promo)], (0.5, 2), "la estudiante ve además cuántas le quedan")
+    igual(invitado.fila("SELECT is_special, coin_price::float FROM fn_get_active_catalog(%s) WHERE product_id = %s", tienda.escuela, especial), (True, 2.0), "ve el producto especial")
+    suyos = {f[0] for f in invitado.filas("SELECT product_id FROM fn_get_digital_catalog()")}
+    igual((gorra in suyos, comun in suyos, de_miembros in suyos), (True, False, False), "y de lo digital, solo lo especial")
+
+    habia = {p_: tienda.stock(p_) for p_ in (especial, en_promo, solo_promo)}
+    en_monedas_ = lambda producto, precio, **mas: linea(producto, 1, precio, True) | {k: str(v) for k, v in mas.items()}
+    intentos = {
+        "la promoción, en monedas": ("STORE_COIN", [en_monedas_(en_promo, 0.5, promotion_id=promo)], "Chupetín"),
+        "la promoción, por transferencia": ("DEUNA", [linea(en_promo) | {"promotion_id": str(promo)}], "Chupetín"),
+        "el especial, en monedas": ("STORE_COIN", [en_monedas_(especial, 2)], "Peluche"),
+        "el especial, por transferencia": ("DEUNA", [linea(especial)], "Peluche"),
+        "lo que solo sale en promoción": ("DEUNA", [linea(solo_promo)], "Tarjeta"),
+        "el especial junto a algo normal": ("DEUNA", [linea(tienda.producto), linea(especial)], "Peluche"),
+        "una prenda especial": ("STORE_COIN", [en_monedas_(gorra, 1)], "Gorra dorada"),
+    }
+    for que, (pago, lineas, nombre) in intentos.items():
+        dice = rechaza("AP022", lambda: pedir(invitado, tienda, pago, lineas=lineas), que)
+        ver(f'Crea una cuenta para comprar "{nombre}"' in dice, f"{que}: el mensaje no lo explica ({dice})")
+    igual({p_: tienda.stock(p_) for p_ in habia}, habia, "y no aparta nada")
+    igual(estado(pedir(invitado, tienda, "DEUNA")), "PENDING_VERIFICATION", "lo normal lo pide como siempre")
+    rechaza("AP007", lambda: comprar_digital(invitado, comun, "DEUNA"), "algo digital y común")
+
+    # Con su cuenta, las dos cosas.
+    igual(estado(pedir(ana, tienda, "STORE_COIN", lineas=[en_monedas_(en_promo, 0.5, promotion_id=promo), en_monedas_(especial, 2)])), "VERIFIED", "la estudiante sí")
+    for pago in ("CASH", "DEUNA"):
+        rechaza("AP014", lambda: pedir(ana, tienda, pago, lineas=[linea(especial)]), f"pero solo con monedas, no con {pago}")
+
+
+@seccion("El pedido completo en la misma sentencia (CP-210)")
+def _():
+    tienda = Tienda(50)
+    otro = tienda.nuevo_producto(50, "0.50", "Zumo")
+    ana, leo = con_compra(tienda, monedas=9), con_compra(tienda, monedas=9)
+    leer = "SELECT d.* FROM {} r CROSS JOIN LATERAL fn_order_detail(r.{}) d"
+
+    def filas(quien, llamada, columna, *valores):
+        con = conexion(COMUN)
+        con.execute("SELECT set_config('app.user_id', %s, false), set_config('app.session_id', '', false)", (str(quien.id or ""),))
+        cursor = con.execute(leer.format(llamada, columna), valores)
+        return [dict(zip([c.name for c in cursor.description], f)) for f in cursor.fetchall()]
+
+    clave = uuid.uuid4().hex
+    crear = lambda: filas(ana, "fn_create_order('CASH', %s::jsonb, %s, %s, %s)", "id", json.dumps([linea(tienda.producto, 2), linea(otro, 1, "0.50")]), clave,
+                          tienda.turno, tienda.dia)
+    nuevo = crear()
+    igual([(f["product_name"], f["quantity"], float(f["line_total"])) for f in nuevo], [("Agua", 2, 2.0), ("Zumo", 1, 0.5)], "ve las líneas que acaba de crear")
+    uno = nuevo[0]
+    igual((float(uno["total_amount"]), uno["status"], uno["cart_name"], uno["slot_name"], uno["location_name"]), (2.5, "PENDING_CASH", "Carrito", "Entrada", "Escuela"), "y el pedido")
+    ver(uno["free_cancel_until"] and not uno["receipt_due_at"] and not uno["receipt_retry_until"] and len(uno["pickup_code"]) == 6 and len(uno["qr_token"]) == 32, "con sus plazos y sus códigos")
+    igual(crear(), nuevo, "repetir la clave devuelve lo mismo")
+    igual(filas(leo, "(SELECT %s::uuid AS id)", "id", uno["order_id"]), [], "el de otra persona no se ve")
+    igual(len(Quien(ADMIN.id, PANEL).filas("SELECT 1 FROM fn_order_detail(%s)", uno["order_id"])), 0, "tampoco para un administrador: tiene su panel")
+
+    pedido = uno["order_id"]
+    mas = filas(ana, "fn_add_order_item(%s, %s::jsonb)", "order_id", pedido, json.dumps(linea(otro, 2, "0.50")))
+    igual((len(mas), float(mas[0]["total_amount"])), (3, 3.5), "agregar una línea")
+    menos = filas(ana, "fn_remove_order_item(%s)", "order_id", next(f["item_id"] for f in mas if f["quantity"] == 1))
+    igual((len(menos), float(menos[0]["total_amount"])), (2, 3.0), "quitar otra")
+    igual({f["status"] for f in filas(ana, "fn_cancel_order(%s)", "order_id", pedido)}, {"CANCELLED"}, "anularlo")
+    apartado = filas(ana, "fn_create_order('DEUNA', %s::jsonb, %s, %s, %s)", "id", json.dumps([linea(tienda.producto)]), uuid.uuid4().hex, tienda.turno, tienda.dia)[0]
+    ver(apartado["receipt_due_at"] and not apartado["receipt_sent_at"], "uno por DeUna, hasta cuándo se aparta")
+    gorra = digital("Gorra", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="g_" + uuid.uuid4().hex[:8])
+    solo_digital = filas(ana, "fn_create_order('STORE_COIN', %s::jsonb, %s)", "id", json.dumps([linea(gorra, 1, en_monedas(gorra), True)]), uuid.uuid4().hex)[0]
+    igual((solo_digital["status"], solo_digital["slot_name"], float(solo_digital["total_coins"])), ("DELIVERED", None, 0.909091), "uno solo digital no tiene dónde retirarse")
+
+    invitado = Quien().fila("SELECT r.qr_token, d.status::text, d.items_summary, d.receipt_due_at IS NOT NULL FROM fn_create_order('DEUNA', %s::jsonb, %s, %s, %s) r"
+                            " CROSS JOIN LATERAL fn_guest_order(r.qr_token) d", json.dumps([linea(tienda.producto, 3)]), uuid.uuid4().hex, tienda.turno, tienda.dia)
+    igual((len(invitado[0]), invitado[1:]), (32, ("PENDING_VERIFICATION", "3x Agua", True)), "el de un invitado, también")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

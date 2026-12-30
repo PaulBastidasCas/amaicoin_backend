@@ -15,6 +15,8 @@ final class DbCall {
     private final String funcion;
     private final List<String> parametros = new ArrayList<>();
     private final List<Object> valores = new ArrayList<>();
+    private String lectura;
+    private String columna;
 
     private DbCall(String funcion) {
         this.funcion = funcion;
@@ -50,6 +52,17 @@ final class DbCall {
         return agregar(parametro, "?::" + tipo, valor);
     }
 
+    /**
+     * Lee el resultado con otra función, en la misma sentencia: {@code lectura} recibe esa columna de lo que devolvió la primera, que
+     * sale además como {@code read_by}. Así las filas que la primera bloqueó no esperan otro viaje. La segunda tiene que ser VOLATILE
+     * en la base: si no, no ve lo que la primera acaba de cambiar.
+     */
+    DbCall andRead(String lectura, String columna) {
+        this.lectura = lectura;
+        this.columna = columna;
+        return this;
+    }
+
     /** La única fila que devuelve la función. */
     <T> T one(JdbcTemplate jdbc, RowMapper<T> fila) {
         return jdbc.queryForObject(sql(), fila, valores.toArray());
@@ -70,7 +83,9 @@ final class DbCall {
     }
 
     private String sql() {
-        return "SELECT * FROM " + funcion + "(" + String.join(", ", parametros) + ")";
+        String llamada = funcion + "(" + String.join(", ", parametros) + ")";
+        return lectura == null ? "SELECT * FROM " + llamada
+                : "SELECT r." + columna + " AS read_by, d.* FROM " + llamada + " r CROSS JOIN LATERAL " + lectura + "(r." + columna + ") d";
     }
 
     private DbCall agregar(String parametro, String marca, Object valor) {

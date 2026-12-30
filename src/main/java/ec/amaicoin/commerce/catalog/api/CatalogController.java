@@ -33,6 +33,12 @@ public class CatalogController {
         return recordado.get(new Consulta("catalog", locationId, at), () -> catalogo.physical(locationId, at));
     }
 
+    /** De lo digital, solo los productos especiales: el invitado los ve, y para comprarlos crea una cuenta (AP022). */
+    @GetMapping("/api/public/digital-catalog")
+    public List<DigitalCatalogRow> guestDigital() {
+        return recordado.get("digital-catalog", catalogo::digital);
+    }
+
     /** Incluye además lo que es solo para quien tiene el Pase, y cuántas unidades puede llevar quien llama. */
     @GetMapping("/api/student/catalog")
     public List<ActiveCatalogRow> physical(@RequestParam UUID locationId,

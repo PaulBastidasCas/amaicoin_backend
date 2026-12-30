@@ -2,6 +2,7 @@ package ec.amaicoin.economy;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -10,11 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ec.amaicoin.support.StoreTest;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** RF-MON-04 y CP-48: crear una promoción, comprarla dentro de su cupo y apagarla. */
+/** RF-MON-04, CP-48 y CP-209: crear una promoción, comprarla dentro de su cupo y apagarla. Un invitado la ve y no la compra. */
 class PromotionTest extends StoreTest {
 
     private final String codigo = "PROMO-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
@@ -56,6 +58,48 @@ class PromotionTest extends StoreTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         vigentes(ana).andExpect(jsonPath("$[?(@.id == '" + promocion + "')]").isEmpty());
         crear(ana, ahora, ahora.plusDays(1)).andExpect(status().isForbidden());
+    }
+
+    /** RF-PED-02.11: se le muestra para que cree una cuenta, y nada queda apartado. */
+    @Test
+    void unInvitadoVeLoQueSoloSeCompraConUnaCuenta() throws Exception {
+        Tienda tienda = nuevaTienda(10);
+        Dispositivo admin = administrador();
+        OffsetDateTime ahora = OffsetDateTime.now();
+        String promocion = valor(crear(admin, ahora.minusHours(1), ahora.plusDays(1)).andExpect(status().isCreated())
+                .andReturn().getResponse(), "id");
+        precio(admin, promocion, tienda, "0.25").andExpect(status().isNoContent());
+        String suProducto = "$[?(@.id == '" + promocion + "')].products[0]";
+        api.perform(get("/api/public/promotions")).andExpect(status().isOk())
+                .andExpect(jsonPath(suProducto + ".coinPrice").value(hasItem(0.25)))
+                .andExpect(jsonPath(suProducto + ".unitsLeftForUser").value(hasItem(nullValue())));
+        for (String pago : List.of("STORE_COIN", "DEUNA")) {
+            comoInvitado(tienda, pago, "\"promotionId\":\"" + promocion + "\",").andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("AP022"))
+                    .andExpect(jsonPath("$.detail").value(startsWith("Crea una cuenta para comprar \"Agua\"")));
+        }
+
+        String gorra = comoAdministrador("INSERT INTO products (name, price, type, avatar_slot, avatar_asset_key, is_special, coin_price)"
+                + " VALUES ('Gorra dorada', 1.10, 'AVATAR_ITEM', 'HAT', 'gorra_' || floor(random() * 1e9)::bigint, TRUE, 1) RETURNING id");
+        String comun = comoAdministrador("INSERT INTO products (name, price, type, avatar_slot, avatar_asset_key) VALUES"
+                + " ('Gorra común', 1.10, 'AVATAR_ITEM', 'HAT', 'gorra_' || floor(random() * 1e9)::bigint) RETURNING id");
+        api.perform(get("/api/public/digital-catalog")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].productId").value(hasItem(gorra)))
+                .andExpect(jsonPath("$[?(@.productId == '" + comun + "')]").isEmpty());
+
+        comoAdministrador("UPDATE products SET is_special = TRUE, coin_price = 1 WHERE id = ?::uuid RETURNING id", tienda.producto().toString());
+        comoInvitado(tienda, "DEUNA", "").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AP022"));
+        api.perform(get("/api/public/catalog").param("locationId", tienda.escuela().toString())
+                        .param("at", tienda.apertura().toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].isSpecial").value(true)).andExpect(jsonPath("$[0].coinPrice").value(1.0))
+                .andExpect(jsonPath("$[0].availableStock").value(10));
+    }
+
+    private ResultActions comoInvitado(Tienda tienda, String pago, String promocion) throws Exception {
+        return api.perform(conJson(post("/api/guest/orders"), """
+                {"paymentMethod":"%s","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
+                 "items":[{"productId":"%s",%s"quantity":1,"unitCoins":0.25}]}"""
+                .formatted(pago, UUID.randomUUID(), tienda.turno(), tienda.dia(), tienda.producto(), promocion)));
     }
 
     private ResultActions vigentes(Dispositivo quien) throws Exception {

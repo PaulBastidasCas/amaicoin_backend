@@ -11,8 +11,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Al encender mide cuánto tarda la base en contestar lo más simple. Una petición va y viene unas cinco veces: con el servidor en
- * otra región que Supabase, a 70 ms por viaje, la meta de 350 ms no se cumple ni sin nadie usando el sistema.
+ * Al encender mide cuánto tarda la base en contestar lo más simple. Una petición va y viene unas tres veces, y mientras un pedido se
+ * confirma nadie más aparta ese producto: con el servidor en otra región que Supabase, a 70 ms por viaje, los pedidos de lo más
+ * vendido hacen fila y la meta de 350 ms no se cumple.
  */
 @Component
 public class DatabaseLatencyCheck {
@@ -50,7 +51,8 @@ public class DatabaseLatencyCheck {
         log.warn("La base responde en {} ms: no debería pasar de {}. ¿El servidor y Supabase están en la misma región?",
                 mejor, MAXIMO);
         avisos.send("La base está lejos del servidor", "Cada consulta tarda " + mejor + " ms solo en ir y volver, y no debería"
-                + " pasar de " + MAXIMO + ". Una petición hace unas cinco, así que la app se sentirá lenta. Pon el servidor en la"
+                + " pasar de " + MAXIMO + ". Una petición hace unas tres, y a la hora pico el producto"
+                + " más pedido se atiende de uno en uno: la app se sentirá lenta. Pon el servidor en la"
                 + " misma región que el proyecto de Supabase (README, Publicar en un VPS).");
     }
 }

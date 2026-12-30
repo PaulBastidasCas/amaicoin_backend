@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 203 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 205 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -193,9 +193,11 @@ POST /api/guest/orders/search
 POST /api/guest/orders/claims
 GET /api/public/catalog
 GET /api/public/config
+GET /api/public/digital-catalog
 GET /api/public/documents
 GET /api/public/locations
 GET /api/public/locations/{id}/turns
+GET /api/public/promotions
 GET /api/student/avatar
 GET /api/student/avatar-contest
 GET /api/student/avatar-contest/candidates
@@ -909,6 +911,13 @@ def _():
            id=una, productId=d.agua, espera=204)
     vigente = fila(llamar("GET /api/student/promotions", d.ana), "id", una)
     ver(vigente and vigente["products"][0]["imageUrl"] == d.foto, "la promoción no se ve con la foto del producto")
+    ver(fila(llamar("GET /api/public/promotions"), "id", una), "un invitado no ve la promoción")
+    llamar("GET /api/public/digital-catalog")
+    error = llamar("POST /api/guest/orders",
+                   datos={"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno_manana,
+                          "serviceDate": str(d.manana), "items": [
+                              {"productId": d.agua, "promotionId": una, "quantity": 1, "unitCoins": 0.25}]}, espera=403, codigo="AP022")
+    ver("Crea una cuenta" in error["detail"], "no le dice al invitado que cree una cuenta")
     pagado = llamar("POST /api/student/orders", d.ana,
                     {"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno_manana,
                      "serviceDate": str(d.manana), "items": [
@@ -943,8 +952,11 @@ def _():
         return partida, llamar("POST /api/student/games/sessions/{id}/finish", d.ana,
                                {"won": True, "score": puntaje, "heartsLeft": 2, "details": {"lineas": 4}}, id=partida)
 
-    _, resultado = jugar(100)
+    ver(fila(llamar("GET /api/student/games", d.ana), "code", d.juego)["coinsLeftToday"] >= 0.005, "Ana compró: puede ganar monedas")
+    primera, resultado = jugar(100)
     ver(resultado["won"] and resultado["storeCoin"] == 0.005, "ganar debería pagar 0,005 TC")
+    otra = llamar("POST /api/student/games/sessions/{id}/finish", d.ana, {"won": True, "score": 100, "heartsLeft": 2}, id=primera)
+    ver(otra["storeCoin"] == 0.005, "repetir el envío debería devolver el mismo resultado")
     trampa, resultado = jugar(99_999_999)
     ver(resultado["won"] is False, "un puntaje imposible no debería ganar")
     ver(fila(llamar("GET /api/admin/games/reports/sessions", d.admin), "sessionId", trampa), "falta la partida por revisar")

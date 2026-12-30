@@ -5,7 +5,7 @@
     python3 database/esquema_vigente.py --url postgresql://postgres:clave@localhost:5432/postgres
     python3 database/esquema_vigente.py --salida /tmp/esquema.sql
 
-schema_v16.sql es la fuente de V1 y de R: no trae lo que cambiaron las migraciones siguientes. Este archivo es para leer y comparar,
+schema.sql es la fuente de V1 y de R: no trae lo que cambien las migraciones siguientes. Este archivo es para leer y comparar,
 no para instalar: se genera en cada verificación de GitHub (Actions, «esquema-vigente») y no se sube a Git, así nunca queda viejo.
 Con --url necesita pg_dump, de la versión del servidor o una mayor.
 """

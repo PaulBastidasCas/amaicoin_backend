@@ -9,8 +9,8 @@ import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 
 /**
- * Recuerda unos segundos las respuestas de las rutas públicas, que son iguales para todos: el catálogo de un invitado, las escuelas,
- * los turnos, los textos legales y la configuración. A la entrada y a la salida las pide toda una escuela a la vez y cada una costaría
+ * Recuerda unos segundos las respuestas de las rutas públicas, que son iguales para todos: el catálogo y las promociones que ve un
+ * invitado, las escuelas, los turnos, los textos legales y la configuración. A la entrada y a la salida las pide toda una escuela a la vez y cada una costaría
  * tres viajes a la base. Si muchas llegan juntas, una pregunta y las demás esperan su respuesta (RNF-REN-07).
  *
  * <p>Nunca para lo que depende de quién llama. Lo que muestra puede tener unos segundos: al pedir, la base revisa otra vez el stock y

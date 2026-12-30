@@ -5,8 +5,9 @@
 #   despliegue/probar_respaldo.sh respaldos/x.dump   esa
 set -euo pipefail
 cd "$(dirname "$0")"
-version=17
-if [ -f respaldo.env ]; then version=$(sed -n 's/^PG_VERSION=//p' respaldo.env); version=${version:-17}; fi
+version=
+if [ -f respaldo.env ]; then version=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?PG_VERSION=['\"]?([0-9]+).*/\2/p" respaldo.env | tail -n 1); fi
+version=${version:-17}
 copia=${1:-$(ls -t respaldos/amaicoin-*.dump | head -1)}
 nombre="amaicoin-prueba-$$"
 docker run -d --rm --name "$nombre" -e POSTGRES_HOST_AUTH_METHOD=trust --network none "postgres:$version-alpine" > /dev/null

@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
-/** Una promoción vigente, como la ve el estudiante. Se paga solo con TiendaCoin. */
+/** Una promoción vigente. Se paga solo con TiendaCoin. A un invitado no le trae {@code unitsLeftForUser}. */
 public record PromotionOffer(UUID id, String code, String name, String description, String imageUrl,
         OffsetDateTime endsAt, List<OfferedProduct> products) {
 
