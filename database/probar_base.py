@@ -291,7 +291,8 @@ def _():
           None, "funciones que puede ejecutar cualquiera")
     internas = ["fn_coin_post", "fn_award_store_coin", "fn_store_coin_spend", "fn_wallet_apply", "fn_grant_reward",
                 "fn_auth_issue_token", "fn_auth_consume_token", "fn_auth_store_password", "fn_sessions_revoke_user",
-                "fn_audit_security", "fn_unpaid_limits", "fn_find_account", "fn_email_key", "fn_registration_emails_left"]
+                "fn_audit_security", "fn_unpaid_limits", "fn_find_account", "fn_email_key", "fn_registration_emails_left",
+                "fn_graces_left"]
     for rol in (COMUN, PANEL):
         igual(dueno(f"SELECT string_agg(proname, ', ') {propias} AND proname = ANY (%s) AND has_function_privilege(%s, oid, 'EXECUTE')",
                     internas, rol), None, f"internas que ejecuta {rol}")
@@ -5403,6 +5404,73 @@ def _():
     igual(tienda.stock(), 1, "tres cuentas nuevas ya no vacían las 10")
     rechaza("AP013", lambda: pedir(Quien(), Tienda(50), "DEUNA", 4), "un invitado, 4 unidades")
     igual(estado(pedir(con_compra(Tienda(2)), Tienda(50), cantidad=10)), "PENDING_CASH", "quien ya retiró una compra pide más")
+
+
+@seccion("Las anulaciones de gracia se acaban (CP-218)")
+def _():
+    # Apartar y anular cada 2 minutos dejaba un producto fuera de la venta todo el turno, y sin una sola falta.
+    anular = lambda quien, cual: quien.uno("SELECT status::text FROM fn_cancel_order(%s)", cual)
+    gracia = lambda cual: dueno("SELECT has_cancel_grace AND free_cancel_until > now() FROM orders WHERE id = %s", cual)
+    tienda = Tienda(60)
+    tienda.caja()
+    ana = con_compra(tienda)
+    for vez in (1, 2):
+        pedido = pedir(ana, tienda, cantidad=6)
+        igual((gracia(pedido), anular(ana, pedido), faltas(ana)), (True, "CANCELLED", 0), f"la vez {vez} se arrepiente sin falta")
+    tercero = pedir(ana, tienda, cantidad=6)
+    igual(gracia(tercero), False, "la tercera vez pide igual, pero sin minutos de gracia")
+    igual(ana.uno("SELECT DISTINCT free_cancel_until <= now() FROM fn_order_detail(%s)", tercero), True, "y el pedido se lo dice")
+    igual((anular(ana, tercero), faltas(ana)), ("CANCELLED", 1), "anularlo ya es una falta")
+    anular(ana, pedir(ana, tienda, cantidad=6))
+    rechaza("AP003", lambda: pedir(ana, tienda), "a la segunda falta, sin efectivo: la cadena se corta")
+
+    # TiendaCoin gasta las mismas, y al final ya no se anula. Un pedido que está en sus 2 minutos también cuenta.
+    eva = estudiante(monedas=10)
+    anular(eva, pedir(eva, tienda))
+    uno, dos = pedir(eva, tienda, "STORE_COIN"), pedir(eva, tienda, "STORE_COIN")
+    igual((gracia(uno), gracia(dos)), (True, False), "con dos pedidos a la vez no pasa el tope")
+    rechaza("AP012", lambda: anular(eva, dos), "anular con TiendaCoin sin gracia")
+    igual((anular(eva, uno), faltas(eva)), ("CANCELLED", 0), "el otro sí")
+
+    # Agregar y quitar sin parar es lo mismo que pedir y anular.
+    leo = con_compra(tienda)
+    jugo = tienda.nuevo_producto(40, nombre="Jugo")
+    abierto = pedir(leo, tienda)
+    sin_reglas("UPDATE orders SET free_cancel_until = now() - interval '1 second' WHERE id = %s", abierto)
+    agregar = lambda: leo.uno("SELECT status::text FROM fn_add_order_item(%s, %s::jsonb)", abierto, json.dumps(linea(jugo, 5)))
+    quitar = lambda: leo.uno("SELECT status::text FROM fn_remove_order_item((SELECT id FROM order_items WHERE order_id = %s AND product_id = %s))", abierto, jugo)
+    for vez in (1, 2):
+        agregar()
+        igual(quitar(), "PENDING_CASH", f"quitar lo recién agregado, vez {vez}")
+    agregar()
+    rechaza("AP012", quitar, "quitarlo una tercera vez")
+    igual(dueno("SELECT fn_graces_left(%s)", leo.id), 0, "y ya no le quedan para otro pedido")
+
+    # No gasta la gracia lo que no le quita nada a nadie: antes del turno, si el carrito no abrió o si es algo digital.
+    noa, cerrada, manana = estudiante(), Tienda(20), Tienda(20, dias=1)
+    for _ in range(3):
+        anular(noa, pedir(noa, cerrada))
+        with con_anticipacion():
+            anular(noa, pedir(noa, manana))
+        gorra = digital("Gorra", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="gorra_" + uuid.uuid4().hex[:8])
+        anular(noa, comprar_digital(noa, gorra, "CASH", tienda))
+    igual((dueno("SELECT fn_graces_left(%s)", noa.id), faltas(noa)), (2, 0), "le quedan las dos")
+
+    # Al otro día vuelven; el administrador las cambia; y mover la franja no las devuelve.
+    sin_reglas("UPDATE orders SET service_date = service_date - 1 WHERE user_id = %s AND status = 'CANCELLED'", eva.id)
+    igual(dueno("SELECT fn_graces_left(%s)", eva.id), 2, "al día siguiente vuelve a tener dos")
+    with con_parametros(cancel_grace_per_day=0):
+        mia = pedir(noa, tienda)
+        igual(gracia(mia), False, "con 0, nadie tiene minutos de gracia")
+    ADMIN.filas("UPDATE schedules SET end_time = '23:59:58' WHERE id = %s", tienda.turno)
+    igual(gracia(mia), False, "cambiar la franja no se los devuelve")
+    rechaza(("AP002", "42501"), lambda: noa.filas("UPDATE orders SET has_cancel_grace = TRUE WHERE id = %s", mia), "dárselos uno mismo")
+
+    # Cinco anulaciones a la vez del mismo pedido gastan una sola.
+    sol = estudiante()
+    disputado = pedir(sol, tienda)
+    a_la_vez(5, lambda i, c: anular_con(sol, disputado, c[COMUN]))
+    igual((dueno("SELECT grace_uses FROM orders WHERE id = %s", disputado), dueno("SELECT fn_graces_left(%s)", sol.id)), (1, 1), "5 a la vez gastan una")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

@@ -2505,6 +2505,8 @@ CREATE TABLE orders (
     receipt_sent_at       TIMESTAMPTZ,
     claimed_reference     VARCHAR(40) CHECK (claimed_reference ~ '[A-Za-z0-9]'),
     free_cancel_until     TIMESTAMPTZ,
+    has_cancel_grace      BOOLEAN NOT NULL DEFAULT TRUE,
+    grace_uses            INT NOT NULL DEFAULT 0 CHECK (grace_uses >= 0),
     late_cancelled_at     TIMESTAMPTZ,
     receipt_retry_until   TIMESTAMPTZ,
     discarded_receipt_url TEXT,
@@ -2566,6 +2568,8 @@ COMMENT ON COLUMN orders.receipt_due_at IS 'DeUna: hasta cuándo se aparta el pe
 COMMENT ON COLUMN orders.receipt_sent_at IS 'DeUna: cuándo llegó la captura. Después de cancelled_at: el apartado ya había vencido y hay que devolver el dinero';
 COMMENT ON COLUMN orders.claimed_reference IS 'DeUna: número de transacción que escribió el cliente. El comprobado por el ADMIN es deuna_reference';
 COMMENT ON COLUMN orders.free_cancel_until IS 'Efectivo: hasta cuándo se anula sin falta. TiendaCoin: hasta cuándo lo anula el estudiante. El inicio del turno, o cancel_grace_minutes después de pedir si ya había empezado';
+COMMENT ON COLUMN orders.has_cancel_grace IS 'Efectivo y TiendaCoin: si le tocan los cancel_grace_minutes. Falso si ese día el estudiante ya gastó los suyos (cancel_grace_per_day)';
+COMMENT ON COLUMN orders.grace_uses IS 'Veces que el estudiante anuló este pedido, o le quitó un producto, dentro de los minutos de gracia y con el turno empezado';
 COMMENT ON COLUMN orders.late_cancelled_at IS 'Efectivo: cuándo lo anuló el estudiante, si el turno ya había empezado. Cuenta como un pedido no retirado';
 COMMENT ON COLUMN orders.receipt_retry_until IS 'DeUna: hasta cuándo el cliente puede cambiar su captura. Vacío si ya la cambió. Mientras no pase, el ADMIN no la ve';
 COMMENT ON COLUMN orders.discarded_receipt_url IS 'DeUna: la captura que se cambió, hasta que Cloudinary confirme que la borró';
@@ -4076,18 +4080,40 @@ END $$;
 
 -- 9.1.3 Anular con el turno empezado es no retirar (RF-PED-03.9, RF-TUR-01.4). Antes del turno, anular libera el producto para otro
 --       estudiante y no cuesta nada. Después ya no le sirve a nadie. Va después de trg_10, que pone la hora del pedido.
-CREATE FUNCTION fn_free_cancel_until(p_schedule_id uuid, p_service_date date, p_created_at timestamptz) RETURNS timestamptz
+--       Los minutos de gracia son para quien se equivocó, y se acaban: apartar y anular una y otra vez dejaba un producto fuera de la
+--       venta todo el turno, sin una sola falta (RF-PED-03.11). Cada estudiante tiene cancel_grace_per_day al día, entre efectivo y
+--       TiendaCoin. Después puede seguir pidiendo, pero sin gracia.
+CREATE FUNCTION fn_free_cancel_until(p_schedule_id uuid, p_service_date date, p_created_at timestamptz, p_grace boolean) RETURNS timestamptz
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
     RETURN (SELECT GREATEST((p_service_date + s.start_time) AT TIME ZONE fn_app_tz(),
-                            p_created_at + make_interval(mins => fn_setting_int('cancel_grace_minutes')))
+                            CASE WHEN p_grace THEN p_created_at + make_interval(mins => fn_setting_int('cancel_grace_minutes')) END)
               FROM schedules s WHERE s.id = p_schedule_id);
 END $$;
-
+-- Cuántas veces puede arrepentirse todavía hoy con el turno empezado. Cuenta las que ya usó y los pedidos que ahora mismo están en sus
+-- minutos de gracia: si no, con tres pedidos abiertos a la vez pasaría el tope. INTERNA.
+CREATE FUNCTION fn_graces_left(p_user_id uuid) RETURNS int
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN (
+    SELECT GREATEST(fn_setting_int('cancel_grace_per_day') - COALESCE(SUM(o.grace_uses), 0)
+                    - count(*) FILTER (WHERE o.has_cancel_grace AND o.free_cancel_until > now() AND (o.service_date + s.start_time) AT TIME ZONE fn_app_tz() <= now()
+                                         AND o.status IN ('PENDING_CASH', 'VERIFIED')), 0)::int
+      FROM orders o JOIN schedules s ON s.id = o.schedule_id
+     WHERE o.user_id = p_user_id AND o.service_date = fn_local_today() AND o.payment_method IN ('CASH', 'STORE_COIN'));
+END $$;
+-- ¿Ese pedido guarda algo que le quita a otro? Un producto del carrito o una copia de una edición limitada. INTERNA.
+CREATE FUNCTION fn_order_holds_stock(p_order_id uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
+                    WHERE oi.order_id = p_order_id AND (p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL));
+END $$;
 CREATE FUNCTION fn_orders_free_cancel() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    NEW.free_cancel_until := fn_free_cancel_until(NEW.schedule_id, NEW.service_date, NEW.created_at);
+    NEW.has_cancel_grace  := fn_graces_left(NEW.user_id) > 0;
+    NEW.free_cancel_until := fn_free_cancel_until(NEW.schedule_id, NEW.service_date, NEW.created_at, NEW.has_cancel_grace);
     RETURN NEW;
 END $$;
 
@@ -4254,12 +4280,16 @@ BEGIN
             END IF;
         END IF;
         NEW.cancelled_at := now();
-        -- Con el turno empezado cuenta como no retirarlo, salvo que el carrito no haya atendido o no hubiera nada guardado.
-        IF OLD.payment_method = 'CASH' AND NEW.total_amount > 0 AND NEW.cancelled_by = NEW.user_id AND now() > OLD.free_cancel_until
-            AND fn_turn_was_served(NEW.schedule_id, NEW.service_date)
-            AND EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
-                         WHERE oi.order_id = NEW.id AND (p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL)) THEN
-            NEW.late_cancelled_at := NEW.cancelled_at;
+        -- Con el turno empezado cuenta como no retirarlo, salvo que el carrito no haya atendido o no hubiera nada guardado. Dentro de los
+        -- minutos de gracia no es una falta, pero gasta una de las del día.
+        IF OLD.payment_method IN ('CASH', 'STORE_COIN') AND NEW.total_amount > 0 AND NEW.cancelled_by = NEW.user_id
+            AND now() > (SELECT (NEW.service_date + s.start_time) AT TIME ZONE fn_app_tz() FROM schedules s WHERE s.id = NEW.schedule_id)
+            AND fn_turn_was_served(NEW.schedule_id, NEW.service_date) AND fn_order_holds_stock(NEW.id) THEN
+            IF now() <= OLD.free_cancel_until THEN
+                NEW.grace_uses := OLD.grace_uses + 1;
+            ELSIF OLD.payment_method = 'CASH' THEN
+                NEW.late_cancelled_at := NEW.cancelled_at;
+            END IF;
         END IF;
 
     WHEN 'ABANDONED' THEN
@@ -5611,7 +5641,8 @@ END $$;
 
 -- Cambiar un pedido propio por cobrar en efectivo, mientras su plazo siga vigente: agregar o
 -- quitar una línea. Las líneas no se editan: se quita una y se agrega otra. Con el turno empezado se agrega, pero no se quita lo que
--- el carrito tiene guardado: valdría lo mismo que anular tarde, sin la falta. Quedan cancel_grace_minutes desde que se agregó.
+-- el carrito tiene guardado: valdría lo mismo que anular tarde, sin la falta. Quedan cancel_grace_minutes desde que se agregó, y
+-- arrepentirse así gasta una de las gracias del día: si no, agregar y quitar sin parar serviría igual que pedir y anular.
 CREATE FUNCTION fn_assert_editable_order(p_order_id uuid) RETURNS orders
 LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE;
@@ -5662,7 +5693,7 @@ END $$;
 
 CREATE FUNCTION fn_remove_order_item(p_order_item_id uuid) RETURNS order_ticket
 LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE o orders%ROWTYPE; v_order uuid; v_added timestamptz; v_kept boolean;
+DECLARE o orders%ROWTYPE; v_order uuid; v_added timestamptz; v_kept boolean; v_grace boolean;
 BEGIN
     SELECT i.order_id, i.created_at, p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL INTO v_order, v_added, v_kept
       FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.id = p_order_item_id;
@@ -5670,13 +5701,18 @@ BEGIN
     IF (SELECT count(*) FROM order_items WHERE order_id = o.id) = 1 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Es el único producto: anula el pedido en su lugar';
     END IF;
-    IF v_kept AND now() > GREATEST(o.free_cancel_until, v_added + make_interval(mins => fn_setting_int('cancel_grace_minutes')))
-       AND fn_turn_was_served(o.schedule_id, o.service_date) THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP012', MESSAGE = 'El turno ya empezó: ya no puedes quitar productos de este pedido';
+    v_grace := v_kept AND now() > o.free_cancel_until AND fn_turn_was_served(o.schedule_id, o.service_date);
+    IF v_grace THEN
+        PERFORM fn_lock_accounts(ARRAY[o.user_id]);          -- dos a la vez no gastan la misma
+        IF now() > v_added + make_interval(mins => fn_setting_int('cancel_grace_minutes')) OR fn_graces_left(o.user_id) = 0 THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP012', MESSAGE = 'El turno ya empezó: ya no puedes quitar productos de este pedido';
+        END IF;
     END IF;
     DELETE FROM order_items WHERE id = p_order_item_id;
     UPDATE orders SET total_amount = (SELECT COALESCE(SUM(line_total) FILTER (WHERE NOT is_free_reward), 0)
-                                        FROM order_items WHERE order_id = o.id) WHERE id = o.id;
+                                        FROM order_items WHERE order_id = o.id),
+           grace_uses = grace_uses + v_grace::int
+     WHERE id = o.id;
     RETURN fn_order_ticket(o.id);
 END $$;
 
@@ -6113,9 +6149,9 @@ BEGIN
     UPDATE orders o SET pickup_until = fn_pickup_until(o.schedule_id, o.service_date, o.status)
      WHERE o.id = ANY (v_open) AND o.status = 'PENDING_CASH' AND o.pickup_until > now()
        AND o.pickup_until <> fn_pickup_until(o.schedule_id, o.service_date, o.status);
-    UPDATE orders o SET free_cancel_until = fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at)
+    UPDATE orders o SET free_cancel_until = fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at, o.has_cancel_grace)
      WHERE o.id = ANY (v_open) AND (o.status = 'PENDING_CASH' OR (o.status = 'VERIFIED' AND o.payment_method = 'STORE_COIN'))
-       AND o.free_cancel_until IS DISTINCT FROM fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at);
+       AND o.free_cancel_until IS DISTINCT FROM fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at, o.has_cancel_grace);
     UPDATE orders o SET pickup_until = fn_pickup_until(o.schedule_id, o.service_date, o.status)
      WHERE o.id = ANY (v_open) AND o.status IN ('VERIFIED', 'PENDING_VERIFICATION') AND o.pickup_until > now()
        AND o.pickup_until < fn_pickup_until(o.schedule_id, o.service_date, o.status);
@@ -9061,6 +9097,7 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('unproven_cap_from_buyers',         '30',    'INT',     0,    10000,  TRUE,  FALSE, 'Clientes distintos que deben haber retirado una compra en un carrito para que rija unproven_stock_pct. Antes, todos son nuevos y ese tope solo dejaría producto sin vender'),
     ('person_stock_pct',                 '60',    'INT',     1,    100,    TRUE,  FALSE, '% de lo que queda de un producto en un carrito que puede llevarse una sola persona, contando lo que ya tiene por retirar. 100 = sin límite'),
     ('cancel_grace_minutes',             '2',     'INT',     0,    60,     TRUE,  FALSE, 'Minutos desde que se hace un pedido en efectivo o con TiendaCoin en que se puede anular, o quitarle un producto, aunque el turno ya haya empezado'),
+    ('cancel_grace_per_day',             '2',     'INT',     0,    100,    TRUE,  FALSE, 'Veces al día que un estudiante puede arrepentirse en esos minutos. Después, anular en efectivo con el turno empezado es una falta y lo pagado con TiendaCoin ya no se anula'),
     ('receipt_retention_days',           '90',    'INT',     30,   3650,   TRUE,  FALSE, 'Días que se conserva la captura de DeUna tras cerrar el pedido (LOPDP)'),
     -- Gamificación
     ('hearts_per_order',                 '1',     'INT',     0,    10,     TRUE,  FALSE, 'Corazones extra de regalo, en cada juego, por cada compra física entregada'),
@@ -9502,6 +9539,7 @@ DECLARE
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
                                'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_recovery_emails_left', 'fn_assert_recent_login',
+                               'fn_graces_left', 'fn_order_holds_stock',
                                'fn_turn_was_served', 'fn_order_log_status', 'fn_order_release', 'fn_order_count_missed', 'fn_order_claim_rewards',
                                'fn_order_grant_play', 'fn_order_grant_coins', 'fn_order_deliver_digital', 'fn_order_track_pass',
                                'fn_receipt_order', 'fn_receipt_accepted', 'fn_step_up_active', 'fn_pin_locked', 'fn_assert_pin_unlocked', 'fn_is_owner_connection',

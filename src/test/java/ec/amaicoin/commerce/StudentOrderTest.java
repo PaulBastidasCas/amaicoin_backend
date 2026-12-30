@@ -183,6 +183,26 @@ class StudentOrderTest extends StoreTest {
         assertThat(faltas()).isEqualTo("1");
     }
 
+    /** RF-PED-03.11: apartar y anular sin parar dejaba un producto fuera de la venta todo el turno. */
+    @Test
+    void lasAnulacionesDeGraciaSeAcaban() throws Exception {
+        marcarCasilla(ana);
+        Tienda hoy = tiendaAbierta(5);
+        abrirCaja(hoy);
+        for (int vez = 1; vez <= 2; vez++) {
+            String arrepentida = pedirEnEfectivo(ana, hoy, 1);
+            api.perform(con(ana, post("/api/student/orders/{id}/cancel", arrepentida))).andExpect(status().isOk());
+        }
+        assertThat(faltas()).isEqualTo("0");
+
+        String tercera = pedirEnEfectivo(ana, hoy, 1);
+        String hasta = valor(api.perform(con(ana, get("/api/student/orders/{id}", tercera))).andReturn().getResponse(),
+                "freeCancelUntil");
+        assertThat(OffsetDateTime.parse(hasta)).isBefore(OffsetDateTime.now());
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", tercera))).andExpect(status().isOk());
+        assertThat(faltas()).isEqualTo("1");
+    }
+
     /** RN-08: un pedido para otro día dejaba sin vender lo que hoy está en el carrito. */
     @Test
     void sePideSoloParaHoy() throws Exception {

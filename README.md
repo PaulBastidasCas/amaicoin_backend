@@ -228,6 +228,10 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
     monedas vuelven y cuenta como una falta.
   - **Quitar un producto** del pedido tampoco se puede (`AP012`), salvo en los 2 minutos después de agregarlo. Agregar, sí.
 
+  Esos 2 minutos sirven 2 veces al día (`cancel_grace_per_day`), entre efectivo y TiendaCoin. Quien ya los usó puede seguir pidiendo,
+  pero su pedido nace con `freeCancelUntil` en el pasado: **la PWA debe decírselo antes de confirmar**. Así nadie retiene un producto
+  todo el turno pidiendo y anulando.
+
   Nada de esto rige si lo hace el personal, si nadie abrió la caja de ese turno o si solo es algo digital, salvo una edición limitada.
 - Una caja que nadie cerró no vende al día siguiente. A las 20:00 llega un correo a `ALERT_EMAIL` con las que siguen abiertas.
 - Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona

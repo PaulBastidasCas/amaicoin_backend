@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: ee6d9b1142c15b6d4531fc961aa5db7d853b7fc7d46be12e048d9400ae47481a
+--  Huella de las migraciones V: 8c465754a42cdbbefe9d85deb730d0b0ba327f45c59f94eeba8698b59a0349f1
 -- ============================================================================
 
 -- ============================================================================
@@ -214,6 +214,7 @@ DECLARE
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
                                'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_recovery_emails_left', 'fn_assert_recent_login',
+                               'fn_graces_left', 'fn_order_holds_stock',
                                'fn_turn_was_served', 'fn_order_log_status', 'fn_order_release', 'fn_order_count_missed', 'fn_order_claim_rewards',
                                'fn_order_grant_play', 'fn_order_grant_coins', 'fn_order_deliver_digital', 'fn_order_track_pass',
                                'fn_receipt_order', 'fn_receipt_accepted', 'fn_step_up_active', 'fn_pin_locked', 'fn_assert_pin_unlocked', 'fn_is_owner_connection',

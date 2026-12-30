@@ -106,6 +106,12 @@ public class CustomerOrder {
     @Column(name = "free_cancel_until")
     private OffsetDateTime freeCancelUntil;
 
+    @Column(name = "has_cancel_grace")
+    private boolean hasCancelGrace;
+
+    @Column(name = "grace_uses")
+    private int graceUses;
+
     @Column(name = "dispatch_cart_id")
     private UUID dispatchCartId;
 
@@ -280,6 +286,15 @@ public class CustomerOrder {
 
     public OffsetDateTime getFreeCancelUntil() {
         return freeCancelUntil;
+    }
+
+    /** Si le tocan los minutos de gracia: no, si ese día el estudiante ya gastó los suyos. */
+    public boolean hasCancelGrace() {
+        return hasCancelGrace;
+    }
+
+    public int getGraceUses() {
+        return graceUses;
     }
 
     public UUID getDispatchCartId() {
