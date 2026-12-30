@@ -9,17 +9,25 @@ rentabilidad. Cada carpeta lleva un `package-info.java` que dice qué va en ella
 
 Necesitas JDK 21 y PostgreSQL. Para las pruebas, también Docker.
 
-1. Crea la base: `createdb -U postgres amaicoin`
+1. Crea la base: `createdb -U postgres amaicoin`. Si en Linux responde que la autentificación «Peer» falló, usa
+   `sudo -u postgres createdb amaicoin`.
 2. Crea los dos usuarios del backend, una sola vez:
-   `psql -U postgres -d amaicoin -v clave_app=amaicoin_dev -v clave_admin=amaicoin_dev_admin -f database/crear_roles.sql`
-3. Arranca: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` (en Windows, `mvnw.cmd`). Flyway crea las tablas. Si se queja de
-   que una migración aplicada cambió o falta, tu base es de antes de que se unieran en una sola V1: bórrala con
-   `dropdb -U postgres amaicoin` y vuelve al paso 1. Los usuarios del paso 2 ya existen.
+   `psql -U postgres -d amaicoin -v clave_app=amaicoin_dev -v clave_admin=amaicoin_dev_admin -f database/crear_roles.sql`.
+   Con `sudo` es igual, pero el archivo se pasa con `<` en lugar de `-f`: el usuario `postgres` no puede leer tu carpeta.
+3. Arranca: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` (en Windows, `mvnw.cmd`). Flyway crea las tablas. **La primera vez,
+   define antes `ADMIN_EMAIL` con tu Gmail y `ADMIN_NAME` con tu nombre:** ese correo queda guardado como el administrador, que entra solo
+   con Google. Si no, será `admin.local@gmail.com`.
 4. Comprueba: `http://localhost:8080/actuator/health` responde `UP`.
 5. Mira y prueba las rutas en `http://localhost:8080/swagger-ui.html`. La PWA puede generar sus tipos de TypeScript desde
    `http://localhost:8080/v3/api-docs`. Las dos páginas existen solo en desarrollo.
 
-El perfil `dev` supone que el usuario `postgres` tiene la clave `postgres`; si no, define `DB_OWNER_PASSWORD`.
+El perfil `dev` supone que el usuario `postgres` tiene la clave `postgres`; si no, define `DB_OWNER_PASSWORD`. PostgreSQL debe aceptar
+claves en `localhost`: en Fedora, cambia `ident` por `scram-sha-256` en `/var/lib/pgsql/data/pg_hba.conf` y recarga el servicio.
+
+**Si tu base o tu compilación son de antes de que las migraciones se unieran en una sola V1**, Flyway se queja de que una cambió o falta, o
+falla en la V3. Borra la base con `dropdb`, repite el paso 1 y arranca una vez con `./mvnw clean spring-boot:run …`: sin `clean`, las
+migraciones viejas siguen en `target/`.
+
 Para ingresar con Google define también `GOOGLE_CLIENT_ID`, el id del cliente OAuth de la PWA. No se envían correos: el
 enlace de cada uno aparece en la consola.
 

@@ -352,12 +352,12 @@ def estresar(segundos, conexiones, cuentas=14):
                 )
 
             def pasar_gracia():
-                """Ya no se puede cambiar la captura ni anular sin falta."""
+                """Ya no se puede cambiar la captura ni anular sin falta. Salta los pedidos en uso: dos de estos a la vez no se esperan."""
                 libre.execute("SET session_replication_role = replica")
                 libre.execute(
                     "UPDATE orders SET receipt_retry_until = CASE WHEN receipt_retry_until IS NOT NULL THEN now() - interval '1 second' END,"
                     " free_cancel_until = CASE WHEN free_cancel_until IS NOT NULL THEN now() - interval '1 second' END"
-                    " WHERE id = ANY (%s)",
+                    " WHERE id IN (SELECT id FROM orders WHERE id = ANY (%s) ORDER BY id FOR UPDATE SKIP LOCKED)",
                     ([de("PENDING_CASH", "PENDING_VERIFICATION") for _ in range(6)],),
                 )
                 libre.execute("SET session_replication_role = origin")
