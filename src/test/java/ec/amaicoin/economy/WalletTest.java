@@ -16,7 +16,7 @@ class WalletTest extends StoreTest {
 
     @Test
     void unPagoAltoPideElPinYQuedaEnElHistorial() throws Exception {
-        Tienda tienda = nuevaTienda(10);
+        Tienda tienda = nuevaTienda(20);                                // una persona lleva hasta el 60 %: 12
         Dispositivo ana = clienteConMonedas("10");
         billetera(ana).andExpect(jsonPath("$.balance").value(10.0))
                 .andExpect(jsonPath("$.coinsExpireAt").isNotEmpty())

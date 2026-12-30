@@ -6,6 +6,7 @@ import ec.amaicoin.commerce.payment.application.ReceiptBatchService.RejectedRece
 import ec.amaicoin.commerce.payment.application.ReceiptLink;
 import ec.amaicoin.commerce.payment.application.ReceiptService;
 import ec.amaicoin.db.api.DbApi.ReceiptsWaiting;
+import ec.amaicoin.db.api.OrderTicketRow;
 import ec.amaicoin.web.support.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -30,8 +31,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/admin/payments")
 public class PaymentAdminController {
 
-    /** El número de transacción que muestra DeUna. */
-    public record Validation(@NotBlank @Size(max = 60) String reference) {
+    /**
+     * El número de transacción que muestra DeUna. Si no es el que escribió el cliente, o lo escribió otro, responde AP021: con
+     * {@code confirmed} en verdadero se valida igual.
+     */
+    public record Validation(@NotBlank @Size(max = 60) String reference, Boolean confirmed) {
+    }
+
+    /** {@code reference}: el número de su propio pago. Sin él, el dinero era de otro y el pedido vuelve a la cola. */
+    public record ValidationFix(@NotBlank @Size(max = 300) String note, @Size(max = 60) String reference) {
     }
 
     /** {@code fake}: si cuenta como comprobante falso. Hay que decirlo siempre, porque puede suspender al estudiante. */
@@ -70,7 +78,13 @@ public class PaymentAdminController {
     @PostMapping("/{orderId}/validate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void validate(@PathVariable UUID orderId, @Valid @RequestBody Validation datos) {
-        comprobantes.validate(orderId, datos.reference());
+        comprobantes.validate(orderId, datos.reference(), Boolean.TRUE.equals(datos.confirmed()));
+    }
+
+    /** Para cuando se validó el pedido equivocado. Pide el PIN y queda en la bitácora. */
+    @PostMapping("/{orderId}/fix-validation")
+    public OrderTicketRow fixValidation(@PathVariable UUID orderId, @Valid @RequestBody ValidationFix datos) {
+        return comprobantes.fixValidation(orderId, datos.note(), datos.reference());
     }
 
     @PostMapping("/{orderId}/reject")

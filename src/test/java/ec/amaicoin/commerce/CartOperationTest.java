@@ -27,7 +27,7 @@ class CartOperationTest extends StoreTest {
     @Test
     void paraCobrarEnEfectivoHayQueAbrirLaCaja() throws Exception {
         String pedido = pedirEnEfectivo(clienteNuevo(), tienda, 2);
-        String codigo = consultaComoPropietario("SELECT pickup_code FROM orders WHERE id = '" + pedido + "'");
+        String codigo = codigoDe(pedido);
         api.perform(con(vendedor, get("/api/vendor/cash-sessions/turns"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].scheduleId").value(tienda.turno().toString()))
@@ -39,10 +39,11 @@ class CartOperationTest extends StoreTest {
         assertThat(panel).doesNotContain(codigo);
         buscar(vendedor, codigo).andExpect(status().isOk()).andExpect(jsonPath("$[0].orderId").value(pedido));
 
-        entregar(vendedor, pedido).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP012"));
+        entregarConCodigo(vendedor, pedido, codigo).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP012"));
         abrirCaja();
-        entregar(vendedor, pedido).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
-        entregar(vendedor, pedido).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
+        entregar(vendedor, pedido).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
+        entregarConCodigo(vendedor, pedido, codigo).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
+        entregarConCodigo(vendedor, pedido, codigo).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         panel(vendedor).andExpect(jsonPath("$.items.length()").value(0));
         api.perform(con(vendedor, get("/api/vendor/cash-sessions"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
@@ -50,15 +51,15 @@ class CartOperationTest extends StoreTest {
                 .andExpect(jsonPath("$.items[0].expectedAmount").value(11.5));
     }
 
-    /** RF-DSP-01.11: lo pagado no se entrega sin el código del cliente; un administrador sí puede, y queda anotado. */
+    /** RF-DSP-01.11: nada se entrega sin el código del cliente; un administrador sí puede, y queda anotado. */
     @Test
     void loYaPagadoSeEntregaSoloConElCodigo() throws Exception {
         String pedido = pagarConMonedas();
         String codigo = consultaComoPropietario("SELECT pickup_code FROM orders WHERE id = '" + pedido + "'");
         entregar(vendedor, pedido).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"))
-                .andExpect(jsonPath("$.detail").value("Ya está pagado: pide al cliente su QR o su código secreto"));
-        entregarConCodigo(pedido, "ZZZZZZ").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
-        entregarConCodigo(pedido, codigo).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
+                .andExpect(jsonPath("$.detail").value("Pide al cliente su QR o su código secreto"));
+        entregarConCodigo(vendedor, pedido, "ZZZZZZ").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"));
+        entregarConCodigo(vendedor, pedido, codigo).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
 
         String perdido = pagarConMonedas();
         entregar(administrador(), perdido).andExpect(status().isOk());
@@ -139,11 +140,6 @@ class CartOperationTest extends StoreTest {
 
     private ResultActions entregar(Dispositivo quien, String pedido) throws Exception {
         return api.perform(con(quien, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}")));
-    }
-
-    private ResultActions entregarConCodigo(String pedido, String codigo) throws Exception {
-        return api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido),
-                "{\"code\":\"" + codigo + "\"}")));
     }
 
     /** Un agua que un estudiante ya pagó con TiendaCoin. Devuelve el id del pedido. */

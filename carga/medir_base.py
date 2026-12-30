@@ -3,7 +3,7 @@
 
     pip install "psycopg[binary]"          y pgbench, que viene con PostgreSQL
     python3 carga/medir_base.py --url postgresql://postgres:clave@localhost:5432/postgres
-    python3 carga/medir_base.py --url ... --historia 200000     con esos pedidos ya entregados (CP-126)
+    python3 carga/medir_base.py --url ... --historia 200000     con esos pedidos ya entregados (CP-126 y CP-205)
     python3 carga/medir_base.py --url ... --estres 180          en lugar de medir, operaciones al azar esos segundos (CP-142, CP-156)
 
 --url es un superusuario de un PostgreSQL de pruebas. Igual que database/probar_base.py, crea y borra la base amaicoin_suite y no
@@ -36,6 +36,7 @@ TOPES = {
     "student_max_units": "1500",
     "new_account_max_units": "1500",
     "unproven_stock_pct": "100",
+    "person_stock_pct": "100",
     "wallet_pin_threshold_tc": "1000",
     "game_max_sessions_per_day": "100",
 }
@@ -57,9 +58,11 @@ CREATE FUNCTION carga.pedir(p_pago text, p_lineas bigint, p_desde bigint) RETURN
         gen_random_uuid()::text, (SELECT turno FROM carga.tienda), fn_local_today())$$;
 CREATE FUNCTION carga.enviar_captura(p_pedido uuid) RETURNS uuid LANGUAGE sql AS $$
     SELECT order_id FROM fn_submit_deuna_receipt('https://img.invalid/' || p_pedido, encode(sha256(p_pedido::text::bytea), 'hex'), 'TX' || p_pedido, p_pedido)$$;
+CREATE FUNCTION carga.codigo(p_pedido uuid) RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = public AS
+    $$SELECT pickup_code FROM orders WHERE id = p_pedido$$;
 CREATE FUNCTION carga.entregar(p_pedido uuid) RETURNS text LANGUAGE sql AS $$
     SELECT set_config('app.user_id', (SELECT vende::text FROM carga.tienda), true);
-    SELECT status::text FROM fn_dispatch_order(p_pedido)$$;
+    SELECT status::text FROM fn_dispatch_order(p_pedido, carga.codigo(p_pedido))$$;
 GRANT USAGE ON SCHEMA carga TO amaicoin_backend;
 GRANT SELECT ON ALL TABLES IN SCHEMA carga TO amaicoin_backend;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA carga TO amaicoin_backend;
@@ -176,6 +179,34 @@ def informe(nombre, resultado, segundos=None):
     return fallidas
 
 
+def medir_panel(capturas=60, veces=40):
+    """Lo que el administrador tiene abierto todo el turno. La mitad de la historia pasa a ser de DeUna: ahí buscaba números repetidos."""
+    p.sin_reglas("""UPDATE orders SET payment_method = 'DEUNA', receipt_sha256 = encode(sha256(id::text::bytea), 'hex'), receipt_image_url = 'https://img.invalid/' || id,
+                           receipt_sent_at = created_at, claimed_reference = 'H' || order_code, deuna_reference = 'H' || order_code, validated_by = dispatched_by, validated_at = created_at
+                     WHERE status = 'DELIVERED' AND payment_method = 'CASH' AND hashtext(id::text) %% 2 = 0""")
+    tienda = p.Tienda(1000)
+    for _ in range(capturas):
+        quien = p.estudiante()
+        p.enviar_captura(quien, p.apartar(quien, tienda))
+    p.sin_reglas("UPDATE orders SET receipt_retry_until = now() WHERE receipt_retry_until IS NOT NULL")
+    p.conexion(None).execute("VACUUM ANALYZE")
+    malas = 0
+    for nombre, consulta in (
+        ("la cola de capturas", "SELECT * FROM vw_admin_pending_verifications LIMIT 20"),
+        ("cuántas esperan", "SELECT * FROM fn_receipts_waiting()"),
+        ("las devoluciones", "SELECT * FROM vw_admin_pending_refunds LIMIT 20"),
+        ("los pedidos por retirar", "SELECT * FROM vw_vendor_active_orders LIMIT 50"),
+        ("la auditoría de pedidos", "SELECT * FROM vw_admin_orders_audit ORDER BY created_at DESC, order_id LIMIT 20"),
+    ):
+        tiempos = []
+        for _ in range(veces):
+            inicio = time.perf_counter()
+            p.ADMIN.filas(consulta)
+            tiempos.append((time.perf_counter() - inicio) * 1000)
+        malas += informe(nombre, (veces, sum(t > LIMITE_MS for t in tiempos), sorted(tiempos)))
+    return malas
+
+
 def medir(historia, segundos):
     malas = 0
     with tempfile.TemporaryDirectory() as temporal:
@@ -198,6 +229,8 @@ def medir(historia, segundos):
             print(f"    sobre {LIMITE_MS} ms: {lentas}")
             malas += lentas > len(resultado[2]) * 0.05
             malas += informe("sin límite", pgbench(carpeta, mezcla, 10, segundos * 2 // 3), segundos * 2 // 3)
+        print("El panel del administrador, con 60 capturas por revisar (CP-205)")
+        malas += medir_panel()
     return malas
 
 
@@ -218,6 +251,9 @@ INVARIANTES = {
     "dos partidas en curso": "SELECT count(*) FROM (SELECT 1 FROM game_sessions WHERE status = 'STARTED' GROUP BY user_id HAVING count(*) > 1) x",
     "estudiantes sin personaje o con dos": "SELECT count(*) FROM users u WHERE role = 'STUDENT' AND anonymized_at IS NULL AND (SELECT count(*) FROM user_avatar_equipped e WHERE e.user_id = u.id AND e.slot = 'CHARACTER') <> 1",
     "canjes que no coinciden con su código": "SELECT count(*) FROM physical_codes c WHERE redemptions_count <> (SELECT count(*) FROM code_redemptions r WHERE r.code_id = c.id)",
+    "faltas que no se contaron": "SELECT count(*) FROM users u WHERE anonymized_at IS NULL AND abandoned_orders_count <> (SELECT count(*) FROM orders o WHERE o.user_id = u.id"
+    " AND o.payment_method = 'CASH' AND o.total_amount > 0 AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL))",
+    "un cambio de captura sin cerrar": "SELECT count(*) FROM orders WHERE discarded_receipt_url IS NOT NULL AND receipt_retry_until IS NOT NULL",
     "efectivo por cobrar en una caja cerrada": "SELECT count(*) FROM orders o JOIN cash_sessions c ON c.schedule_id = o.schedule_id AND c.service_date = o.service_date WHERE c.closed_at IS NOT NULL AND o.status = 'PENDING_CASH' AND o.total_amount > 0",
 }
 
@@ -300,7 +336,7 @@ def estresar(segundos, conexiones, cuentas=14):
                 pedido, cliente, qr = next(
                     iter(
                         libre.execute(
-                            "SELECT id, user_id, qr_token FROM orders WHERE payment_method = 'DEUNA' AND (receipt_sha256 IS NULL OR random() < 0.1) ORDER BY random() LIMIT 1"
+                            "SELECT id, user_id, qr_token FROM orders WHERE payment_method = 'DEUNA' AND (receipt_sha256 IS NULL OR receipt_retry_until > now() OR random() < 0.1) ORDER BY random() LIMIT 1"
                         ).fetchall()
                     ),
                     (uuid.uuid4(), None, "no-existe"),
@@ -314,6 +350,17 @@ def estresar(segundos, conexiones, cuentas=14):
                     pedido if cliente else None,
                     None if cliente else qr,
                 )
+
+            def pasar_gracia():
+                """Ya no se puede cambiar la captura ni anular sin falta."""
+                libre.execute("SET session_replication_role = replica")
+                libre.execute(
+                    "UPDATE orders SET receipt_retry_until = CASE WHEN receipt_retry_until IS NOT NULL THEN now() - interval '1 second' END,"
+                    " free_cancel_until = CASE WHEN free_cancel_until IS NOT NULL THEN now() - interval '1 second' END"
+                    " WHERE id = ANY (%s)",
+                    ([de("PENDING_CASH", "PENDING_VERIFICATION") for _ in range(6)],),
+                )
+                libre.execute("SET session_replication_role = origin")
 
             def soltar():
                 libre.execute("SET session_replication_role = replica")
@@ -341,7 +388,17 @@ def estresar(segundos, conexiones, cuentas=14):
                 "quitar una línea": (2, lambda: propio("SELECT fn_remove_order_item((SELECT id FROM order_items WHERE order_id = %s LIMIT 1))", "PENDING_CASH")),
                 "anular": (4, lambda: propio("SELECT fn_cancel_order(%s)", "PENDING_CASH", "VERIFIED", "PENDING_VERIFICATION")),
                 "anular desde el panel": (2, lambda: uno(ADMIN, "SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", de("PENDING_CASH", "VERIFIED"))),
-                "validar un pago": (6, lambda: uno(ADMIN, "SELECT fn_validate_deuna_payment(%s, %s)", de("PENDING_VERIFICATION"), referencia())),
+                "validar un pago": (6, lambda: uno(ADMIN, "SELECT fn_validate_deuna_payment(%s, %s, %s)", de("PENDING_VERIFICATION"), referencia(), azar.random() < 0.9)),
+                "corregir una validación": (
+                    2,
+                    lambda: uno(
+                        ADMIN,
+                        "SELECT fn_admin_fix_validation(%s, 'Prueba', %s)",
+                        busca("SELECT id FROM orders WHERE validated_at IS NOT NULL AND payment_method = 'DEUNA' ORDER BY random() LIMIT 1"),
+                        azar.choice([None, None, referencia()]),
+                    ),
+                ),
+                "dejar pasar los minutos de gracia": (4, pasar_gracia),
                 "rechazar un comprobante": (3, lambda: uno(ADMIN, "SELECT fn_reject_deuna_receipt(%s, %s)", de("PENDING_VERIFICATION"), azar.random() < 0.3)),
                 "levantar un bloqueo": (3, lambda: con_quien("SELECT id FROM fn_unblock_user(%s)", admin=True)),
                 "entregar": (8, lambda: uno(ADMIN, "SELECT fn_dispatch_order(%s)", de("PENDING_CASH", "VERIFIED"))),

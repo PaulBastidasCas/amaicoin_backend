@@ -24,6 +24,8 @@ amaicoin:
     email: alertas@example.com
   scheduler:                       # las pruebas llaman a cada tarea cuando la necesitan
     enabled: false
+  public-cache:                    # cada prueba ve lo que acaba de cambiar
+    ttl: 0s
   rate-limit:                      # todas las pruebas llaman desde la misma IP
     logins-per-minute: 100000
     links-per-hour: 100000

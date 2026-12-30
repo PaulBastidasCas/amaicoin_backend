@@ -12,7 +12,8 @@ import org.springframework.stereotype.Service;
 /**
  * El segundo paso de pagar con DeUna: llega la captura de un pedido que ya estaba apartado. La imagen se guarda fuera de la
  * transacción, porque subirla puede tardar varios segundos y retendría una conexión. Una captura que alguien envió por un pago
- * nunca se pierde: si el apartado ya venció, el pedido queda en devoluciones por revisar.
+ * nunca se pierde: si el apartado ya venció, el pedido queda en devoluciones por revisar. En los primeros minutos se puede cambiar
+ * por otra, una sola vez (RF-PAG-01.21).
  */
 @Service
 public class ReceiptUploadService {
@@ -56,8 +57,21 @@ public class ReceiptUploadService {
         }
         if (!direccion.equals(guardada.receiptUrl())) {
             descartar(direccion);                       // dos envíos de la misma a la vez: quedó la otra
+        } else if (guardada.discardedUrl() != null) {
+            borrarAnterior(guardada);
         }
         return guardada;
+    }
+
+    /** La equivocada se borra enseguida. Si algo falla, la base la tiene anotada y ReceiptJobs lo intenta cada minuto. */
+    private void borrarAnterior(SubmittedReceipt guardada) {
+        try {
+            if (archivos.deleteReceipt(guardada.discardedUrl())) {
+                comprobantes.discarded(guardada.orderId(), guardada.discardedUrl());
+            }
+        } catch (RuntimeException ex) {                 // la nueva ya quedó: eso es lo que le importa al cliente
+            log.warn("La captura que se cambió se borrará en el próximo minuto: {}", ex.getMessage());
+        }
     }
 
     /** La captura muestra datos bancarios: si ningún pedido la usa, no se queda guardada. */

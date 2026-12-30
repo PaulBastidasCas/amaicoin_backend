@@ -3,6 +3,7 @@ package ec.amaicoin.commerce.catalog.api;
 import ec.amaicoin.commerce.catalog.application.CatalogService;
 import ec.amaicoin.db.api.ActiveCatalogRow;
 import ec.amaicoin.db.api.DigitalCatalogRow;
+import ec.amaicoin.web.support.PublicCache;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -14,14 +15,26 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class CatalogController {
 
-    private final CatalogService catalogo;
-
-    public CatalogController(CatalogService catalogo) {
-        this.catalogo = catalogo;
+    /** La ruta pública no mira la sesión: su respuesta solo depende de esto. */
+    private record Consulta(String ruta, UUID locationId, OffsetDateTime at) {
     }
 
-    /** La ruta del estudiante incluye además lo que es solo para quien tiene el Pase. */
-    @GetMapping({"/api/public/catalog", "/api/student/catalog"})
+    private final CatalogService catalogo;
+    private final PublicCache recordado;
+
+    public CatalogController(CatalogService catalogo, PublicCache recordado) {
+        this.catalogo = catalogo;
+        this.recordado = recordado;
+    }
+
+    @GetMapping("/api/public/catalog")
+    public List<ActiveCatalogRow> guest(@RequestParam UUID locationId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at) {
+        return recordado.get(new Consulta("catalog", locationId, at), () -> catalogo.physical(locationId, at));
+    }
+
+    /** Incluye además lo que es solo para quien tiene el Pase, y cuántas unidades puede llevar quien llama. */
+    @GetMapping("/api/student/catalog")
     public List<ActiveCatalogRow> physical(@RequestParam UUID locationId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime at) {
         return catalogo.physical(locationId, at);

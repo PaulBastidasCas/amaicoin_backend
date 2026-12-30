@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ec.amaicoin.files.FileStorage;
+import ec.amaicoin.files.ImageFile;
 import ec.amaicoin.files.LocalStorage;
 import ec.amaicoin.jobs.ReceiptJobs;
 import ec.amaicoin.support.StoreTest;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** RF-PAG-01, RF-PAG-04 y RF-PED-02: apartar, pagar, enviar la captura, revisarla y reclamar si se rechaza. */
@@ -58,12 +60,77 @@ class DeUnaPaymentTest extends StoreTest {
         String numero = transaccion();
         MockHttpServletResponse enviada = enviarCaptura(ana, id, captura, numero).andExpect(status().isOk())
                 .andExpect(jsonPath("$.late").value(false)).andExpect(jsonPath("$.order.receiptDueAt").isEmpty())
-                .andExpect(jsonPath("$.order.receiptSentAt").isNotEmpty()).andReturn().getResponse();
+                .andExpect(jsonPath("$.order.receiptSentAt").isNotEmpty())
+                .andExpect(jsonPath("$.order.receiptRetryUntil").isNotEmpty()).andReturn().getResponse();
         assertThat(enviada.getContentAsString()).doesNotContain("archivos.invalid");
         enviarCaptura(ana, id, captura, numero).andExpect(status().isOk());                 // se perdió la respuesta: la repite
+        porValidar().andExpect(jsonPath("$.items[*].orderId").value(not(hasItem(id))));     // todavía la puede cambiar
+        yaNoSeCambia(id);
         enviarCaptura(ana, id, captura(), numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         assertThat(guardadas()).isEqualTo(antes + 1);
         porValidar().andExpect(jsonPath("$.items[?(@.orderId == '" + id + "')].claimedReference").value(hasItem(numero)));
+    }
+
+    /** RF-PAG-01.21: se equivocó de foto. La primera se borra enseguida, y solo hay un segundo intento. */
+    @Test
+    void unaCapturaEquivocadaSeCambiaUnaVez() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        String id = apartarConDeUna(ana, tienda, 1);
+        int antes = guardadas();
+        enviarCaptura(ana, id, captura(), transaccion()).andExpect(status().isOk());
+        String equivocada = consultaComoPropietario("SELECT receipt_image_url FROM orders WHERE id = '" + id + "'");
+        validar(id, transaccion()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
+
+        byte[] buena = captura();
+        String numero = transaccion();
+        enviarCaptura(ana, id, buena, numero).andExpect(status().isOk())
+                .andExpect(jsonPath("$.order.receiptRetryUntil").isEmpty());
+        assertThat(guardadas()).isEqualTo(antes + 1);
+        assertThat(consultaComoPropietario("SELECT receipt_image_url <> '" + equivocada + "' AND discarded_receipt_url IS NULL"
+                + " FROM orders WHERE id = '" + id + "'")).isEqualTo("t");
+        porValidar().andExpect(jsonPath("$.items[?(@.orderId == '" + id + "')].claimedReference").value(hasItem(numero)));
+        enviarCaptura(ana, id, captura(), transaccion()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
+        enviarCaptura(ana, id, buena, numero).andExpect(status().isOk());
+        assertThat(guardadas()).isEqualTo(antes + 1);
+    }
+
+    /** Si Cloudinary no respondió al cambiarla, la tarea de cada minuto termina de borrarla. */
+    @Test
+    void laCapturaReemplazadaQueQuedoSeBorraDespues() throws Exception {
+        String id = pagarConDeUna(clienteNuevo(), tienda, 1);
+        String olvidada = archivos.saveReceipt(ImageFile.of(new MockMultipartFile("receipt", captura())));
+        int antes = guardadas();
+        envejecer(id, "discarded_receipt_url = '" + olvidada + "'");
+        tareas.deleteDiscarded();
+        tareas.deleteDiscarded();
+        assertThat(guardadas()).isEqualTo(antes - 1);
+        assertThat(consultaComoPropietario("SELECT discarded_receipt_url IS NULL AND receipt_image_url IS NOT NULL FROM orders"
+                + " WHERE id = '" + id + "'")).isEqualTo("t");
+    }
+
+    /** RF-PAG-01.22 y RF-PAG-01.23: validar el pago de otro avisa, y si ya pasó se corrige. */
+    @Test
+    void validarElPedidoEquivocadoAvisaYSeCorrige() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        Dispositivo beto = clienteNuevo();
+        String numero = transaccion();
+        String deAna = pagarConDeUna(ana, tienda, 1);
+        String deBeto = apartarConDeUna(beto, tienda, 1);
+        enviarCaptura(beto, deBeto, captura(), numero).andExpect(status().isOk());
+        yaNoSeCambia(deBeto);
+
+        validarSinConfirmar(deAna, numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP021"));
+        validar(deAna, numero).andExpect(status().isNoContent());
+        validar(deBeto, numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"));
+
+        corregir(administradorSinConfirmar(), deAna, "null").andExpect(status().isPreconditionRequired());
+        corregir(ana, deAna, "null").andExpect(status().isForbidden());
+        corregir(admin, deAna, "null").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_VERIFICATION"));
+        validarSinConfirmar(deBeto, numero).andExpect(status().isNoContent());
+        String suyo = consultaComoPropietario("SELECT claimed_reference FROM orders WHERE id = '" + deAna + "'");
+        validarSinConfirmar(deAna, suyo).andExpect(status().isNoContent());
+        corregir(admin, deAna, "\"" + transaccion() + "\"").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VERIFIED"));
+        corregir(admin, deAna, "\"" + numero + "\"").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"));
     }
 
     @Test
@@ -117,6 +184,7 @@ class DeUnaPaymentTest extends StoreTest {
         String aTiempo = apartarConDeUna(ana, tienda, 1);
         String tardio = apartarConDeUna(ana, tienda, 1);
         enviarCaptura(ana, aTiempo, captura(), numero).andExpect(status().isOk()).andExpect(jsonPath("$.late").value(false));
+        yaNoSeCambia(aTiempo);
         porValidar().andExpect(jsonPath("$.items[?(@.orderId == '" + aTiempo + "')].referenceRepeated").value(hasItem(true)));
         validar(aTiempo, numero).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DUPLICATE"));
 
@@ -191,6 +259,8 @@ class DeUnaPaymentTest extends StoreTest {
                 .andExpect(jsonPath("$.late").value(false)).andExpect(jsonPath("$.order.order.receiptSent").value(true));
         reclamarComoInvitado(qr).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
 
+        consultarComoInvitado(qr).andExpect(jsonPath("$.order.receiptRetryUntil").isNotEmpty());
+        yaNoSeCambia(pedido);
         rechazar(pedido, false).andExpect(status().isNoContent());
         consultarComoInvitado(qr).andExpect(status().isOk())
                 .andExpect(jsonPath("$.order.status").value("CANCELLED"))
@@ -318,9 +388,21 @@ class DeUnaPaymentTest extends StoreTest {
         return api.perform(con(admin, get("/api/admin/payments").param("size", "100"))).andExpect(status().isOk());
     }
 
+    /** Como quien ya vio el aviso de que ese número no es el que escribió el cliente. */
     private ResultActions validar(String pedido, String referencia) throws Exception {
         return api.perform(con(admin, conJson(post("/api/admin/payments/{id}/validate", pedido),
+                "{\"reference\":\"" + referencia + "\",\"confirmed\":true}")));
+    }
+
+    private ResultActions validarSinConfirmar(String pedido, String referencia) throws Exception {
+        return api.perform(con(admin, conJson(post("/api/admin/payments/{id}/validate", pedido),
                 "{\"reference\":\"" + referencia + "\"}")));
+    }
+
+    /** @param referencia el número de su propio pago, entre comillas, o null */
+    private ResultActions corregir(Dispositivo quien, String pedido, String referencia) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/admin/payments/{id}/fix-validation", pedido),
+                "{\"note\":\"Era el pago de otro\",\"reference\":" + referencia + "}")));
     }
 
     private ResultActions rechazar(String pedido, boolean falso) throws Exception {

@@ -132,6 +132,44 @@ class StudentOrderTest extends StoreTest {
         catalogo().andExpect(jsonPath("$[0].availableStock").value(5));
     }
 
+    /** RF-PED-01.23: de 5 lleva 3; los 2 que quedan son para otra persona. */
+    @Test
+    void unaPersonaNoSeLlevaTodo() throws Exception {
+        marcarCasilla(ana);
+        catalogoDe(ana).andExpect(jsonPath("$[0].reservableUnits").value(3));
+        pedir(ana, "CASH", 4, "0.75").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"))
+                .andExpect(jsonPath("$.detail").value("Puedes llevar hasta 3 de \"Agua\": el resto queda para los demás"));
+        pedir(ana, "CASH", 3, "0.75").andExpect(status().isCreated());
+        pedir(ana, "DEUNA", 1, "0.75").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
+        catalogoDe(ana).andExpect(jsonPath("$[0].availableStock").value(2)).andExpect(jsonPath("$[0].reservableUnits").value(0));
+        Dispositivo eva = clienteNuevo();
+        pedir(eva, "CASH", 2, "0.75").andExpect(status().isCreated());
+    }
+
+    /** RF-PED-03.9: antes del turno no cuesta nada; con el turno empezado es como no retirarlo. */
+    @Test
+    void anularConElTurnoEmpezadoEsUnaFalta() throws Exception {
+        marcarCasilla(ana);
+        String manana = valor(pedir(ana, "CASH", 1, "0.75").andReturn().getResponse(), "id");
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", manana))).andExpect(status().isOk());
+        assertThat(faltas()).isEqualTo("0");
+
+        Tienda hoy = tiendaAbierta(5);
+        Dispositivo vendedor = nuevoVendedor(hoy.carrito());
+        api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
+                "{\"scheduleId\":\"" + hoy.turno() + "\",\"openingAmount\":0}"))).andExpect(status().isCreated());
+        String arrepentida = pedirEnEfectivo(ana, hoy, 1);
+        api.perform(con(ana, get("/api/student/orders/{id}", arrepentida))).andExpect(jsonPath("$.freeCancelUntil").isNotEmpty());
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", arrepentida))).andExpect(status().isOk());
+        assertThat(faltas()).isEqualTo("0");
+
+        String tarde = pedirEnEfectivo(ana, hoy, 1);
+        envejecer(tarde, "free_cancel_until = now() - interval '1 second'");
+        api.perform(con(ana, post("/api/student/orders/{id}/cancel", tarde))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED")).andExpect(jsonPath("$.freeCancelUntil").isEmpty());
+        assertThat(faltas()).isEqualTo("1");
+    }
+
     @Test
     void nadieVeNiAnulaElPedidoDeOtro() throws Exception {
         marcarCasilla(ana);
@@ -167,6 +205,15 @@ class StudentOrderTest extends StoreTest {
                 .isEqualTo("t");
         api.perform(con(ana, get("/api/student/digital-catalog")))
                 .andExpect(jsonPath("$[?(@.productId == '" + prenda + "')]").isEmpty());
+    }
+
+    private String faltas() throws Exception {
+        return consultaComoPropietario("SELECT fn_missed_pickups('" + ana.usuario() + "')");
+    }
+
+    private ResultActions catalogoDe(Dispositivo quien) throws Exception {
+        return api.perform(con(quien, get("/api/student/catalog").param("locationId", tienda.escuela().toString())
+                .param("at", tienda.apertura().toString()))).andExpect(status().isOk());
     }
 
     private ResultActions catalogo() throws Exception {

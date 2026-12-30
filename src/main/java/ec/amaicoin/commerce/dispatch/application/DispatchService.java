@@ -43,7 +43,7 @@ public class DispatchService {
     }
 
     /**
-     * @param codigo el que muestra el cliente; obligatorio si no hay nada que cobrarle, porque ya pagó
+     * @param codigo el que muestra el cliente en su teléfono. Un vendedor siempre lo necesita, también si cobra en efectivo
      * @param cartId el carrito que entrega; sin él, la base elige el que está en turno
      */
     public OrderTicketRow dispatch(UUID orderId, String codigo, UUID cartId) {

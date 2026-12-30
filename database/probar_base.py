@@ -225,7 +225,8 @@ def pedir(quien, tienda, pago="CASH", cantidad=1, clave=None, lineas=None, dia=N
 
 
 def entregar(tienda, pedido, quien=None):
-    return (quien or ADMIN).uno("SELECT status::text FROM fn_dispatch_order(%s)", pedido)
+    """Un vendedor necesita el código del cliente; el administrador, no."""
+    return (quien or ADMIN).uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", pedido, quien and codigo_de(pedido))
 
 
 def con_compra(tienda, **datos):
@@ -595,7 +596,7 @@ def _():
     # Quien ya retiró una compra no depende de los demás, pero sus pedidos sin pagar suman 20.
     otra = Tienda(5)
     cliente = con_compra(otra)
-    igual(cliente.uno("SELECT units FROM fn_reservable_units(%s)", tienda.carrito), 20, "lo que el catálogo le ofrece a un cliente")
+    igual(cliente.uno("SELECT units FROM fn_reservable_units(%s)", tienda.carrito), 12, "lo que el catálogo le ofrece a un cliente: el 60 % de los 20 que quedan")
     ADMIN.uno("SELECT fn_inventory_adjust(%s, %s, 20, 'RESTOCK', 'Prueba')", tienda.carrito, tienda.producto)
     pedir(cliente, tienda, "DEUNA", 12)
     rechaza("AP013", lambda: pedir(cliente, tienda, "DEUNA", 9), "21 unidades en dos pedidos")
@@ -603,6 +604,7 @@ def _():
     igual(tienda.stock(), 20, "un cliente aparta hasta 20")
     # Validar el pago libera su cupo: ya no es stock sin pagar.
     ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", segundo, "TX" + uuid.uuid4().hex[:12])
+    ADMIN.uno("SELECT fn_inventory_adjust(%s, %s, 20, 'RESTOCK', 'Prueba')", tienda.carrito, tienda.producto)
     pedir(cliente, tienda, "CASH", 8)
     ver(True, "con un pago validado puede apartar más")
 
@@ -617,7 +619,7 @@ def _():
     rechaza("AP008", lambda: pedir(estudiante(), diez, "CASH", 5), "más de lo que queda")
     catalogo = "SELECT available_stock, reservable_units FROM fn_get_active_catalog(%s)"
     igual(estudiante().fila(catalogo, diez.escuela), (4, 0), "el catálogo de una cuenta nueva, con el cupo lleno")
-    igual(con_compra(otra).fila(catalogo, diez.escuela), (4, 4), "el de un cliente que ya retiró una compra")
+    igual(con_compra(otra).fila(catalogo, diez.escuela), (4, 3), "el de un cliente que ya retiró una compra: el 60 % de 4, hacia arriba")
     sola = Tienda(1)
     pedir(estudiante(), sola)
     ver(True, "la última unidad se puede apartar")
@@ -663,7 +665,7 @@ def _():
     igual(Quien().uno("SELECT status FROM fn_guest_order('inventado')"), None, "con otro QR no ve nada")
     ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", invitado, "TX" + uuid.uuid4().hex[:12])
     vende = vendedor(tienda.carrito)
-    rechaza("AP007", lambda: entregar(tienda, invitado, vende), "entregar lo de un invitado sin su código")
+    rechaza("AP007", lambda: vende.uno("SELECT fn_dispatch_order(%s)", invitado), "entregar lo de un invitado sin su código")
     igual(vende.uno("SELECT status::text FROM fn_dispatch_order(p_code => %s)", codigo), "DELIVERED", "con su código se entrega")
     rechaza("AP001", lambda: vende.uno("SELECT fn_dispatch_order(%s, %s)", invitado, codigo), "entregar dos veces")
 
@@ -688,12 +690,13 @@ def _():
     vende, ajeno = vendedor(tienda.carrito), vendedor(Tienda(1).carrito)
     ana = estudiante(monedas=0.000001)
     pedido = pedir(ana, tienda, cantidad=4)
+    codigo = codigo_de(pedido)
     rechaza("AP012", lambda: entregar(tienda, pedido, vende), "cobrar sin caja")
     rechaza("AP010", lambda: ajeno.uno("SELECT fn_open_cash_session(%s, 0)", tienda.turno), "abrir la caja de otro carrito")
     salidas = a_la_vez(5, lambda i, c: vende.uno("SELECT id FROM fn_open_cash_session(%s, 10)", tienda.turno, con=c[COMUN]))
     igual(dueno("SELECT count(*) FROM cash_sessions WHERE schedule_id = %s", tienda.turno), 1, f"abrir la caja 5 veces a la vez ({salidas})")
     rechaza("AP010", lambda: entregar(tienda, pedido, ajeno), "entregar lo de otro carrito")
-    salidas = a_la_vez(6, lambda i, c: vende.uno("SELECT status::text FROM fn_dispatch_order(%s)", pedido, con=c[COMUN]))
+    salidas = a_la_vez(6, lambda i, c: vende.uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", pedido, codigo, con=c[COMUN]))
     igual((salidas.count("DELIVERED"), salidas.count("AP001")), (1, 5), "entregarlo 6 veces a la vez")
     # 4,00 USD al 2 % y a 1,10 USD cada TC.
     igual(round(saldo(ana), 6), round(0.000001 + 0.072727, 6), "monedas por la compra")
@@ -1535,14 +1538,14 @@ def _():
     igual(entregar(corta, retiro), "DELIVERED", "el premio se retira")
 
 
-@seccion("Un pago confirmado lleva el código (CP-186)")
+@seccion("Toda entrega lleva el código (CP-186)")
 def _():
     tienda = Tienda(100)
     tienda.caja()
     vende, ana = vendedor(tienda.carrito), estudiante(monedas=5)
     numero = cedula()
     ana.filas("UPDATE users SET cedula = %s WHERE id = %s", numero, ana.id)
-    sin_codigo = lambda cual: entregar(tienda, cual, vende)
+    sin_codigo = lambda cual: vende.uno("SELECT status::text FROM fn_dispatch_order(%s)", cual)
     con_codigo = lambda cual, cod: vende.uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", cual, cod)
 
     transferencia, monedas = pedir(ana, tienda, "DEUNA"), pedir(ana, tienda, "STORE_COIN")
@@ -1565,7 +1568,12 @@ def _():
     igual(con_codigo(invitado, codigo_de(invitado)), "DELIVERED", "lo de un invitado, con su código")
 
     efectivo = pedir(ana, tienda)
-    igual(sin_codigo(efectivo), "DELIVERED", "lo que se cobra en la entrega no lo necesita: quien paga recibe")
+    otro = pedir(estudiante(), tienda)
+    texto = rechaza("AP007", lambda: sin_codigo(efectivo), "lo que se cobra en la entrega, sin código")
+    ver("código" in texto, "el mensaje dice qué pedir")
+    rechaza(("AP007", "AP010"), lambda: con_codigo(efectivo, codigo_de(otro)), "cobrarle a uno el pedido de otro")
+    rechaza(("AP007", "AP010"), lambda: con_codigo(efectivo, numero), "en efectivo, con la cédula en lugar del código")
+    igual(con_codigo(efectivo, codigo_de(efectivo)), "DELIVERED", "en efectivo, con su código")
     ADMIN.uno("SELECT fn_admin_grant_reward(%s, %s, 1, 'Prueba')", ana.id, tienda.producto)
     premio = dueno("SELECT id FROM user_rewards WHERE user_id = %s AND status = 'AVAILABLE'", ana.id)
     retiro = pedir(ana, tienda, lineas=[{"product_id": str(tienda.producto), "quantity": 1, "reward_id": str(premio)}])
@@ -4327,6 +4335,11 @@ def vencer_apartado(pedido):
     sin_reglas("UPDATE orders SET receipt_due_at = now() - interval '1 second' WHERE id = %s", pedido)
 
 
+def ya_no_cambia(*pedidos):
+    """Pasan los minutos en que el cliente puede cambiar su captura: ya la ve el administrador."""
+    sin_reglas("UPDATE orders SET receipt_retry_until = now() - interval '1 second' WHERE id = ANY (%s)", list(pedidos))
+
+
 SOLTAR = "CALL sp_expire_receipt_holds()"
 POR_DEVOLVER = "SELECT receipt_was_late FROM vw_admin_pending_refunds WHERE order_id = %s"
 
@@ -4360,26 +4373,32 @@ def _():
     primera = enviar_captura(ana, pedido, captura=captura, numero=numero)
     igual(primera[2], False, "llegó a tiempo")
     igual(ana.uno(esperada, captura.upper(), pedido, None), False, "reintentar con la misma captura no la sube otra vez")
-    igual(enviar_captura(ana, pedido, captura=captura)[1], primera[1], "y conserva la primera")
-    rechaza("AP001", lambda: enviar_captura(ana, pedido), "cambiar la captura")
+    igual(enviar_captura(ana, pedido, captura=captura, numero=numero)[1], primera[1], "y conserva la primera")
+    igual(ADMIN.fila(cola, pedido), None, "mientras la pueda cambiar, el administrador no la ve")
+    sin_reglas("UPDATE orders SET receipt_retry_until = now() - interval '1 second' WHERE id = %s", pedido)
+    rechaza("AP001", lambda: enviar_captura(ana, pedido), "cambiar la captura cuando ya pasó el tiempo")
     igual(ADMIN.fila(cola, pedido), (numero, 0, False), "el administrador ve el número que escribió el cliente")
 
     # El mismo número en dos pedidos se señala, también si ya se validó uno. No se rechaza: puede que el equivocado sea el otro.
     repetido = apartar(eva, tienda)
     enviar_captura(eva, repetido, numero=numero.lower().replace(" ", "-"))
+    ya_no_cambia(repetido)
     igual((ADMIN.fila(cola, pedido)[2], ADMIN.fila(cola, repetido)[2]), (True, True), "un número repetido")
-    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, numero)
+    rechaza("AP021", lambda: ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", pedido, numero), "validar sin confirmar un número que otro pedido también dice")
+    ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s, TRUE)", pedido, numero)
     igual(estado(pedido), "VERIFIED", "validado")
     tercero = apartar(eva, tienda)
     rechaza("23505", lambda: enviar_captura(eva, tercero, captura=captura), "una captura de otro pedido")
     igual(enviar_captura(eva, tercero, numero=numero)[2], False, "después del error envía la correcta, y se recibe aunque su número ya se validó en otro")
+    ya_no_cambia(tercero)
     igual(ADMIN.fila(cola, tercero), (numero, 0, True), "y se señala")
-    rechaza("23505", lambda: ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", tercero, numero), "validar dos pedidos con el mismo número")
+    rechaza("23505", lambda: ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s, TRUE)", tercero, numero), "validar dos pedidos con el mismo número, aunque lo confirme")
     ajeno, leo = "TX" + uuid.uuid4().hex[:12], con_compra(Tienda(2))
     mal_validado = pedir(con_compra(Tienda(2)), tienda, "DEUNA")
     ADMIN.uno("SELECT fn_validate_deuna_payment(%s, %s)", mal_validado, ajeno)      # el administrador copió el número de otra transferencia
     el_dueno = apartar(leo, tienda)
     enviar_captura(leo, el_dueno, numero=ajeno.lower())
+    ya_no_cambia(el_dueno)
     igual(ADMIN.fila(cola, el_dueno), (ajeno.lower(), 0, True), "quien sí lo transfirió no se queda sin rastro")
     rechaza(("AP002", "42501"), lambda: dueno("UPDATE orders SET claimed_reference = 'OTRO' WHERE id = %s RETURNING id", tercero), "cambiar el número ya enviado")
     rechaza("AP007", lambda: enviar_captura(ana, pedir(ana, tienda)), "una captura para un pedido en efectivo")
@@ -4486,6 +4505,8 @@ def _():
     igual(contar(), base, "un apartado sin captura no cuenta")
     cerca, despues = apartar(ana, tienda), apartar(ana, lejos)
     enviar_captura(ana, cerca), enviar_captura(ana, despues)
+    igual(contar(), base, "mientras se puedan cambiar, tampoco")
+    ya_no_cambia(cerca, despues)
     igual((contar()[0] - base[0], contar()[2] - base[2]), (2, 0), "dos esperan, y todavía no urgen")
     sin_reglas("UPDATE orders SET receipt_sent_at = now() - interval '11 minutes' WHERE id = ANY (%s)", [cerca, despues])
     igual((contar(ADMIN)[0] - base[0], contar(ADMIN)[2] - base[2]), (2, 1), "a los 11 minutos urge la del turno de hoy, no la de otro día")
@@ -4597,6 +4618,362 @@ def _():
     sin_reglas("UPDATE user_credentials SET step_up_until = now() - interval '1 minute' WHERE user_id = %s", eva.id)
     igual(estado(pedir(otro, tienda, "STORE_COIN", 5)), "VERIFIED", "cuando esa confirmación termina, la suma vuelve a empezar para todos")
     rechaza("AP018", lambda: pedir(otro, tienda, "STORE_COIN", 1), "y otra vez hasta 5 TC")
+
+
+@seccion("Anular con el turno empezado (CP-200)")
+def _():
+    # Apartar todo el recreo y anular al final no costaba nada: el producto ya no le servía a nadie.
+    faltas = lambda quien: dueno("SELECT fn_missed_pickups(%s)", quien.id)
+    anular = lambda quien, cual: quien.uno("SELECT status::text FROM fn_cancel_order(%s)", cual)
+    pasar_gracia = lambda *cuales: sin_reglas("UPDATE orders SET free_cancel_until = now() - interval '1 second' WHERE id = ANY (%s)", list(cuales))
+    tienda = Tienda(100)
+    tienda.caja()
+    ana = estudiante()
+    recien = pedir(ana, tienda)
+    igual(dueno("SELECT free_cancel_until BETWEEN now() + interval '110 seconds' AND now() + interval '2 minutes' FROM orders WHERE id = %s", recien), True,
+          "con el turno empezado hay 2 minutos para arrepentirse")
+    igual((anular(ana, recien), faltas(ana)), ("CANCELLED", 0), "dentro de esos 2 minutos no es una falta")
+    tarde = pedir(ana, tienda, cantidad=3)
+    antes = tienda.stock()
+    pasar_gracia(tarde)
+    igual((anular(ana, tarde), faltas(ana), tienda.stock() - antes), ("CANCELLED", 1, 3), "después sí, y el producto vuelve igual")
+    igual(ADMIN.fila("SELECT late_cancelled_at = cancelled_at, cancel_reason::text FROM vw_admin_orders_audit WHERE order_id = %s", tarde),
+          (True, "CUSTOMER_REQUEST"), "la auditoría lo dice")
+    igual(ana.uno("SELECT missed_pickups FROM vw_user_game_profile WHERE user_id = %s", ana.id), 1, "y ella lo ve en su perfil")
+    segundo = pedir(ana, tienda)
+    pasar_gracia(segundo)
+    anular(ana, segundo)
+    rechaza("AP003", lambda: pedir(ana, tienda), "a la segunda, 30 días sin efectivo")
+    igual(dueno("SELECT abandoned_orders_count FROM users WHERE id = %s", ana.id), 2, "se cuentan las dos")
+    ADMIN.uno("SELECT id FROM fn_unblock_user(%s)", ana.id)
+    igual(faltas(ana), 0, "desbloquear también borra estas")
+
+    # Antes del turno, para otro día, si lo anula el personal o si nadie abrió la caja: no es culpa de nadie.
+    manana = Tienda(20, dias=1)
+    futuro = pedir(ana, manana)
+    igual(dueno("SELECT o.free_cancel_until = (o.service_date + s.start_time) AT TIME ZONE fn_app_tz() FROM orders o JOIN schedules s ON s.id = o.schedule_id"
+                " WHERE o.id = %s", futuro), True, "antes del turno, hasta que empiece")
+    anular(ana, futuro)
+    del_vendedor, vende = pedir(ana, tienda), vendedor(tienda.carrito)
+    pasar_gracia(del_vendedor)
+    vende.uno("SELECT status FROM fn_cancel_order(%s, 'OUT_OF_STOCK')", del_vendedor)
+    del_admin = pedir(ana, tienda)
+    pasar_gracia(del_admin)
+    ADMIN.uno("SELECT status FROM fn_cancel_order(%s, 'ADMIN')", del_admin)
+    cerrada = Tienda(5)
+    sin_atencion = pedir(ana, cerrada)
+    pasar_gracia(sin_atencion)
+    anular(ana, sin_atencion)
+    gorra = comprar_digital(ana, digital("Gorra", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="gorra_" + uuid.uuid4().hex[:8]), "CASH", tienda)
+    pasar_gracia(gorra)
+    anular(ana, gorra)
+    monedas = estudiante(monedas=3)
+    con_monedas = pedir(monedas, tienda, "STORE_COIN")
+    anular(monedas, con_monedas)
+    igual((faltas(ana), faltas(monedas)), (0, 0), "nada de eso es una falta")
+
+    # Si el turno cambia de hora, cambia el plazo. Y lo decide la base: el estudiante no lo puede tocar.
+    futuro = pedir(ana, manana)
+    ADMIN.filas("UPDATE schedules SET start_time = '05:00' WHERE id = %s", manana.turno)
+    igual(dueno("SELECT (free_cancel_until AT TIME ZONE fn_app_tz())::time::text FROM orders WHERE id = %s", futuro), "05:00:00", "mover el turno mueve el plazo")
+    rechaza(("AP002", "42501"), lambda: ana.filas("UPDATE orders SET free_cancel_until = now() + interval '1 day' WHERE id = %s", futuro), "alargar su plazo")
+    rechaza("AP002", lambda: dueno("UPDATE orders SET late_cancelled_at = NULL WHERE id = %s RETURNING id", tarde), "borrar una falta de un pedido cerrado")
+
+    # A la vez que la tarea lo vence: una sola falta.
+    leo = estudiante()
+    disputado = pedir(leo, tienda)
+    pasar_gracia(disputado)
+    a_la_vez(4, lambda i, c: anular_con(leo, disputado, c[COMUN]))
+    igual((faltas(leo), dueno("SELECT abandoned_orders_count FROM users WHERE id = %s", leo.id)), (1, 1), "anular 4 veces a la vez es una falta")
+
+
+def anular_con(quien, pedido, con):
+    return quien.uno("SELECT status::text FROM fn_cancel_order(%s)", pedido, con=con)
+
+
+@seccion("Nadie se lleva todo (CP-201)")
+def _():
+    # El ejemplo del negocio: de 10 chupetes, la primera compra lleva 6; los 4 que quedan son el 100 % para la siguiente.
+    libre = lambda quien, donde: quien.uno("SELECT units FROM fn_reservable_units(%s)", donde.carrito)
+    tienda, usado = Tienda(10), Tienda(100)
+    ana, eva, leo, sol = (con_compra(usado, monedas=100) for _ in range(4))
+    igual(libre(ana, tienda), 6, "el catálogo ofrece 6 de 10")
+    texto = rechaza("AP013", lambda: pedir(ana, tienda, cantidad=7), "7 de 10")
+    ver("hasta 6" in texto and "Agua" in texto, "el mensaje dice cuántas puede llevar")
+    pedir(ana, tienda, cantidad=6)
+    igual((tienda.stock(), libre(ana, tienda), libre(eva, tienda)), (4, 0, 3), "quedan 4: para otra persona, 3; para ella, ninguna")
+    texto = rechaza("AP013", lambda: pedir(ana, tienda, "STORE_COIN", 1), "completar los 10 en otro pedido, con otro medio de pago")
+    ver("Ya apartaste" in texto, "el mensaje dice por qué")
+    pedir(eva, tienda, "STORE_COIN", 3)
+    igual(libre(leo, tienda), 1, "la última unidad sí se vende")
+    pedir(leo, tienda, "DEUNA", 1)
+    igual(tienda.stock(), 0, "se vendió todo, entre tres personas")
+    rechaza("AP008", lambda: pedir(sol, tienda, cantidad=1), "cuando no queda nada, es falta de stock")
+
+    # Dos líneas del mismo producto y agregar después suman lo mismo; quitar o anular lo devuelve.
+    otra = Tienda(10)
+    rechaza("AP013", lambda: pedir(ana, otra, "DEUNA", lineas=[linea(otra.producto, 4), linea(otra.producto, 3)]), "7 en dos líneas")
+    igual(otra.stock(), 10, "el pedido rechazado no reserva nada")
+    pedido = pedir(eva, otra, cantidad=5)                                # el suyo de antes fue con TiendaCoin
+    rechaza("AP013", lambda: eva.uno("SELECT status FROM fn_add_order_item(%s, %s::jsonb)", pedido, json.dumps(linea(otra.producto, 2))), "agregar 2 a los 5")
+    eva.uno("SELECT status FROM fn_add_order_item(%s, %s::jsonb)", pedido, json.dumps(linea(otra.producto, 1)))
+    igual(libre(eva, otra), 0, "con 6 de 10 llegó a su máximo")
+    eva.uno("SELECT status FROM fn_cancel_order(%s)", pedido)
+    igual(libre(eva, otra), 6, "al anular recupera su parte")
+
+    # Un premio no cuenta, la venta directa del carrito tampoco, y con 100 no hay límite.
+    ADMIN.uno("SELECT fn_admin_grant_reward(%s, %s, 1, 'Prueba')", sol.id, otra.producto)
+    premio = dueno("SELECT id FROM user_rewards WHERE user_id = %s AND status = 'AVAILABLE'", sol.id)
+    pedir(sol, otra, lineas=[{"product_id": str(otra.producto), "quantity": 1, "reward_id": str(premio)}])
+    igual(libre(sol, otra), 6, "de los 9 que quedan, 6: el premio no le resta")
+    caja = otra.caja()
+    vendedor(otra.carrito).filas("SELECT * FROM fn_register_direct_sale(%s, %s::jsonb, 'todo')", caja, json.dumps([{"product_id": str(otra.producto), "quantity": 9}]))
+    igual(otra.stock(), 0, "en el carrito se vende lo que haya")
+    antes = parametro("person_stock_pct", 100)
+    entero = Tienda(10)
+    pedir(ana, entero, "DEUNA", 10)
+    igual(entero.stock(), 0, "con 100 no hay límite")
+    parametro("person_stock_pct", antes)
+
+    # A la vez: desde tres teléfonos tampoco se pasa.
+    carrera = Tienda(10)
+    tres = con_compra(usado)
+    salidas = a_la_vez(3, lambda i, c: pedir(tres, carrera, "DEUNA", 3, con=c[COMUN]))
+    igual((sum(not isinstance(s, str) for s in salidas), salidas.count("AP013"), carrera.stock()), (2, 1, 4), "la misma persona en tres teléfonos")
+
+
+@seccion("Cambiar una captura equivocada (CP-202)")
+def _():
+    tienda = Tienda(100)
+    ana, eva = con_compra(tienda), con_compra(tienda)
+    fila = lambda cual: conexion(DUENO).execute("SELECT receipt_image_url, receipt_sha256, claimed_reference, receipt_retry_until > now(), discarded_receipt_url,"
+                                                " receipt_sent_at FROM orders WHERE id = %s", (cual,)).fetchone()
+    cola = "SELECT claimed_reference FROM vw_admin_pending_verifications WHERE order_id = %s"
+    pedido, foto_del_perro, buena = apartar(ana, tienda), una_huella(), una_huella()
+    primera = enviar_captura(ana, pedido, captura=foto_del_perro, numero="TX-MAL")
+    llego = fila(pedido)
+    igual((llego[3], llego[4], primera[3]), (True, None, None), "puede cambiarla")
+    igual(ADMIN.uno(cola, pedido), None, "mientras tanto no está en la cola")
+    for que, texto in (("SELECT fn_validate_deuna_payment(%s, 'TX-MAL', TRUE)", "validarla"), ("SELECT fn_reject_deuna_receipt(%s, TRUE)", "rechazarla")):
+        ver("todavía puede cambiar" in rechaza("AP001", lambda: ADMIN.uno(que, pedido), texto + " mientras se puede cambiar"), "el mensaje dice por qué")
+    igual(ana.uno("SELECT fn_receipt_expected(%s, %s)", buena, pedido), True, "se espera otra")
+    segunda = enviar_captura(ana, pedido, captura=buena, numero="TX-BIEN")
+    ahora = fila(pedido)
+    igual((ahora[0], ahora[1], ahora[2], ahora[3], ahora[4]), (segunda[1], buena, "TX-BIEN", None, primera[1]), "queda la segunda, y la primera por borrar")
+    igual((segunda[3], ahora[5] == llego[5]), (primera[1], True), "Java sabe cuál borrar, y conserva su lugar en la cola")
+    igual(ADMIN.uno(cola, pedido), "TX-BIEN", "ya la ve el administrador, sin esperar más")
+    rechaza("AP001", lambda: enviar_captura(ana, pedido), "una tercera")
+    igual(dueno("SELECT detail ->> 'previous_sha256' FROM audit_log WHERE action = 'RECEIPT_REPLACED' AND subject_user_id = %s", ana.id), foto_del_perro, "queda en la bitácora")
+
+    # Lo que falta borrar no se pierde aunque Cloudinary no responda, y solo se olvida la que se borró.
+    igual(TAREAS.fila("SELECT * FROM fn_admin_discarded_receipts() WHERE order_id = %s", pedido), (pedido, primera[1]), "la tarea sabe cuál falta borrar")
+    ana.filas("SELECT fn_forget_discarded_receipt(%s, 'https://img.invalid/otra')", pedido)
+    igual(fila(pedido)[4], primera[1], "con otra dirección no se olvida")
+    ana.filas("SELECT fn_forget_discarded_receipt(%s, %s)", pedido, primera[1])
+    igual(fila(pedido)[4], None, "borrada")
+    rechaza("42501", lambda: ana.filas("SELECT * FROM fn_admin_discarded_receipts()"), "un estudiante pide las capturas por borrar")
+
+    # La imagen equivocada pudo ser la de otro pedido suyo: ahí sí sirve.
+    otro = apartar(ana, tienda)
+    igual(enviar_captura(ana, otro, captura=foto_del_perro, numero="TX-OTRO")[2], False, "la huella que se cambió queda libre")
+    # Solo el número: la misma captura no se sube otra vez.
+    igual(ana.uno("SELECT fn_receipt_expected(%s, %s)", foto_del_perro, otro), False, "no hay que subirla de nuevo")
+    igual(enviar_captura(ana, otro, captura=foto_del_perro, numero="TX-OTRO-2")[3], None, "corregir solo el número no descarta la imagen")
+    igual((fila(otro)[2], fila(otro)[3]), ("TX-OTRO-2", None), "y gasta su intento")
+    igual(enviar_captura(ana, otro, captura=foto_del_perro, numero="TX-OTRO-3")[0], otro, "repetir ya no cambia nada")
+    igual(fila(otro)[2], "TX-OTRO-2", "ni el número")
+
+    # Fuera de tiempo, ajena, de invitado y tardía.
+    lento = apartar(eva, tienda)
+    enviar_captura(eva, lento)
+    ya_no_cambia(lento)
+    rechaza("AP001", lambda: enviar_captura(eva, lento), "pasados los 2 minutos")
+    rechaza("AP010", lambda: enviar_captura(ana, lento), "cambiar la de otra persona")
+    rechaza("23505", lambda: cambiar_por(eva, tienda, buena), "cambiarla por la captura de otro pedido")
+    qr = apartar(Quien(), tienda, columna="qr_token")
+    enviar_captura(Quien(), qr=qr)
+    igual(Quien().uno("SELECT receipt_retry_until > now() FROM fn_guest_order(%s)", qr), True, "el invitado ve hasta cuándo puede cambiarla")
+    ver(enviar_captura(Quien(), qr=qr)[3] is not None, "y la cambia con su QR")
+    igual(Quien().uno("SELECT receipt_retry_until FROM fn_guest_order(%s)", qr), None, "una sola vez")
+    tardia = apartar(eva, tienda)
+    vencer_apartado(tardia)
+    TAREAS.filas("CALL sp_expire_receipt_holds()")
+    igual(enviar_captura(eva, tardia)[2], True, "una que llega tarde")
+    rechaza("AP001", lambda: enviar_captura(eva, tardia), "no se cambia: ya está en devoluciones, y se aclara con un reclamo")
+    antes = parametro("receipt_retry_minutes", 0)
+    firme = apartar(eva, tienda)
+    enviar_captura(eva, firme, numero="TX-FIRME")
+    igual((ADMIN.uno(cola, firme), fila(firme)[3]), ("TX-FIRME", None), "con 0 llega directo a la cola")
+    parametro("receipt_retry_minutes", antes)
+
+    # A la vez: un solo cambio.
+    doble = apartar(con_compra(tienda), tienda)
+    dueno_doble = Quien(dueno("SELECT user_id FROM orders WHERE id = %s", doble))
+    enviar_captura(dueno_doble, doble)
+    salidas = a_la_vez(5, lambda i, c: enviar_captura(dueno_doble, doble, con=c[COMUN]))
+    igual((sum(not isinstance(s, str) for s in salidas), salidas.count("AP001")), (1, 4), "cinco cambios a la vez")
+
+
+def cambiar_por(quien, tienda, captura):
+    pedido = apartar(quien, tienda)
+    enviar_captura(quien, pedido)
+    return enviar_captura(quien, pedido, captura=captura)
+
+
+@seccion("Corregir una validación equivocada (CP-203)")
+def _():
+    tienda = Tienda(100)
+    numero = lambda: "TX" + uuid.uuid4().hex[:12]
+    valida = lambda cual, ref, seguro=False: ADMIN.uno("SELECT status::text FROM fn_validate_deuna_payment(%s, %s, %s)", cual, ref, seguro)
+    corrige = lambda cual, nota="Era el pago de otro", ref=None, quien=ADMIN: quien.uno("SELECT status::text FROM fn_admin_fix_validation(%s, %s, %s)", cual, nota, ref)
+
+    def con_captura(ref):
+        quien = con_compra(tienda)
+        cual = apartar(quien, tienda)
+        enviar_captura(quien, cual, numero=ref)
+        ya_no_cambia(cual)
+        return quien, cual
+
+    suyo, ajeno = numero(), numero()
+    (ana, de_ana), (beto, de_beto) = con_captura(suyo), con_captura(ajeno)
+    texto = rechaza("AP021", lambda: valida(de_ana, ajeno), "validar a Ana con el número que escribió Beto")
+    ver(dueno("SELECT order_code FROM orders WHERE id = %s", de_beto) in texto, "el mensaje dice de qué pedido es")
+    rechaza("AP021", lambda: valida(de_ana, numero()), "con un número que no escribió nadie")
+    igual(estado(de_ana), "PENDING_VERIFICATION", "nada cambia hasta confirmarlo")
+    igual(valida(de_ana, ajeno, True), "VERIFIED", "al confirmar se valida igual")
+    rechaza("23505", lambda: valida(de_beto, ajeno), "y el pago de Beto ya no se puede validar")
+
+    # Se corrige: Ana vuelve a la cola y Beto recupera su pago.
+    rechaza("AP013", lambda: corrige(de_ana, "  "), "corregir sin decir por qué")
+    rechaza("AP010", lambda: corrige(de_ana, quien=Quien(ana.id, PANEL)), "que lo corrija la estudiante")
+    rechaza("42501", lambda: corrige(de_ana, quien=ana), "por el canal común")
+    rechaza("AP018", lambda: corrige(de_ana, quien=Quien(ADMIN.id, PANEL)), "sin ingreso reciente ni PIN")
+    igual(corrige(de_ana), "PENDING_VERIFICATION", "vuelve a la cola")
+    igual(conexion(DUENO).execute("SELECT deuna_reference, validated_at, validated_by, validation_fixed_at IS NOT NULL, pickup_until > now() + interval '59 minutes'"
+                                  " FROM orders WHERE id = %s", (de_ana,)).fetchone(), (None, None, None, True, True), "como si no se hubiera validado, con tiempo para resolverlo")
+    igual(ADMIN.uno("SELECT claimed_reference FROM vw_admin_pending_verifications WHERE order_id = %s", de_ana), suyo, "con el número que ella escribió")
+    igual((valida(de_beto, ajeno), valida(de_ana, suyo)), ("VERIFIED", "VERIFIED"), "cada uno con su pago")
+    igual(dueno("SELECT array_agg(to_status::text ORDER BY id) FROM order_status_history WHERE order_id = %s", de_ana),
+          ["PENDING_VERIFICATION", "VERIFIED", "PENDING_VERIFICATION", "VERIFIED"], "la historia cuenta los cuatro pasos")
+    igual(dueno("SELECT detail ->> 'previous_reference' FROM audit_log WHERE action = 'VALIDATION_FIXED' AND subject_user_id = %s", ana.id), ajeno, "y la bitácora, el número anterior")
+
+    # Solo el número: el pago sí era suyo.
+    otro = numero()
+    igual((corrige(de_ana, ref=otro), dueno("SELECT deuna_reference FROM orders WHERE id = %s", de_ana)), ("VERIFIED", otro), "sigue validado, con el número correcto")
+    rechaza("23505", lambda: corrige(de_ana, ref=ajeno.lower()), "ponerle el de otro pedido")
+    igual(entregar(tienda, de_ana), "DELIVERED", "se entrega")
+    rechaza("AP001", lambda: corrige(de_ana), "lo entregado no vuelve a la cola")
+    igual(corrige(de_ana, ref=suyo), "DELIVERED", "pero sí se corrige su número")
+
+    # Uno que ya se había anulado deja de figurar como pagado: así no hay que inventar una devolución.
+    _, tercero = con_captura(numero())
+    valida(tercero, numero(), True)
+    ADMIN.uno("SELECT status FROM fn_cancel_order(%s, 'ADMIN')", tercero)
+    revision = "SELECT refund_check FROM vw_admin_pending_refunds WHERE order_id = %s"
+    igual(ADMIN.uno(revision, tercero), "PAGO CONFIRMADO", "anulado y pagado")
+    rechaza("AP001", lambda: ADMIN.uno("SELECT status FROM fn_mark_payment_missing(%s, 'No llegó', FALSE)", tercero), "no se podía descartar")
+    corrige(tercero)
+    igual(ADMIN.uno(revision, tercero), "REVISAR SI LLEGÓ EL DINERO", "corregido")
+    ADMIN.uno("SELECT status FROM fn_mark_payment_missing(%s, 'No llegó', FALSE)", tercero)
+    igual(ADMIN.uno(revision, tercero), None, "y ya se puede descartar")
+
+    # Lo que no tiene una validación por corregir, y nadie más puede tocarla.
+    rechaza("AP001", lambda: corrige(pedir(estudiante(), tienda)), "un pedido en efectivo")
+    rechaza("AP001", lambda: corrige(con_captura(numero())[1]), "uno sin validar")
+    _, devuelto = con_captura(numero())
+    valida(devuelto, numero(), True)
+    ADMIN.uno("SELECT status FROM fn_cancel_order(%s, 'ADMIN')", devuelto)
+    ADMIN.uno("SELECT status FROM fn_register_refund(%s, 'REC-1')", devuelto)
+    rechaza("AP001", lambda: corrige(devuelto), "uno con el dinero ya devuelto")
+    rechaza(("AP002", "AP010"), lambda: dueno("UPDATE orders SET deuna_reference = 'X1' WHERE id = %s RETURNING id", de_beto), "cambiar el número por otro camino")
+    rechaza(("AP002", "AP010"), lambda: dueno("UPDATE orders SET deuna_reference = 'X1', validation_fixed_at = now() WHERE id = %s RETURNING id", de_beto), "sin un administrador")
+
+
+@seccion("Regalar pide el PIN y las cajas olvidadas (CP-204)")
+def _():
+    tienda, ana = Tienda(100), estudiante()
+    sin_pin = Quien(ADMIN.id, PANEL)
+    antes = dueno("SELECT count(*) FROM user_rewards WHERE user_id = %s", ana.id)
+    for texto, orden, valores in (
+        ("un producto", "SELECT fn_admin_grant_reward(%s, %s, 20, 'Regalo')", (ana.id, tienda.producto)),
+        ("el Pase", "SELECT fn_admin_grant_pass(%s, 'Regalo')", (ana.id,)),
+        ("puntos del ranking", "SELECT fn_admin_wallet_adjust(%s, 'POINTS', 10000, 'Regalo')", (ana.id,)),
+        ("giros", "SELECT fn_admin_wallet_adjust(%s, 'SPINS', 5, 'Regalo')", (ana.id,)),
+    ):
+        rechaza("AP018", lambda: sin_pin.uno(orden, *valores), f"regalar {texto} con un panel abierto, sin ingreso reciente ni PIN")
+    igual(dueno("SELECT count(*) FROM user_rewards WHERE user_id = %s", ana.id), antes, "no llegó nada")
+    igual(ADMIN.uno("SELECT fn_admin_grant_reward(%s, %s, 1, 'Regalo')", ana.id, tienda.producto), True, "con el PIN, sí")
+
+    olvidada, vende = tienda.caja(), vendedor(tienda.carrito)
+    vender = lambda clave: vende.filas("SELECT * FROM fn_register_direct_sale(%s, %s::jsonb, %s)", olvidada, json.dumps([{"product_id": str(tienda.producto)}]), clave)
+    igual(len(vender("hoy")), 1, "la caja de hoy vende")
+    abiertas = "SELECT service_date FROM fn_admin_forgotten_cash_sessions() WHERE cart_name = %s"
+    ADMIN.filas("UPDATE carts SET name = 'Carrito olvidado' WHERE id = %s", tienda.carrito)
+    igual(TAREAS.uno(abiertas, "Carrito olvidado"), None, "la de un turno que no termina no es olvidada")
+    sin_reglas("UPDATE cash_sessions SET service_date = service_date - 7 WHERE id = %s", olvidada)
+    ver("ciérrala" in rechaza("AP012", lambda: vender("tarde"), "vender hoy en la caja de hace una semana"), "el mensaje dice qué hacer")
+    igual(len(vender("hoy")), 1, "reintentar la que ya se registró responde igual")
+    igual(TAREAS.uno(abiertas, "Carrito olvidado"), HOY - timedelta(days=7), "la tarea la encuentra")
+    vende.uno("SELECT id FROM fn_close_cash_session(%s, 1, 0)", olvidada)
+    igual(TAREAS.uno(abiertas, "Carrito olvidado"), None, "al cerrarla deja de avisar")
+    rechaza("42501", lambda: ana.filas("SELECT * FROM fn_admin_forgotten_cash_sessions()"), "un estudiante")
+
+
+@seccion("La cola no recorre la historia (CP-205)")
+def _():
+    # Con 60.000 pedidos ya cerrados, cada captura por revisar leía los 60.000. Otros 3.000 esperan a que los retiren. Se cuentan las páginas y no los segundos, que dependen del equipo.
+    tienda, ana, fiel = Tienda(50), con_compra(Tienda(5)), estudiante()
+    sin_reglas("INSERT INTO orders (user_id, cart_id, location_id, schedule_id, total_amount, payment_method, status, receipt_sha256, receipt_image_url,"
+               " receipt_sent_at, claimed_reference, deuna_reference, validated_by, validated_at, dispatched_by, dispatched_at, pickup_code, pickup_until)"
+               " SELECT %s, %s, %s, %s, 1, 'DEUNA', CASE WHEN n > 3000 THEN 'DELIVERED' ELSE 'VERIFIED' END::order_status_enum, encode(sha256(('viejo' || n)::bytea), 'hex'), 'https://img.invalid/' || n, now(), 'V-' || n, 'V-' || n,"
+               " %s, now(), CASE WHEN n > 3000 THEN %s::uuid END, CASE WHEN n > 3000 THEN now() END, 'V' || n, now() + interval '1 hour'"
+               " FROM generate_series(1, 63000) n", fiel.id, tienda.carrito, tienda.escuela, tienda.turno, ADMIN.id, ADMIN.id)
+    viejos = "SELECT id FROM orders WHERE pickup_code LIKE 'V%%' AND claimed_reference LIKE 'V-%%' AND receipt_image_url LIKE 'https://img.invalid/%%'"
+    sin_reglas("INSERT INTO order_items (order_id, product_id, product_name, unit_price) SELECT id, %s, 'Viejo', 1 FROM (" + viejos + ") v", tienda.producto)
+    conexion(None).execute("ANALYZE orders, order_items")
+    try:
+        mia, repetida = apartar(ana, tienda), apartar(ana, tienda)
+        enviar_captura(ana, mia, numero="UNICA-" + uuid.uuid4().hex[:8]), enviar_captura(ana, repetida, numero="v 777")
+        ya_no_cambia(mia, repetida)
+        cola = "SELECT * FROM vw_admin_pending_verifications"
+        ver(leidas(cola) < 3000, f"la cola lee {leidas(cola)} páginas; la tabla tiene {dueno('SELECT relpages FROM pg_class WHERE relname = %s', 'orders')}")
+        ver(leidas("SELECT * FROM vw_admin_pending_refunds LIMIT 50") < 6000, "las devoluciones, igual")
+        pedir(estudiante(), tienda)
+        ver(filas_de("order_items", "SELECT * FROM vw_vendor_active_orders") < 10000, "el panel del vendedor no lee las líneas de los pedidos viejos")
+        ver(leidas("SELECT fn_missed_pickups(%s)" % f"'{fiel.id}'") < 50, "contar las faltas de quien compró todo eso, igual")
+        por_id = "SELECT reference_repeated FROM vw_admin_pending_verifications WHERE order_id = %s"
+        igual((ADMIN.uno(por_id, mia), ADMIN.uno(por_id, repetida)), (False, True), "y encuentra el número repetido")
+    finally:
+        sin_reglas("DELETE FROM order_items WHERE order_id IN (" + viejos + ")")
+        sin_reglas("DELETE FROM orders WHERE id IN (" + viejos + ")")
+        conexion(None).execute("VACUUM ANALYZE orders, order_items")
+
+
+def explicar(consulta):
+    """El plan de una consulta del administrador, ya ejecutada."""
+    con = conectar(PANEL)
+    con.execute("SELECT set_config('app.user_id', %s, false)", (str(ADMIN.id),))
+    con.execute(consulta)                                              # la primera vez también lee el catálogo de la base
+    plan = con.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + consulta).fetchone()[0][0]["Plan"]
+    con.close()
+    return plan
+
+
+def leidas(consulta):
+    """Páginas que toca, contando las de sus funciones."""
+    plan = explicar(consulta)
+    return plan["Shared Hit Blocks"] + plan["Shared Read Blocks"]
+
+
+def filas_de(tabla, consulta):
+    """Cuántas filas de esa tabla lee."""
+    pasos, total = [explicar(consulta)], 0
+    while pasos:
+        paso = pasos.pop()
+        pasos += paso.get("Plans", [])
+        if paso.get("Relation Name") == tabla:
+            total += paso["Actual Rows"] * paso["Actual Loops"]
+    return total
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

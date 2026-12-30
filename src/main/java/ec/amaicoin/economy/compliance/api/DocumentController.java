@@ -3,6 +3,7 @@ package ec.amaicoin.economy.compliance.api;
 import ec.amaicoin.economy.compliance.application.DocumentService;
 import ec.amaicoin.economy.compliance.application.PublishedDocument;
 import ec.amaicoin.web.support.PageResponse;
+import ec.amaicoin.web.support.PublicCache;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -36,15 +37,17 @@ public class DocumentController {
     }
 
     private final DocumentService documentos;
+    private final PublicCache recordado;
 
-    public DocumentController(DocumentService documentos) {
+    public DocumentController(DocumentService documentos, PublicCache recordado) {
         this.documentos = documentos;
+        this.recordado = recordado;
     }
 
     /** Sin sesión, porque se leen antes de registrarse. */
     @GetMapping("/api/public/documents")
     public List<PublishedDocument> current() {
-        return documentos.current();
+        return recordado.get("documents", documentos::current);
     }
 
     @GetMapping("/api/admin/documents")

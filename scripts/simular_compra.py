@@ -164,7 +164,7 @@ async function api(quien, metodo, ruta, datos) {
     crear('span', {}, `${metodo} ${ruta}  (${rol})${r.ok ? '' : '  ' + (cuerpo?.code || '')}`)));
   if (!r.ok) {
     const campos = (cuerpo?.errors || []).map(c => `${c.field}: ${c.message}`).join(', ');
-    throw new Error((cuerpo?.detail || 'La API respondió ' + r.status) + (campos ? ` (${campos})` : ''));
+    throw Object.assign(new Error((cuerpo?.detail || 'La API respondió ' + r.status) + (campos ? ` (${campos})` : '')), { codigo: cuerpo?.code });
   }
   return cuerpo;
 }
@@ -299,7 +299,11 @@ function pintarPago(p) {
         foto.replaceChildren(crear('img', { src: url, alt: 'Captura del pago', style: 'max-width:100%;max-height:20rem;display:block;margin-top:.6rem' }));
       }),
       boton('Aprobar pago', async () => {
-        await api(admin, 'POST', `/api/admin/payments/${p.orderId}/validate`, { reference: numero.value.trim() });
+        const validar = confirmed => api(admin, 'POST', `/api/admin/payments/${p.orderId}/validate`, { reference: numero.value.trim(), confirmed });
+        await validar(false).catch(e => {                       // AP021: ese número no es el que escribió el cliente, o lo dice otro pedido
+          if (e.codigo === 'AP021' && confirm(e.message)) return validar(true);
+          throw e;
+        });
         await actualizar();
       }, true),
       boton('Rechazar', async () => {
@@ -570,6 +574,8 @@ def principal():
     preparar_base()
     print("  Base aparte lista. Encendiendo el backend...")
     proceso = encender(env, jar)
+    # Aquí nadie quiere esperar 2 minutos para aprobar el pago: la captura llega directo a la cola.
+    psql("UPDATE app_settings SET value = '0' WHERE key = 'receipt_retry_minutes'")
     try:
         servir(env)
         print("\nLimpiando:")

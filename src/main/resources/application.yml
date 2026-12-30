@@ -108,6 +108,8 @@ amaicoin:
     codes-per-hour: ${RATE_LIMIT_CODES:20}
     receipts-per-hour: ${RATE_LIMIT_RECEIPTS:10}
     simultaneous-uploads: ${RATE_LIMIT_UPLOADS:20}       # archivos a la vez, entre todos: cada uno ocupa hasta 11 MB de memoria
+  public-cache:                    # lo que es igual para todos, en memoria: un cambio del panel tarda esto en verse sin sesión
+    ttl: ${PUBLIC_CACHE_TTL:5s}
   cloudinary:
     url: ${CLOUDINARY_URL:}
     simulate: false                # solo en desarrollo y pruebas las imágenes van a la memoria

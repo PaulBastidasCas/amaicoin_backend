@@ -4,7 +4,7 @@
 # Son las 02:30 del servidor, que suele venir en UTC: antes, `timedatectl set-timezone America/Guayaquil` y reinicia cron.
 #
 # Lee despliegue/respaldo.env:
-#   RESPALDO_URL=postgresql://amaicoin_respaldo.<ref>:<clave>@<pooler>:5432/postgres?sslmode=require
+#   RESPALDO_URL=postgresql://amaicoin_respaldo.<ref>:<clave>@<pooler>:5432/postgres?sslmode=verify-full&sslrootcert=/ca.crt
 #   PG_VERSION=17          la de tu Supabase, o una mayor
 #   DIAS=30
 #   AVISO_URL=             opcional: una dirección de healthchecks.io. Si un día no recibe la llamada, te escribe
@@ -13,6 +13,7 @@ umask 077
 cd "$(dirname "$0")"
 set -a; . ./respaldo.env; set +a
 : "${RESPALDO_URL:?Falta RESPALDO_URL en respaldo.env}"
+[ -f supabase-ca.crt ] || { echo "Falta despliegue/supabase-ca.crt (README, Publicar en un VPS)" >&2; exit 1; }
 
 carpeta=respaldos
 mkdir -p "$carpeta"
@@ -20,7 +21,7 @@ copia="$carpeta/amaicoin-$(date +%Y%m%d-%H%M%S).dump"
 trap 'rm -f "$copia.parcial"' EXIT
 
 # La dirección va por la entrada, y no como argumento, para que la clave no se vea en la lista de procesos.
-postgres() { docker run --rm -i "postgres:${PG_VERSION:-17}-alpine" "$@"; }
+postgres() { docker run --rm -i -v "$PWD/supabase-ca.crt:/ca.crt:ro" "postgres:${PG_VERSION:-17}-alpine" "$@"; }
 printf '%s\n' "$RESPALDO_URL" | postgres sh -c 'read -r url; pg_dump "$url" --schema=public --extension=pgcrypto --extension=btree_gist --format=custom --no-owner' > "$copia.parcial"
 
 # Una copia cortada no se puede listar. Y sin la tabla de pedidos, no es la base correcta.

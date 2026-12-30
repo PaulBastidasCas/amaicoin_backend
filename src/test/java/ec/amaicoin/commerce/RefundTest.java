@@ -26,7 +26,8 @@ class RefundTest extends StoreTest {
 
     @Test
     void unPagoConfirmadoSeDevuelveUnaSolaVez() throws Exception {
-        enviar("/api/admin/payments/{id}/validate", "{\"reference\":\"" + transaccion() + "\"}").andExpect(status().isNoContent());
+        enviar("/api/admin/payments/{id}/validate", "{\"reference\":\"" + transaccion() + "\",\"confirmed\":true}")
+                .andExpect(status().isNoContent());
         devolver("DEUNA").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP001"));
         anular();
         pendientes().andExpect(jsonPath(suFila() + ".confirmed").value(hasItem(true)))

@@ -66,8 +66,11 @@ public class DbApi {
     public record CreatedOrder(UUID id, String qrToken) {
     }
 
-    /** Una captura ya guardada. {@code late}: el apartado había vencido, y lo que queda es devolver el dinero. */
-    public record SubmittedReceipt(UUID orderId, String receiptUrl, boolean late) {
+    /**
+     * Una captura ya guardada. {@code late}: el apartado había vencido, y lo que queda es devolver el dinero.
+     * {@code discardedUrl}: la que reemplazó y hay que borrar, o {@code null}.
+     */
+    public record SubmittedReceipt(UUID orderId, String receiptUrl, boolean late, String discardedUrl) {
     }
 
     /** Las capturas por validar. {@code urgent}: las que llevan rato y su turno ya empezó o está por empezar. */
@@ -75,6 +78,10 @@ public class DbApi {
     }
 
     public record StoredReceipt(UUID orderId, String url) {
+    }
+
+    /** Una caja que sigue abierta aunque su turno terminó. */
+    public record ForgottenCashSession(String cartName, String slotName, LocalDate serviceDate, String openedByName) {
     }
 
     private final JdbcTemplate jdbc;
@@ -311,7 +318,18 @@ public class DbApi {
                 .with("p_receipt_sha256", receiptSha256).with("p_reference", reference)
                 .withOptional("p_order_id", orderId).withOptional("p_qr_token", qrToken)
                 .one(jdbc, (fila, n) -> new SubmittedReceipt(fila.getObject("order_id", UUID.class),
-                        fila.getString("receipt_image_url"), fila.getBoolean("is_late")));
+                        fila.getString("receipt_image_url"), fila.getBoolean("is_late"), fila.getString("discarded_url")));
+    }
+
+    /** Esa captura reemplazada ya no existe en el almacenamiento. */
+    public void forgetDiscardedReceipt(UUID orderId, String url) {
+        DbCall.of("fn_forget_discarded_receipt").with("p_order_id", orderId).with("p_url", url).run(jdbc);
+    }
+
+    /** Las reemplazadas que todavía no se confirmó que se borraran. */
+    public List<StoredReceipt> discardedReceipts(int limit) {
+        return DbCall.of("fn_admin_discarded_receipts").with("p_limit", limit).list(jdbc, (fila, n) ->
+                new StoredReceipt(fila.getObject("order_id", UUID.class), fila.getString("url")));
     }
 
     public ReceiptsWaiting receiptsWaiting() {
@@ -323,8 +341,16 @@ public class DbApi {
         return DbCall.of("fn_guest_order").with("p_qr_token", qrToken).list(jdbc, GuestOrderRow.class).stream().findFirst();
     }
 
-    public void validateDeunaPayment(UUID orderId, String reference) {
-        DbCall.of("fn_validate_deuna_payment").with("p_order_id", orderId).with("p_deuna_reference", reference).run(jdbc);
+    /** @param confirmed si el administrador ya vio el aviso de que el número no es el de ese cliente (AP021) */
+    public void validateDeunaPayment(UUID orderId, String reference, boolean confirmed) {
+        DbCall.of("fn_validate_deuna_payment").with("p_order_id", orderId).with("p_deuna_reference", reference)
+                .with("p_confirmed", confirmed).run(jdbc);
+    }
+
+    /** @param reference el número de su propio pago; sin él, el pedido deja de estar validado */
+    public OrderTicketRow fixValidation(UUID orderId, String note, String reference) {
+        return DbCall.of("fn_admin_fix_validation").with("p_order_id", orderId).with("p_note", note)
+                .withOptional("p_reference", reference).list(jdbc, OrderTicketRow.class).getFirst();
     }
 
     public void rejectDeunaReceipt(UUID orderId, boolean fake) {
@@ -410,6 +436,11 @@ public class DbApi {
     /** Vence los pedidos fuera de plazo y las partidas sin terminar. */
     public void closeFinishedShifts() {
         jdbc.execute("CALL sp_close_finished_shifts()");
+    }
+
+    /** Las cajas que siguen abiertas una hora después de su turno. */
+    public List<ForgottenCashSession> forgottenCashSessions() {
+        return DbCall.of("fn_admin_forgotten_cash_sessions").list(jdbc, ForgottenCashSession.class);
     }
 
     /** Suelta los pedidos por DeUna que se apartaron y cuya captura no llegó a tiempo. */

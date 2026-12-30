@@ -121,8 +121,16 @@ public abstract class StoreTest extends ApiTest {
         Dispositivo vendedor = nuevoVendedor(tienda.carrito());
         api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
                 "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}"))).andExpect(status().isCreated());
-        api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}")))
-                .andExpect(status().isOk());
+        entregarConCodigo(vendedor, pedido, codigoDe(pedido)).andExpect(status().isOk());
+    }
+
+    /** El código secreto que el cliente ve en su teléfono: sin él, un vendedor no entrega nada. */
+    protected static String codigoDe(String pedido) throws SQLException {
+        return consultaComoPropietario("SELECT pickup_code FROM orders WHERE id = '" + pedido + "'");
+    }
+
+    protected ResultActions entregarConCodigo(Dispositivo quien, String pedido, String codigo) throws Exception {
+        return api.perform(con(quien, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{\"code\":\"" + codigo + "\"}")));
     }
 
     /** Una botella de agua en efectivo, ya retirada: con esa primera compra el estudiante puede jugar. */
@@ -137,7 +145,9 @@ public abstract class StoreTest extends ApiTest {
                         pedidoDeAgua(tienda, "DEUNA", 1, UUID.randomUUID().toString())))
                 .andExpect(status().isCreated()).andReturn().getResponse(), "qrToken");
         enviarCapturaDeInvitado(qr, captura(), transaccion()).andExpect(status().isOk());
-        return consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
+        String pedido = consultaComoPropietario("SELECT id FROM orders WHERE qr_token = '" + qr + "'");
+        yaNoSeCambia(pedido);
+        return pedido;
     }
 
     /** Un pedido apartado para pagarlo con DeUna: todavía no se transfiere. Devuelve su id. */
@@ -151,7 +161,13 @@ public abstract class StoreTest extends ApiTest {
     protected String pagarConDeUna(Dispositivo estudiante, Tienda tienda, int cantidad) throws Exception {
         String pedido = apartarConDeUna(estudiante, tienda, cantidad);
         enviarCaptura(estudiante, pedido, captura(), transaccion()).andExpect(status().isOk());
+        yaNoSeCambia(pedido);
         return pedido;
+    }
+
+    /** Pasan los minutos en que el cliente puede cambiar su captura: desde ahí la ve el administrador. */
+    protected static void yaNoSeCambia(String pedido) throws SQLException {
+        envejecer(pedido, "receipt_retry_until = now() - interval '1 second'");
     }
 
     protected ResultActions enviarCaptura(Dispositivo estudiante, String pedido, byte[] captura, String numero)

@@ -45,6 +45,10 @@ public class DataSourceConfig {
         grupo.setPassword(clave);
         grupo.setMaximumPoolSize(conexiones);
         grupo.setConnectionTimeout(ESPERA.toMillis());
+        // Ninguna consulta dura más de 5 s (RNF-REN-03): si en 20 no llegó nada, la red se cortó. Sin esto, esa petición y su conexión
+        // esperarían varios minutos.
+        grupo.addDataSourceProperty("socketTimeout", "20");
+        grupo.addDataSourceProperty("tcpKeepAlive", "true");
         return grupo;
     }
 }

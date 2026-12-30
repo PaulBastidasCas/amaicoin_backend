@@ -24,7 +24,7 @@ class ReportsTest extends StoreTest {
         String caja = valor(api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
                         "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}")))
                 .andExpect(status().isCreated()).andReturn().getResponse(), "id");
-        api.perform(con(vendedor, conJson(post("/api/vendor/orders/{id}/dispatch", pedido), "{}"))).andExpect(status().isOk());
+        entregarConCodigo(vendedor, pedido, codigoDe(pedido)).andExpect(status().isOk());
         api.perform(con(vendedor, conJson(post("/api/vendor/direct-sales"), """
                 {"cashSessionId":"%s","requestKey":"%s","items":[{"productId":"%s","quantity":3}]}"""
                 .formatted(caja, UUID.randomUUID(), tienda.producto())))).andExpect(status().isCreated());

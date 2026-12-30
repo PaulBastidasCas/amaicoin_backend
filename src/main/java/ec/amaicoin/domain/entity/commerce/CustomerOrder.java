@@ -82,6 +82,12 @@ public class CustomerOrder {
     @Column(name = "receipt_sent_at")
     private OffsetDateTime receiptSentAt;
 
+    @Column(name = "receipt_retry_until")
+    private OffsetDateTime receiptRetryUntil;
+
+    @Column(name = "discarded_receipt_url")
+    private String discardedReceiptUrl;
+
     @Column(name = "claimed_reference")
     private String claimedReference;
 
@@ -97,6 +103,9 @@ public class CustomerOrder {
     @Column(name = "pickup_until")
     private OffsetDateTime pickupUntil;
 
+    @Column(name = "free_cancel_until")
+    private OffsetDateTime freeCancelUntil;
+
     @Column(name = "dispatch_cart_id")
     private UUID dispatchCartId;
 
@@ -105,6 +114,9 @@ public class CustomerOrder {
 
     @Column(name = "validated_at")
     private OffsetDateTime validatedAt;
+
+    @Column(name = "validation_fixed_at")
+    private OffsetDateTime validationFixedAt;
 
     @Column(name = "dispatched_by")
     private UUID dispatchedBy;
@@ -117,6 +129,9 @@ public class CustomerOrder {
 
     @Column(name = "cancelled_at")
     private OffsetDateTime cancelledAt;
+
+    @Column(name = "late_cancelled_at")
+    private OffsetDateTime lateCancelledAt;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
@@ -235,6 +250,14 @@ public class CustomerOrder {
         return receiptSentAt;
     }
 
+    public OffsetDateTime getReceiptRetryUntil() {
+        return receiptRetryUntil;
+    }
+
+    public String getDiscardedReceiptUrl() {
+        return discardedReceiptUrl;
+    }
+
     public String getClaimedReference() {
         return claimedReference;
     }
@@ -255,6 +278,10 @@ public class CustomerOrder {
         return pickupUntil;
     }
 
+    public OffsetDateTime getFreeCancelUntil() {
+        return freeCancelUntil;
+    }
+
     public UUID getDispatchCartId() {
         return dispatchCartId;
     }
@@ -265,6 +292,10 @@ public class CustomerOrder {
 
     public OffsetDateTime getValidatedAt() {
         return validatedAt;
+    }
+
+    public OffsetDateTime getValidationFixedAt() {
+        return validationFixedAt;
     }
 
     public UUID getDispatchedBy() {
@@ -281,6 +312,10 @@ public class CustomerOrder {
 
     public OffsetDateTime getCancelledAt() {
         return cancelledAt;
+    }
+
+    public OffsetDateTime getLateCancelledAt() {
+        return lateCancelledAt;
     }
 
     public CancelReason getCancelReason() {

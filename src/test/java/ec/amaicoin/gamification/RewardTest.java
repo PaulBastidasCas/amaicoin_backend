@@ -27,6 +27,18 @@ class RewardTest extends StoreTest {
     @Autowired
     private CoinJobs monedas;
 
+    /** RF-AUT-02.13: un panel que quedó abierto no regala nada. */
+    @Test
+    void regalarPideElPin() throws Exception {
+        Tienda tienda = nuevaTienda(5);
+        Dispositivo ana = clienteNuevo();
+        api.perform(con(administradorSinConfirmar(), conJson(post("/api/admin/rewards"), """
+                {"userId":"%s","productId":"%s","quantity":20,"note":"Regalo","requestKey":"%s"}"""
+                .formatted(ana.usuario(), tienda.producto(), UUID.randomUUID())))).andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("AP018"));
+        suyos(ana).andExpect(jsonPath("$.length()").value(0));
+    }
+
     @Test
     void unPremioVenceYElAdministradorLeDaOtroPlazo() throws Exception {
         Tienda tienda = nuevaTienda(5);

@@ -16,12 +16,15 @@ import java.util.UUID;
 /**
  * Un pedido como lo ve su dueño. {@code qrToken} y {@code pickupCode} son secretos: con cualquiera de los dos se retira.
  * {@code receiptDueAt}: hasta cuándo se aparta un pedido por DeUna que espera su captura; vacío si ya llegó o venció. Anulado y
- * con {@code receiptSentAt}, pagó y le deben devolver su dinero, salvo que su comprobante se rechazara.
+ * con {@code receiptSentAt}, pagó y le deben devolver su dinero, salvo que su comprobante se rechazara. {@code receiptRetryUntil}:
+ * hasta cuándo puede cambiar su captura, una sola vez. {@code freeCancelUntil}: en efectivo, hasta cuándo se anula sin que cuente
+ * como una falta; la PWA lo avisa antes de anular.
  */
 public record OrderDetail(UUID id, String orderCode, OrderStatus status, PaymentMethod paymentMethod,
         BigDecimal totalAmount, BigDecimal totalCoins, String qrToken, String pickupCode, OffsetDateTime createdAt,
         LocalDate serviceDate, OffsetDateTime pickupUntil, Pickup pickup, CancelReason cancelReason,
-        OffsetDateTime refundedAt, OffsetDateTime receiptDueAt, OffsetDateTime receiptSentAt, List<Line> items) {
+        OffsetDateTime refundedAt, OffsetDateTime receiptDueAt, OffsetDateTime receiptSentAt,
+        OffsetDateTime receiptRetryUntil, OffsetDateTime freeCancelUntil, List<Line> items) {
 
     /** Dónde y cuándo se retira. Vacío si el pedido es solo digital. */
     public record Pickup(String locationName, String cartName, String slotName, LocalTime startTime,
@@ -46,6 +49,8 @@ public record OrderDetail(UUID id, String orderCode, OrderStatus status, Payment
                 o.getTotalCoins(), o.getQrToken(), o.getPickupCode(), o.getCreatedAt(), o.getServiceDate(),
                 o.getPickupUntil(), retiro, o.getCancelReason(), o.getRefundedAt(),
                 esperaCaptura ? o.getReceiptDueAt() : null, o.getReceiptSentAt(),
+                o.getStatus() == OrderStatus.PENDING_VERIFICATION ? o.getReceiptRetryUntil() : null,
+                o.getStatus() == OrderStatus.PENDING_CASH ? o.getFreeCancelUntil() : null,
                 lineas.stream().map(Line::of).toList());
     }
 }

@@ -1,9 +1,10 @@
-# Producción: Supabase por el pooler en modo transacción y con TLS.
+# Producción: Supabase por el pooler en modo transacción, con TLS y comprobando que el servidor es el de Supabase: «require» cifra, pero
+# aceptaría a cualquiera que se hiciera pasar por él. El certificado se descarga de su panel (README, Publicar en un VPS).
 spring:
   datasource:
-    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:6543}/${DB_NAME:postgres}?sslmode=require&prepareThreshold=0${DB_PARAMS:}
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:6543}/${DB_NAME:postgres}?sslmode=${DB_SSL_MODE:verify-full}&sslrootcert=${DB_SSL_ROOT_CERT:/app/supabase-ca.crt}&prepareThreshold=0${DB_PARAMS:}
   flyway:
-    url: jdbc:postgresql://${DB_DIRECT_HOST}:${DB_DIRECT_PORT:5432}/${DB_NAME:postgres}?sslmode=require${DB_DIRECT_PARAMS:}
+    url: jdbc:postgresql://${DB_DIRECT_HOST}:${DB_DIRECT_PORT:5432}/${DB_NAME:postgres}?sslmode=${DB_SSL_MODE:verify-full}&sslrootcert=${DB_SSL_ROOT_CERT:/app/supabase-ca.crt}${DB_DIRECT_PARAMS:}
 
 server:
   request:

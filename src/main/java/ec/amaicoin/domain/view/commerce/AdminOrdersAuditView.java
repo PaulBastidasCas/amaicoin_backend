@@ -141,6 +141,12 @@ public class AdminOrdersAuditView {
     @Column(name = "items_detail")
     private String itemsDetail;
 
+    @Column(name = "late_cancelled_at")
+    private OffsetDateTime lateCancelledAt;
+
+    @Column(name = "validation_fixed_at")
+    private OffsetDateTime validationFixedAt;
+
     /** Lo usa Hibernate. */
     protected AdminOrdersAuditView() {
     }
@@ -279,6 +285,14 @@ public class AdminOrdersAuditView {
 
     public ReceiptClaimStatus getClaimStatus() {
         return claimStatus;
+    }
+
+    public OffsetDateTime getLateCancelledAt() {
+        return lateCancelledAt;
+    }
+
+    public OffsetDateTime getValidationFixedAt() {
+        return validationFixedAt;
     }
 
     public String getItemsDetail() {

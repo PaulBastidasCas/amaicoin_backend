@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba las 202 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
+"""Prueba las 203 rutas de la API de AmaiCoin contra el backend de verdad y los servicios reales.
 
 Se ejecuta en la carpeta del backend, donde está el .env, con Docker encendido:
     python3 scripts/probar_api.py
@@ -115,6 +115,7 @@ PUT /api/admin/pass-seasons/{id}/schedule
 GET /api/admin/payments
 GET /api/admin/payments/waiting
 POST /api/admin/payments/reject
+POST /api/admin/payments/{orderId}/fix-validation
 GET /api/admin/payments/{orderId}/receipt
 POST /api/admin/payments/{orderId}/reject
 POST /api/admin/payments/{orderId}/validate
@@ -719,7 +720,19 @@ def pagar_con_deuna(pedido, quien=None):
     hecho = llamar("POST /api/student/orders" if quien else "POST /api/guest/orders", quien, pedido, espera=201)
     ver((hecho if quien else hecho["order"])["receiptDueAt"], "no dice hasta cuándo se aparta")
     ver(enviar_captura(hecho, quien)["late"] is False, "la captura llegó a tiempo y dice que no")
+    ya_no_cambia(psql(f"SELECT id FROM orders WHERE qr_token = '{hecho['qrToken']}'"))
     return hecho
+
+
+def ya_no_cambia(pedido):
+    """Pasan los 2 minutos en que el cliente puede cambiar su captura: ya la ve el administrador."""
+    psql(f"UPDATE orders SET receipt_retry_until = now() - interval '1 second' WHERE id = '{pedido}'", sin_reglas=True)
+
+
+def validar(pedido, numero=None, **esperado):
+    """Como quien ya vio el aviso de que ese número no es el que escribió el cliente."""
+    return llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": numero or referencia(), "confirmed": True},
+                  orderId=pedido, **(esperado or {"espera": 204}))
 
 
 @seccion("Pedidos del estudiante")
@@ -790,13 +803,14 @@ def _():
     estado, _ = descargar(direccion)
     ver(estado in (401, 403, 404), f"la captura se puede ver sin permiso ({estado})")
     numero = referencia()
-    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": numero}, orderId=pedido, espera=204)
+    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": numero}, orderId=pedido, espera=409, codigo="AP021")
+    validar(pedido, numero)
     hallado = llamar("POST /api/vendor/orders/search", d.vera, {"code": codigo})
     ver(hallado and hallado[0]["status"] == "VERIFIED", "el código no encontró el pedido pagado")
     llamar("POST /api/vendor/orders/{id}/dispatch", d.vera, {"code": codigo}, id=pedido)
     otro = pagar_con_deuna(pedido_de_agua("DEUNA"))
     otro = psql(f"SELECT id FROM orders WHERE qr_token = '{otro['qrToken']}'")
-    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": numero}, orderId=otro, espera=409)
+    validar(otro, numero, espera=409)
     # Se anula desde el panel: queda por devolver, y el dinero nunca llegó.
     llamar("POST /api/vendor/orders/{id}/cancel", d.admin, {"reason": "ADMIN"}, id=otro)
     ver(fila(llamar("GET /api/admin/refunds", d.admin)["items"], "orderId", otro), "falta en devoluciones")
@@ -829,12 +843,17 @@ def _():
 @seccion("Una captura repetida, otra ajena y otra tardía")
 def _():
     hecho = llamar("POST /api/student/orders", d.ana, pedido_de_agua("DEUNA"), espera=201)
-    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=hecho["id"],
-           espera=409, codigo="AP001")                                           # todavía no hay nada que mirar
+    validar(hecho["id"], espera=409, codigo="AP001")                             # todavía no hay nada que mirar
     enviar_captura(hecho, d.eva, espera=403, codigo="AP010")
     numero = referencia()
     enviar_captura(hecho, d.ana, numero=numero)
     ver(enviar_captura(hecho, d.ana, d.captura, numero)["order"]["id"] == hecho["id"], "repetirla no devolvió el mismo pedido")
+    # Se equivocó de foto: la cambia una vez, y la primera desaparece de Cloudinary.
+    equivocada = psql(f"SELECT receipt_image_url FROM orders WHERE id = '{hecho['id']}'")
+    ver(enviar_captura(hecho, d.ana)["order"]["receiptRetryUntil"] is None, "todavía deja cambiarla otra vez")
+    ver(psql(f"SELECT discarded_receipt_url IS NULL AND receipt_image_url <> '{equivocada}' FROM orders WHERE id = '{hecho['id']}'") == "t",
+        "Cloudinary no borró la captura que se cambió")
+    enviar_captura(hecho, d.ana, espera=409, codigo="AP001")
     llamar("POST /api/admin/payments/{orderId}/reject", d.admin, {"fake": False}, orderId=hecho["id"], espera=204)
     # Pagó, pero el apartado ya había vencido: su dinero queda en devoluciones por revisar.
     hecho = llamar("POST /api/student/orders", d.ana, pedido_de_agua("DEUNA"), espera=201)
@@ -850,7 +869,11 @@ def _():
 def _():
     qr = pagar_con_deuna(pedido_de_agua("DEUNA"))["qrToken"]
     pedido = psql(f"SELECT id FROM orders WHERE qr_token = '{qr}'")
-    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=pedido, espera=204)
+    validar(pedido)
+    corregir = "POST /api/admin/payments/{orderId}/fix-validation"
+    ver(llamar(corregir, d.admin, {"note": "Era el pago de otro"}, orderId=pedido)["status"] == "PENDING_VERIFICATION", "no volvió a la cola")
+    validar(pedido)
+    ver(llamar(corregir, d.admin, {"note": "Copié mal", "reference": referencia()}, orderId=pedido)["status"] == "VERIFIED", "dejó de estar validado")
     psql(f"UPDATE orders SET pickup_until = now() - interval '2 days' WHERE id = '{pedido}'", sin_reglas=True)
     ver(fila(llamar("GET /api/admin/unclaimed-orders", d.admin)["items"], "orderId", pedido), "falta entre los no retirados")
     llamar("POST /api/admin/unclaimed-orders/{orderId}/extend", d.admin,
@@ -930,12 +953,13 @@ def _():
 
 @seccion("Corazones y abandono")
 def _():
+    confirmar_admin()                                                            # regalar corazones pide el PIN
     # La primera compra de Eva son corazones pagados por transferencia: se entregan al validar el comprobante.
     corazones = llamar("POST /api/admin/products", d.admin, {"name": "Corazones de prueba", "type": "DIGITAL_HEART", "price": 1,
                        "unitCost": 0, "pointsReward": 0, "digitalAmount": 3, "gameCode": d.juego}, espera=201)["id"]
     compra = pagar_con_deuna({"paymentMethod": "DEUNA", "requestKey": clave_unica(),
                               "items": [{"productId": corazones, "quantity": 1, "unitPrice": 1}]}, d.eva)["id"]
-    llamar("POST /api/admin/payments/{orderId}/validate", d.admin, {"reference": referencia()}, orderId=compra, espera=204)
+    validar(compra)
     ver(fila(llamar("GET /api/student/games", d.eva), "code", d.juego)["needsPurchase"] is False, "Eva ya debería poder jugar")
     regalo = {"userId": d.eva.id, "currency": "HEARTS", "delta": 2, "gameCode": d.juego, "note": "Regalo",
               "requestKey": clave_unica()}
@@ -1027,6 +1051,7 @@ def _():
     primera = llamar("GET /api/admin/pass-seasons", d.admin)[0]["id"]
     llamar("GET /api/student/pass", d.ana, espera=204)
     llamar("PUT /api/admin/pass-seasons/{id}/schedule", d.admin, {"startsOn": str(d.hoy)}, id=primera)
+    confirmar_admin()                                                            # y regalar el Pase
     ver(llamar("POST /api/admin/pass-seasons/gifts", d.admin, {"userId": d.eva.id, "note": "Concurso"})["granted"],
         "no se regaló el Pase")
     ver(llamar("GET /api/student/pass", d.eva)["premium"], "debería tener el Pase comprado")

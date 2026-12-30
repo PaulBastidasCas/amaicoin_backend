@@ -1,6 +1,7 @@
 package ec.amaicoin.commerce.payment.application;
 
 import ec.amaicoin.db.api.DbApi;
+import ec.amaicoin.db.api.OrderTicketRow;
 import ec.amaicoin.db.error.DbRetry;
 import ec.amaicoin.domain.entity.commerce.CustomerOrder;
 import ec.amaicoin.domain.enums.ReceiptClaimStatus;
@@ -59,6 +60,11 @@ public class ReceiptService {
         return db.submitReceipt(receiptUrl, receiptSha256, reference, orderId, qrToken);
     }
 
+    /** La captura que se reemplazó ya se borró. */
+    public void discarded(UUID orderId, String receiptUrl) {
+        db.forgetDiscardedReceipt(orderId, receiptUrl);
+    }
+
     /** Los que esperan validación, del más antiguo al más nuevo. */
     @Transactional(readOnly = true)
     public PageResponse<PendingReceipt> pending(Pageable pagina) {
@@ -78,8 +84,18 @@ public class ReceiptService {
         return new ReceiptLink(archivos.receiptLink(direccion, VIGENCIA_DEL_ENLACE), VIGENCIA_DEL_ENLACE.toSeconds());
     }
 
-    public void validate(UUID orderId, String referencia) {
-        db.validateDeunaPayment(orderId, referencia);
+    /** @param confirmado si ya vio el aviso de que ese número no es el que escribió el cliente, o lo escribió otro */
+    public void validate(UUID orderId, String referencia, boolean confirmado) {
+        db.validateDeunaPayment(orderId, referencia, confirmado);
+    }
+
+    /**
+     * Corrige una validación equivocada (RF-PAG-01.23).
+     *
+     * @param referencia el número de su propio pago; sin él, el pedido vuelve a la cola
+     */
+    public OrderTicketRow fixValidation(UUID orderId, String nota, String referencia) {
+        return db.fixValidation(orderId, nota, referencia);
     }
 
     /** @param falso si cuenta como comprobante falso; una foto borrosa o equivocada, no */

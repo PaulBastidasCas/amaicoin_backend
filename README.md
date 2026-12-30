@@ -80,6 +80,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si la captura llega con el plazo vencido, la respuesta trae `"late": true`: el pedido no revive, y el pago aparece en
   `GET /api/admin/refunds` con su captura para devolverlo. Se recibe hasta 7 días después (`late_receipt_days`). **Ningún
   rechazo debe decirle al cliente que perdió su dinero**: con un 5xx o sin señal, la PWA guarda la captura y la reenvía.
+- **Si se equivocó de captura o de número, puede cambiarlos una sola vez** en los 2 minutos siguientes (`receipt_retry_minutes`): se
+  repite el paso 2 con lo correcto. El pedido trae en `receiptRetryUntil` hasta cuándo, y vacío si ya no se puede: la PWA debe
+  mostrar «Cambiar captura» con el tiempo que queda. La anterior se borra de Cloudinary enseguida. Una que llegó tarde no se cambia.
 - Quien en una hora aparta 5 pedidos y no envía su captura espera un rato (`AP003`, `deuna_max_unpaid_holds`).
 - La PWA debe reducir la imagen antes de enviarla, a unos 1.600 píxeles de alto en JPEG: pasa de varios MB a unos 200 KB, y con
   poca señal es la diferencia entre 2 segundos y un minuto.
@@ -89,7 +92,10 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   dirección, porque con él se retira el pedido.
 - La PWA limita la cantidad con `reservableUnits`, que trae cada producto del catálogo: es cuántas puede apartar quien lo mira.
   Pedir más responde `AP013`.
-- Lo que limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
+- **Nadie se lleva todo**: una persona aparta o compra hasta el 60 % de lo que queda de un producto en un carrito
+  (`person_stock_pct`), redondeado hacia arriba y contando lo que ya tiene por retirar. De 10 lleva hasta 6; los 4 que quedan son el
+  100 % para la siguiente persona. Rige con cualquier medio de pago. No cuentan los premios ni lo que se vende sin la app.
+- Lo que además limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
   - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 10 hasta que retira su primera
     compra (`new_account_max_units`).
   - Los invitados y quienes aún no han retirado ninguna compra apartan, entre todos, hasta el 60 % del stock de cada
@@ -97,12 +103,18 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
     (`unproven_cap_from_buyers`): los primeros días todas las cuentas son nuevas, y el 40 % restante quedaría sin vender.
   - Los invitados, además, hasta el 30 % (`guest_stock_pct`), desde el primer día.
   - `guest_orders_enabled` apaga los pedidos sin cuenta.
-- El administrador valida en `GET /api/admin/payments`, en el orden en que llegaron. Cada una trae en `claimedReference` el número
+- El administrador valida en `GET /api/admin/payments`, en el orden en que llegaron. Una captura aparece cuando el cliente ya no la
+  puede cambiar: a los 2 minutos, o antes si usó su segundo intento. Cada una trae en `claimedReference` el número
   que escribió el cliente, para buscarlo en los movimientos de DeUna, y en `referenceRepeated`, si otro pedido dice el mismo o ya
   se validó con él. **La captura sola no prueba nada**: se valida lo que aparece en la cuenta.
 - Una captura con un número ya validado en otro pedido se recibe igual, porque puede que el equivocado sea el otro. Validarla con ese
   mismo número responde 409 con `DUPLICATE`: si la transferencia era del otro pedido, se rechaza, y el cliente puede reclamar.
   `GET /api/admin/refunds` trae el mismo aviso: con `referenceRepeated`, mira de quién es el dinero antes de devolverlo.
+- Al validar, si el número no es el que escribió ese cliente, o lo escribió otro pedido, responde 409 con `AP021`: el panel muestra
+  `detail`, pregunta, y si el administrador está seguro repite la llamada con `"confirmed": true`.
+- Si aun así se validó el pedido equivocado, `POST /api/admin/payments/{id}/fix-validation` con `{"note", "reference"}` lo corrige y
+  pide el PIN. Con `reference` cambia el número por el de su propio pago. Sin él, el pedido vuelve a la cola con una hora por lo menos
+  para resolverlo; uno ya anulado deja de figurar como pagado. Lo que ya se entregó no vuelve: solo se corrige su número.
 - El panel consulta `GET /api/admin/payments/waiting` cada minuto para avisar con un sonido. Si nadie lo tiene abierto y una
   captura lleva 10 minutos esperando con su turno a menos de 2 horas (`receipt_alert_minutes`), llega un correo a los
   administradores, como mucho uno por hora.
@@ -169,9 +181,14 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   (`POST /api/admin/inventory/movements`).
 - El vendedor abre la caja de su turno (`/api/vendor/cash-sessions`), entrega los pedidos (`/api/vendor/orders`), anota lo
   que vende sin la app (`/api/vendor/direct-sales`) y cierra la caja al terminar.
-- Para entregar lo que ya está pagado, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código secreto, tenga
-  cuenta o no el cliente: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. En efectivo no hace falta,
-  porque se cobra en ese momento. Si el cliente perdió su teléfono, lo entrega un administrador, y queda en la bitácora.
+- Para entregar **cualquier compra**, también en efectivo, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código
+  secreto que el cliente ve en su teléfono: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. Si perdió su
+  teléfono, lo entrega un administrador, y queda en la bitácora.
+- Un estudiante anula su pedido en efectivo sin consecuencias hasta que empieza el turno, o hasta 2 minutos después de pedir si ya
+  había empezado (`cancel_grace_minutes`): el pedido lo dice en `freeCancelUntil`. Después puede anular, pero cuenta como una falta,
+  igual que no retirarlo: **la PWA debe avisarle antes**. No es una falta si lo anula el personal, si nadie abrió la caja de ese turno o
+  si solo compró algo digital, salvo una edición limitada.
+- Una caja que nadie cerró no vende al día siguiente. A las 20:00 llega un correo a `ALERT_EMAIL` con las que siguen abiertas.
 - Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona
   cambió lo mismo mientras tanto, responde 409 con `VERSION_CONFLICT` y hay que volver a cargar. Sin ella, gana el último.
 - Si alguien reclama por un pedido, el administrador lo busca por su código en
@@ -187,8 +204,9 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Si la persona ya tiene cuenta, búscala con `POST /api/admin/users/search` y cámbiale el rol con
   `PUT /api/admin/users/{id}/role`. Debe volver a ingresar.
 - Los **cambios delicados** son: los parámetros de dinero o de seguridad, que `GET /api/admin/settings` marca con `sensitive` y entre
-  los que está la cuenta DeUna; crear personal, cambiar un rol, volver a activar a alguien del personal, ajustar monedas, crear
-  códigos con TiendaCoin, quitarle el PIN a otro administrador y eliminar los datos de una cuenta. Exigen dos cosas, las dos en esa
+  los que está la cuenta DeUna; crear personal, cambiar un rol, volver a activar a alguien del personal, ajustar monedas, giros,
+  corazones o puntos, regalar un producto o el Pase, crear códigos con TiendaCoin, corregir una validación de DeUna, quitarle el PIN a
+  otro administrador y eliminar los datos de una cuenta. Exigen dos cosas, las dos en esa
   misma sesión y en los últimos 5 minutos: haber ingresado con Google y haber confirmado el PIN. Así, un panel que quedó abierto no
   sirve, aunque Google también haya quedado abierto en ese navegador. Si falta algo, responde 428 con `AP018`, y `detail` dice cuál.
   De cada administrador nuevo se avisa por correo a los que ya había.
@@ -236,16 +254,20 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   quita `DB_DIRECT_HOST`, `DB_OWNER_*`, `ADMIN_EMAIL` y `ADMIN_NAME`:
 
   ```bash
-  export FLYWAY_URL="jdbc:postgresql://<servidor>:5432/postgres?sslmode=require"
+  export FLYWAY_URL="jdbc:postgresql://<servidor>:5432/postgres?sslmode=verify-full&sslrootcert=/flyway/ca.crt"
   export FLYWAY_USER="postgres.<ref>" FLYWAY_PASSWORD="<clave>"
   export FLYWAY_PLACEHOLDERS_ADMIN_EMAIL="<correo>" FLYWAY_PLACEHOLDERS_ADMIN_NAME="<nombre>"
-  docker run --rm -v "$PWD/src/main/resources/db/migration:/flyway/sql:ro,z" -e FLYWAY_URL -e FLYWAY_USER \
+  docker run --rm -v "$PWD/src/main/resources/db/migration:/flyway/sql:ro,z" \
+    -v "$PWD/despliegue/supabase-ca.crt:/flyway/ca.crt:ro,z" -e FLYWAY_URL -e FLYWAY_USER \
     -e FLYWAY_PASSWORD -e FLYWAY_PLACEHOLDERS_ADMIN_EMAIL -e FLYWAY_PLACEHOLDERS_ADMIN_NAME \
     flyway/flyway:12 -locations=filesystem:/flyway/sql migrate
   ```
 - El hosting debe vigilar `/actuator/health/liveness`. `/actuator/health` también mira la base: si ella falla un momento,
   reiniciar el backend no ayuda. Las dos cuentan en el límite por IP de las rutas sin JWT.
 - Define `ALERT_EMAIL`: el backend te escribe si algo falla (sección Vigilar).
+- Lo que es igual para todos sin sesión (el catálogo de un invitado, las escuelas, los turnos, los textos legales y la configuración)
+  se recuerda 5 segundos en la memoria, para no preguntarle a la base lo mismo cientos de veces a la entrada. Un cambio del panel tarda
+  eso en verse. Se ajusta con `PUBLIC_CACHE_TTL`; con `0s` se apaga.
 - Las rutas sin JWT admiten 1.200 llamadas por minuto desde una misma IP, que puede ser la de toda la escuela. Se cambia con
   `RATE_LIMIT_PUBLIC`. Al probar la carga desde un solo equipo, súbelo.
 - El límite de frecuencia cuenta por IP, y la IP real llega en la cabecera `X-Forwarded-For` que agrega el proxy del
@@ -271,6 +293,10 @@ en … ms») y te avisa por correo si pasa de 30 ms.
    - `proxy.env`, con una sola línea: `API_DOMAIN=api.<dominio>`.
 
    Protégelos con `chmod 600 despliegue/*.env`.
+
+   Descarga además el certificado de Supabase (Project Settings, Database, SSL Configuration) y guárdalo como
+   `despliegue/supabase-ca.crt`, aquí y en tu computadora: con él, el backend, Flyway y los respaldos comprueban que hablan con tu base
+   y no con otra. No es un secreto. Sin ese archivo no arranca; `DB_SSL_MODE=require` lo evita, pero solo para salir de un apuro.
 4. Aplica las migraciones desde tu computadora, como dice la sección anterior.
 5. Enciende: `despliegue/publicar.sh`. La primera vez tarda varios minutos, porque compila.
 6. Comprueba que `https://api.<dominio>/salud` responda 200 y que `https://api.<dominio>/actuator/health` responda 404.
@@ -295,6 +321,8 @@ despliegue/publicar.sh --lista           # las que siguen guardadas en el servid
 - La V9 cumple esa regla con una excepción: con el código anterior se sigue pidiendo, pagando y entregando, pero nadie puede
   confirmar su PIN, porque ese código no dice desde qué sesión actúa. Mientras tanto no se gastan más de 5 TC al día ni se hacen
   cambios delicados. No importa si la V9 ya está cuando se publique por primera vez.
+- La V11 también sirve para el código anterior, con dos diferencias: al validar un número que no es el del cliente responde un error y no
+  hay cómo confirmarlo, y una captura cambiada tarda en borrarse hasta que vuelva la versión nueva.
 - Después, corrige, y publica una versión nueva. No borres la que falló: así queda en el historial.
 
 ### Vigilar
@@ -307,6 +335,7 @@ Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
 | La API está fallando | Más del 0,5 % respondió un error 5xx. El registro dice cuál; si empezó al publicar, vuelve a la anterior |
 | La base está lejos del servidor | No están en la misma región |
 | Falló una tarea | El registro, a esa hora. Se repite sola |
+| Hay cajas sin cerrar | Quién la abrió, en `GET /api/vendor/cash-sessions`. Se cierra con el dinero contado |
 | Quedaron capturas vencidas sin borrar, o se llenó el tope de registros | Lo que dice el correo |
 
 - Cada 5 minutos el registro lleva una línea con cuántas peticiones hubo, cuántas pasaron de 350 ms, cuántas fallaron y la más
@@ -389,7 +418,8 @@ python3 carga/medir_base.py --url ... --historia 200000    # con cinco años de 
 python3 carga/medir_base.py --url ... --estres 180         # todo a la vez y al azar, durante 180 segundos
 ```
 
-Crea y borra la misma base aparte que `probar_base.py`: no corras los dos a la vez. Termina con error si algo falla, si más del
+Los dos primeros miden también lo que el administrador tiene abierto todo el turno: la cola de capturas, las devoluciones y la
+auditoría. Crea y borra la misma base aparte que `probar_base.py`: no corras los dos a la vez. Termina con error si algo falla, si más del
 5 % pasa de 350 ms o si al final los saldos no cuadran.
 
 ## Probar
@@ -427,7 +457,6 @@ propia copia del backend con una base aparte, que borran al terminar.
 | `database` | `schema_v16.sql` (la fuente de V1 y de R), `crear_roles.sql`, `generar_migraciones.py`, `esquema_vigente.py` y `probar_base.py` |
 | `carga` | `medir_base.py` (la base, con pgbench), el plan de JMeter y `preparar.py` |
 | `despliegue` | Lo del servidor: `compose.yml`, `Caddyfile`, `publicar.sh` y los respaldos |
-| `docs` | Los cambios que piden el SRS y el SAD |
 | `src/main/java/ec/amaicoin` | El código, por módulos |
 | `src/main/resources/db/migration` | Lo que aplica Flyway: los archivos V, en orden, y R |
 | `src/main/resources/reports` | Las once consultas de reportes, separadas por `-- name:` |
@@ -440,7 +469,7 @@ Cada funcionalidad se divide igual: `api` (controladores y DTOs), `application` 
 
 ## Cambiar la base
 
-1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V11__agregar_columna.sql`.
+1. Escribe el cambio en un archivo nuevo de `src/main/resources/db/migration`, por ejemplo `V12__agregar_columna.sql`.
    Nunca edites uno que ya se aplicó. Lo que hay hoy en la base está en `esquema-vigente` (sección Probar): `schema_v16.sql` solo
    trae lo de V1 y la seguridad.
 2. Ejecuta `python database/generar_migraciones.py`. Actualiza la huella de R para que Flyway vuelva a aplicar la

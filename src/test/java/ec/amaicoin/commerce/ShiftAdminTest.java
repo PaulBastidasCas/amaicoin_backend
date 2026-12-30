@@ -119,7 +119,8 @@ class ShiftAdminTest extends StoreTest {
         ampliar(pedido, tienda.dia().plusWeeks(2)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("AP001"));
         api.perform(con(admin, conJson(post("/api/admin/payments/{id}/validate", pedido),
-                "{\"reference\":\"TX" + UUID.randomUUID().toString().substring(0, 13) + "\"}"))).andExpect(status().isNoContent());
+                "{\"reference\":\"TX" + UUID.randomUUID().toString().substring(0, 13) + "\",\"confirmed\":true}")))
+                .andExpect(status().isNoContent());
         envejecer(pedido, "pickup_until = now() - interval '2 days'");
         api.perform(con(admin, get("/api/admin/unclaimed-orders").param("size", "100"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[*].orderId").value(hasItem(pedido)));

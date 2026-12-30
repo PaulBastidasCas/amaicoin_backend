@@ -84,6 +84,19 @@ class JobsTest extends StoreTest {
         assertThat(correos.sinMas("admin.prueba@gmail.com")).isTrue();
     }
 
+    /** RF-TUR-02.9: nadie se daba cuenta de una caja olvidada. */
+    @Test
+    void deUnaCajaSinCerrarSeAvisa() throws Exception {
+        Tienda tienda = tiendaAbierta(5);
+        entregarEnElCarrito(tienda, pedirEnEfectivo(clienteNuevo(), tienda, 1));
+        sinReglas("UPDATE cash_sessions SET service_date = service_date - 1 WHERE schedule_id = ? RETURNING id", tienda.turno());
+        turnos.alertForgottenCashSessions();
+        MailMessage aviso = correos.siguiente("alertas@example.com");
+        assertThat(aviso.subject()).contains("cajas sin cerrar");
+        assertThat(aviso.html()).contains("Carrito de prueba");
+        sinReglas("UPDATE cash_sessions SET service_date = service_date + 1 WHERE schedule_id = ? RETURNING id", tienda.turno());
+    }
+
     @Test
     void laCapturaSeBorraAlVencerSuPlazo() throws Exception {
         String pedido = pedirComoInvitado(nuevaTienda(5));

@@ -28,7 +28,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -133,11 +134,13 @@ class DbExceptionHandlerTest extends DatabaseTest {
     /** Si una migración estrena un código, esta prueba avisa que falta su estado HTTP. */
     @Test
     void todosLosCodigosDeLaBaseTienenSuEstadoHttp() throws IOException {
-        String esquema = new ClassPathResource("db/migration/V1__amaicoin_esquema.sql").getContentAsString(StandardCharsets.UTF_8);
+        Pattern error = Pattern.compile("ERRCODE = '(AP\\d{3})'");
         Set<String> enLaBase = new TreeSet<>();
-        Matcher codigo = Pattern.compile("ERRCODE = '(AP\\d{3})'").matcher(esquema);
-        while (codigo.find()) {
-            enLaBase.add(codigo.group(1));
+        for (Resource migracion : new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/*.sql")) {
+            Matcher codigo = error.matcher(migracion.getContentAsString(StandardCharsets.UTF_8));
+            while (codigo.find()) {
+                enLaBase.add(codigo.group(1));
+            }
         }
         Set<String> enJava = Arrays.stream(DbErrorCode.values()).filter(DbErrorCode::isBusinessRule).map(Enum::name)
                 .collect(Collectors.toSet());

@@ -49,6 +49,8 @@ public enum DbErrorCode {
     AP019(HttpStatus.LOCKED),
     /** Enlace o sesión inválidos. */
     AP020(HttpStatus.UNAUTHORIZED),
+    /** Se puede hacer, pero hay que confirmarlo: la PWA pregunta y repite la llamada con {@code confirmed}. */
+    AP021(HttpStatus.CONFLICT),
 
     /** Unicidad o franjas que se cruzan. */
     DUPLICATE(HttpStatus.CONFLICT, "Ese dato ya está registrado o se cruza con otro", "23505", "23P01"),
