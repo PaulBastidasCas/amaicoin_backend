@@ -3,6 +3,7 @@ package ec.amaicoin.commerce;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -40,6 +41,7 @@ class StudentOrderTest extends StoreTest {
                 .andExpect(jsonPath("$[0].serviceDate").value(tienda.dia().toString()))
                 .andExpect(jsonPath("$[0].startTime").value(startsWith("08:00")))
                 .andExpect(jsonPath("$[0].cashPickupUntil").isNotEmpty())
+                .andExpect(jsonPath("$[0].ordersOpenAt").isNotEmpty())
                 .andExpect(jsonPath("$[0].paidPickupUntil").isNotEmpty());
         catalogo().andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].productName").value("Agua"))
@@ -213,6 +215,27 @@ class StudentOrderTest extends StoreTest {
                     .andExpect(jsonPath("$.detail").value("Los pedidos son solo para hoy: elige un turno de hoy"));
             api.perform(get("/api/public/locations/{id}/turns", tienda.escuela())).andExpect(jsonPath("$").isEmpty());
             pedirEnEfectivo(ana, tiendaAbierta(5), 1);
+        } finally {
+            cambiarAnticipacion("7");                    // la usan las demás pruebas: ver StoreTest
+        }
+    }
+
+    /** RF-PED-01.25: un carrito tiene un solo stock para todos sus turnos, y lo de la tarde no se aparta en la mañana. */
+    @Test
+    void sePideDesdeUnaHoraAntesDelTurno() throws Exception {
+        marcarCasilla(ana);
+        cambiarAnticipacion("0");
+        try {
+            Tienda lejos = tiendaQueAbreEn(90);
+            assumeTrue(lejos != null, "A esta hora ya no cabe otro turno hoy");
+            String abre = valor(api.perform(get("/api/public/locations/{id}/turns", lejos.escuela())).andExpect(status().isOk())
+                    .andReturn().getResponse(), "ordersOpenAt");
+            assertThat(OffsetDateTime.parse(abre).toInstant()).isEqualTo(lejos.apertura().minusHours(1).toInstant());
+            api.perform(con(ana, conJson(post("/api/student/orders"),
+                            pedidoDeAgua(lejos, "CASH", 1, UUID.randomUUID().toString()))))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"))
+                    .andExpect(jsonPath("$.detail").value(startsWith("Todavía no: para ese turno se pide desde las ")));
+            pedirEnEfectivo(ana, tiendaQueAbreEn(30), 1);
         } finally {
             cambiarAnticipacion("7");                    // la usan las demás pruebas: ver StoreTest
         }

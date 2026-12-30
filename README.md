@@ -120,8 +120,10 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - **Nadie se lleva todo**: una persona aparta o compra hasta el 60 % de lo que queda de un producto en un carrito
   (`person_stock_pct`), redondeado hacia arriba y contando lo que ya tiene por retirar. De 10 lleva hasta 6; los 4 que quedan son el
   100 % para la siguiente persona. Rige con cualquier medio de pago. No cuentan los premios ni lo que se vende sin la app.
-- **Se pide solo para hoy.** `GET /api/public/locations/{id}/turns` trae los turnos de hoy a los que todavía se llega; otro día responde
-  `AP007`. Lo que ya está pagado, por transferencia o con TiendaCoin, se puede retirar hasta el siguiente día de clases. El parámetro
+- **Se pide solo para hoy, desde 1 hora antes de cada turno** (`order_window_minutes`) y hasta que termina. `GET
+  /api/public/locations/{id}/turns` trae los turnos de hoy que no han terminado, y en `ordersOpenAt`, desde cuándo se pide para cada uno:
+  antes, la PWA muestra esa hora en lugar del botón. Pedir antes, o para otro día, responde `AP007`. El carrito atiende la mañana y la
+  tarde con el mismo stock: sin esta espera, lo pedido para la tarde dejaría sin vender a la mañana. Lo que ya está pagado, por transferencia o con TiendaCoin, se puede retirar hasta el siguiente día de clases. El parámetro
   `max_preorder_days` está bloqueado en 0: un pedido para otro día apartaría el stock de hoy.
 - Lo que además limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
   - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 3 hasta que retira su primera

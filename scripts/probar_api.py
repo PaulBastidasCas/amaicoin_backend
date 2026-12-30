@@ -567,6 +567,7 @@ def _():
     proximo = fila(turnos, "scheduleId", d.turno)
     ver(proximo, "falta el turno de hoy")
     ver(not fila(turnos, "scheduleId", d.turno_manana), "ofrece un turno de mañana, y solo se pide para hoy")
+    ver(proximo["ordersOpenAt"], "el turno no dice desde cuándo se pide")
     ver(proximo["cashPickupUntil"] and proximo["paidPickupUntil"], "el turno no dice hasta cuándo se retira")
 
 

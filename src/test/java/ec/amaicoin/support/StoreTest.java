@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
@@ -37,6 +38,13 @@ public abstract class StoreTest extends ApiTest {
     /** Atiende hoy, a cualquier hora. */
     protected static Tienda tiendaAbierta(int existencias) throws SQLException {
         return nuevaTienda(existencias, 0, "00:00", "23:59:59");
+    }
+
+    /** Atiende hoy, pero empieza dentro de esos minutos. {@code null} si para entonces ya sería mañana. */
+    protected static Tienda tiendaQueAbreEn(int minutos) throws SQLException {
+        LocalTime ahora = LocalTime.now(ZoneId.of("America/Guayaquil")).truncatedTo(ChronoUnit.MINUTES);
+        LocalTime inicio = ahora.plusMinutes(minutos);
+        return inicio.isAfter(ahora) && inicio.isBefore(LocalTime.of(23, 59)) ? nuevaTienda(5, 0, inicio.toString(), "23:59:59") : null;
     }
 
     private static Tienda nuevaTienda(int existencias, int dias, String inicio, String fin) throws SQLException {

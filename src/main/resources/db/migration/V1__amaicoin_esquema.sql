@@ -3918,6 +3918,22 @@ BEGIN
     END IF;
 END $$;
 
+-- Desde cuándo se puede pedir para un turno: order_window_minutes antes de que empiece, y siempre el mismo día (RF-PED-01.25). Un carrito
+-- atiende varios turnos con un solo stock: si se pudiera pedir a cualquier hora, lo apartado para la tarde dejaría sin vender a la
+-- mañana. La usan el trigger de abajo y la lista de turnos que ve el cliente.
+-- max_preorder_days está bloqueado en 0. Si una migración lo abriera, se pediría desde el comienzo de ese día, sin la ventana.
+CREATE FUNCTION fn_orders_open_at(p_schedule_id uuid, p_service_date date) RETURNS timestamptz
+LANGUAGE plpgsql STABLE AS $$
+DECLARE v_days int := fn_setting_int('max_preorder_days');
+BEGIN
+    IF v_days > 0 THEN
+        RETURN fn_local_midnight(p_service_date - v_days);
+    END IF;
+    RETURN (SELECT GREATEST((p_service_date + s.start_time) AT TIME ZONE fn_app_tz() - make_interval(mins => fn_setting_int('order_window_minutes')),
+                            fn_local_midnight(p_service_date))
+              FROM schedules s WHERE s.id = p_schedule_id);
+END $$;
+
 -- 9.1 Validaciones al crear el pedido.
 CREATE FUNCTION fn_orders_before_insert() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -4024,6 +4040,11 @@ BEGIN
         END IF;
         IF ((NEW.service_date + v_s.end_time) AT TIME ZONE fn_app_tz()) <= now() THEN
             RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Ese turno ya terminó';
+        END IF;
+        IF fn_orders_open_at(NEW.schedule_id, NEW.service_date) > now() THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP007',
+                MESSAGE = format('Todavía no: para ese turno se pide desde las %s',
+                                 to_char(fn_orders_open_at(NEW.schedule_id, NEW.service_date) AT TIME ZONE fn_app_tz(), 'HH24:MI'));
         END IF;
         NEW.pickup_until := fn_pickup_until(NEW.schedule_id, NEW.service_date, NEW.status);
     ELSIF NEW.cart_id IS NOT NULL OR NEW.location_id IS NOT NULL THEN
@@ -9101,6 +9122,7 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('unproven_stock_pct',               '60',    'INT',     1,    100,    TRUE,  FALSE, '% del stock de cada producto de un carrito que pueden apartar sin pago validado, entre todos, los invitados y las cuentas que aún no han retirado ninguna compra'),
     ('unproven_cap_from_buyers',         '30',    'INT',     0,    10000,  TRUE,  FALSE, 'Clientes distintos que deben haber retirado una compra en un carrito para que rija unproven_stock_pct. Antes, todos son nuevos y ese tope solo dejaría producto sin vender'),
     ('person_stock_pct',                 '60',    'INT',     1,    100,    TRUE,  FALSE, '% de lo que queda de un producto en un carrito que puede llevarse una sola persona, contando lo que ya tiene por retirar. 100 = sin límite'),
+    ('order_window_minutes',             '60',    'INT',     5,    1440,   TRUE,  FALSE, 'Minutos antes de que empiece un turno en que ya se puede pedir para él, y durante todo el turno. El stock del carrito es uno solo para todos sus turnos: con más tiempo, lo pedido para la tarde le quita producto a la mañana'),
     ('cancel_grace_minutes',             '2',     'INT',     0,    60,     TRUE,  FALSE, 'Minutos desde que se hace un pedido en efectivo o con TiendaCoin en que se puede anular, o quitarle un producto, aunque el turno ya haya empezado'),
     ('cancel_grace_per_day',             '2',     'INT',     0,    100,    TRUE,  FALSE, 'Veces al día que un estudiante puede arrepentirse en esos minutos. Después, anular en efectivo con el turno empezado es una falta y lo pagado con TiendaCoin ya no se anula'),
     ('receipt_retention_days',           '90',    'INT',     30,   3650,   TRUE,  FALSE, 'Días que se conserva la captura de DeUna tras cerrar el pedido (LOPDP)'),

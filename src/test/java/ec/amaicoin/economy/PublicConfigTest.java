@@ -34,6 +34,7 @@ class PublicConfigTest extends StoreTest {
         api.perform(get("/api/public/config")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.limits.studentUnits").value(20)).andExpect(jsonPath("$.limits.guestUnits").value(3))
                 .andExpect(jsonPath("$.limits.newAccountUnits").value(3))
+                .andExpect(jsonPath("$.limits.orderWindowMinutes").value(60))
                 .andExpect(jsonPath("$.limits.deunaHoldMinutes").value(10))
                 .andExpect(jsonPath("$.cashPolicy.missedToSuspend").value(2))
                 .andExpect(jsonPath("$.cashPolicy.suspensionDays").value(30))

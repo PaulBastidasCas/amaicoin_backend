@@ -5271,13 +5271,6 @@ def _():
     igual(manana.stock(), 10, "el stock queda para quien compra hoy")
     texto = rechaza("AP010", lambda: ADMIN.filas("UPDATE app_settings SET value = '7' WHERE key = 'max_preorder_days'"), "el administrador lo cambia desde el panel")
     ver("migración" in texto, "está bloqueado")
-    # Más tarde, el mismo día, sí: también horas antes de que empiece el turno.
-    hoy = Tienda(10)
-    if dueno("SELECT fn_local_now()::time < '23:50'"):
-        tarde = hoy.franja(HOY, ADMIN.uno("INSERT INTO carts (name) VALUES ('Tarde') RETURNING id"), inicio="23:55")
-        ADMIN.uno("INSERT INTO cart_inventory (cart_id, product_id, min_stock) SELECT cart_id, %s, 0 FROM schedules WHERE id = %s RETURNING id", hoy.producto, tarde)
-        ADMIN.uno("SELECT fn_inventory_adjust((SELECT cart_id FROM schedules WHERE id = %s), %s, 5, 'RESTOCK', 'Prueba')", tarde, hoy.producto)
-        igual(estado(pedir(ana, hoy, turno=tarde)), "PENDING_CASH", "horas antes del turno")
     # Lo que pasa a otro día es el retiro de lo ya pagado: si el siguiente es feriado, al que sigue.
     escuela = ADMIN.uno("INSERT INTO locations (name) VALUES ('Feriado') RETURNING id")
     carrito = ADMIN.uno("INSERT INTO carts (name) VALUES ('Carrito') RETURNING id")
@@ -5471,6 +5464,46 @@ def _():
     disputado = pedir(sol, tienda)
     a_la_vez(5, lambda i, c: anular_con(sol, disputado, c[COMUN]))
     igual((dueno("SELECT grace_uses FROM orders WHERE id = %s", disputado), dueno("SELECT fn_graces_left(%s)", sol.id)), (1, 1), "5 a la vez gastan una")
+
+
+@seccion("Se pide desde una hora antes del turno (CP-219)")
+def _():
+    # El mismo carrito atiende la mañana y la tarde con un solo stock: tres cuentas apartaban todo para la tarde y la mañana no vendía.
+    abre = lambda turno: dueno("SELECT to_char(fn_orders_open_at(%s, %s) AT TIME ZONE fn_app_tz(), 'YYYY-MM-DD HH24:MI')", turno, HOY)
+    escuela = Tienda(1)
+    otro_carrito = lambda: ADMIN.uno("INSERT INTO carts (name) VALUES ('Reloj') RETURNING id")
+    a_las = lambda hora: escuela.franja(HOY, otro_carrito(), inicio=hora, fin="23:59")
+    for hora, desde in (("06:20", "05:20"), ("12:00", "11:00"), ("17:30", "16:30"), ("00:30", "00:00")):
+        igual(abre(a_las(hora)), f"{HOY} {desde}", f"para el turno de las {hora}")
+    with con_parametros(order_window_minutes=30):
+        igual(abre(a_las("06:20")), f"{HOY} 05:50", "el administrador cambia los minutos")
+    rechaza("AP016", lambda: ADMIN.filas("UPDATE app_settings SET value = '0' WHERE key = 'order_window_minutes'"), "sin ventana")
+
+    # El ataque: con un turno abierto y otro del mismo carrito más tarde. La hora se pone según el reloj, para probar a cualquier hora.
+    minutos = lambda n: dueno("SELECT CASE WHEN fn_local_now() + make_interval(mins => %s) < fn_local_today() + time '23:58' THEN"
+                              " to_char(fn_local_now() + make_interval(mins => %s), 'HH24:MI') END", n, n)
+    if minutos(62):
+        tienda = Tienda(10)
+        tienda.caja()
+        ADMIN.filas("UPDATE schedules SET end_time = %s WHERE id = %s", minutos(1), tienda.turno)
+        tarde = tienda.franja(HOY, inicio=minutos(62), fin="23:59")
+        ana = con_compra(Tienda(2), monedas=5)
+        for quien, pago in ((ana, "CASH"), (ana, "DEUNA"), (ana, "STORE_COIN"), (Quien(), "DEUNA")):
+            texto = rechaza("AP007", lambda: pedir(quien, tienda, pago, turno=tarde), f"para la tarde, desde la mañana, con {pago}")
+            ver(f"desde las {abre(tarde)[-5:]}" in str(texto), "el mensaje dice desde cuándo")
+        igual(tienda.stock(), 10, "todo el stock queda para el turno que atiende")
+        ADMIN.filas("UPDATE schedules SET start_time = %s WHERE id = %s", minutos(58), tarde)
+        igual(estado(pedir(ana, tienda, turno=tarde)), "PENDING_CASH", "a menos de una hora, sí")
+        igual(estado(pedir(ana, tienda, "STORE_COIN")), "VERIFIED", "y durante el turno también")
+    # Lo pagado que no se retiró no depende de la ventana: se entrega en cualquier turno de la escuela.
+    guarda, vecino = Tienda(5), otro_carrito()
+    eva = estudiante(monedas=5)
+    pagado = pedir(eva, guarda, "STORE_COIN")
+    ADMIN.uno("INSERT INTO cart_inventory (cart_id, product_id, min_stock) VALUES (%s, %s, 0) RETURNING id", vecino, guarda.producto)
+    ADMIN.uno("SELECT fn_inventory_adjust(%s, %s, 5, 'RESTOCK', 'Prueba')", vecino, guarda.producto)
+    guarda.franja(HOY, vecino)
+    igual(vendedor(vecino).uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", pagado, codigo_de(pagado)), "DELIVERED",
+          "lo retira en otro carrito y otro turno")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")
