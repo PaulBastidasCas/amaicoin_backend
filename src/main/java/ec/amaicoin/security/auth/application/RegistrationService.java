@@ -17,7 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * El registro con correo y los enlaces de un solo uso (RF-AUT-03). La contraseña la define quien abre el enlace, no quien
- * escribió el correo. Pedir un enlace responde lo mismo exista o no la cuenta.
+ * escribió el correo. Pedir un enlace responde lo mismo exista o no la cuenta, también cuando se acabaron los de hoy.
  */
 @Service
 public class RegistrationService {
@@ -63,7 +63,17 @@ public class RegistrationService {
         if (proposito == AuthTokenPurpose.PIN_RESET) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "El PIN se recupera desde tu cuenta");
         }
-        db.authRequestLink(email, proposito, cliente.ip()).ifPresent(enlace -> correos.send(proposito, enlace));
+        try {
+            db.authRequestLink(email, proposito, cliente.ip()).ifPresent(enlace -> correos.send(proposito, enlace));
+        } catch (DataAccessException ex) {
+            if (DbErrorCode.of(ex) == DbErrorCode.AP014) {
+                avisos.send("Se llenó el tope de enlaces de recuperación", """
+                        Durante las próximas horas nadie recibirá un enlace para restablecer o desbloquear su contraseña ni para \
+                        definir otro PIN; entrar con Google sigue funcionando. Si hoy no los pidió tanta gente, puede ser alguien \
+                        usando correos ajenos. El tope es el parámetro recovery_emails_per_day.""");
+            }
+            throw ex;
+        }
     }
 
     public void verifyEmail(String token, String clave) {

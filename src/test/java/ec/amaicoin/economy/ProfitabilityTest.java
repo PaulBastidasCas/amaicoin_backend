@@ -54,8 +54,8 @@ class ProfitabilityTest extends StoreTest {
         cambiar("wallet_pin_required", "false", "true").andExpect(status().isPreconditionRequired())
                 .andExpect(jsonPath("$.code").value("AP018"));
         cambiar(PUESTOS, "0", "3").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP016"));
-        cambiar("max_preorder_days", "8", "7").andExpect(status().isOk());
-        cambiar("max_preorder_days", "7", "8").andExpect(status().isOk());
+        cambiar("reward_expiry_days", "8", "7").andExpect(status().isOk());
+        cambiar("reward_expiry_days", "7", "8").andExpect(status().isOk());
     }
 
     /** 1.000 USD al 2 % son 18,18 TC, más 2,5 de los 5 referidos, que son dos premios cada uno, y 10 de los juegos: 30,68. */

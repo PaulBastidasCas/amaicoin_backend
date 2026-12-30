@@ -26,7 +26,10 @@ public abstract class StoreTest extends ApiTest {
     protected record Tienda(UUID escuela, UUID carrito, UUID turno, UUID producto, LocalDate dia, OffsetDateTime apertura) {
     }
 
-    /** Atiende mañana de 08:00 a 20:00. */
+    /**
+     * Atiende mañana de 08:00 a 20:00: así su turno todavía no empieza, a cualquier hora que se corran las pruebas. En producción no
+     * se pide para otro día (RN-08), y por eso aquí se abre esa puerta.
+     */
     protected static Tienda nuevaTienda(int existencias) throws SQLException {
         return nuevaTienda(existencias, 1, "08:00", "20:00");
     }
@@ -41,6 +44,9 @@ public abstract class StoreTest extends ApiTest {
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
             UUID admin = id(base, "SELECT id FROM users WHERE role = 'ADMIN'");
             texto(base, "SELECT set_config('app.user_id', ?::text, false)", admin);
+            if (dias > 0) {
+                texto(base, "UPDATE app_settings SET value = '7' WHERE key = 'max_preorder_days' RETURNING value");
+            }
             UUID escuela = id(base, "INSERT INTO locations (name) VALUES ('Escuela de prueba') RETURNING id");
             UUID carrito = id(base, "INSERT INTO carts (name) VALUES ('Carrito de prueba') RETURNING id");
             UUID turno = id(base, "INSERT INTO schedules (cart_id, location_id, slot_name, day_of_week, start_time, end_time)"
@@ -122,6 +128,11 @@ public abstract class StoreTest extends ApiTest {
         api.perform(con(vendedor, conJson(post("/api/vendor/cash-sessions"),
                 "{\"scheduleId\":\"" + tienda.turno() + "\",\"openingAmount\":0}"))).andExpect(status().isCreated());
         entregarConCodigo(vendedor, pedido, codigoDe(pedido)).andExpect(status().isOk());
+    }
+
+    /** Abre la caja de esa tienda, que debe atender hoy: desde ahí se sabe que el carrito atendió ese turno. */
+    protected static void abrirCaja(Tienda tienda) throws SQLException {
+        comoAdministrador("SELECT id::text FROM fn_open_cash_session(?, 0)", tienda.turno());
     }
 
     /** El código secreto que el cliente ve en su teléfono: sin él, un vendedor no entrega nada. */

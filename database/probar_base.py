@@ -28,6 +28,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -252,6 +253,25 @@ def parametro(clave, valor):
     antes = dueno("SELECT value FROM app_settings WHERE key = %s", clave)
     ADMIN.filas("UPDATE app_settings SET value = %s WHERE key = %s", str(valor), clave)
     return antes
+
+
+@contextmanager
+def con_parametros(**valores):
+    """Cambia esos parámetros mientras dura el bloque. Con el propietario, porque alguno está bloqueado."""
+    poner = lambda clave, valor: dueno("UPDATE app_settings SET value = %s WHERE key = %s RETURNING key", str(valor), clave)
+    antes = {clave: dueno("SELECT value FROM app_settings WHERE key = %s", clave) for clave in valores}
+    try:
+        for clave, valor in valores.items():
+            poner(clave, valor)
+        yield
+    finally:
+        for clave, valor in antes.items():
+            poner(clave, valor)
+
+
+def con_anticipacion(dias=7):
+    """Solo se pide para el mismo día (CP-213). Varios casos necesitan un turno que todavía no empieza, a cualquier hora que se corran."""
+    return con_parametros(max_preorder_days=dias)
 
 
 # ------------------------------------------------------------------------------------------------ instalación y permisos
@@ -536,7 +556,7 @@ def _():
 @seccion("Crear un pedido (CP-07, CP-08, CP-10, CP-11, CP-77, CP-84)")
 def _():
     tienda = Tienda(30)
-    ana = estudiante()
+    ana = con_compra(Tienda(2))
     rechaza("AP017", lambda: pedir(estudiante(casilla=False), tienda), "pedir sin marcar la casilla")
     rechaza("AP007", lambda: pedir(ana, tienda, lineas=[linea(tienda.producto, 1, "0.50")]), "otro precio")
     rechaza("AP007", lambda: pedir(ana, tienda, lineas=[{"product_id": str(tienda.producto)}]), "sin precio")
@@ -565,7 +585,7 @@ def _():
     for pago in ("CASH", "STORE_COIN"):
         rechaza("AP014", lambda: pedir(invitado, tienda, pago), f"un invitado con {pago}")
     rechaza("AP007", lambda: pedir(invitado, tienda, "DEUNA", clave="corta"), "un invitado con una clave corta")
-    rechaza("AP013", lambda: pedir(invitado, tienda, "DEUNA", 11), "un invitado pide 11")
+    rechaza("AP013", lambda: pedir(invitado, tienda, "DEUNA", 4), "un invitado pide 4")
 
     # 12 personas, 5 unidades, todas con alguna compra ya retirada: nadie más que el stock las frena.
     pequena = Tienda(5)
@@ -576,6 +596,12 @@ def _():
 
 @seccion("Stock apartado sin pagar")
 def _():
+    # Cómo se reparten los topes, con números grandes. Los que trae el sistema los prueba CP-217.
+    with con_parametros(new_account_max_units=10, guest_max_units=10):
+        topes_sin_pagar()
+
+
+def topes_sin_pagar():
     # El ataque que vaciaba un producto: tres pedidos con capturas inventadas desde una cuenta recién creada.
     antes = parametro("unproven_cap_from_buyers", 0)                      # como en un carrito que ya tiene clientes
     tienda = Tienda(50)
@@ -689,7 +715,7 @@ def _():
     tienda = Tienda(200)
     vende, ajeno = vendedor(tienda.carrito), vendedor(Tienda(1).carrito)
     ana = estudiante(monedas=0.000001)
-    pedido = pedir(ana, tienda, cantidad=4)
+    pedido = pedir(ana, tienda, cantidad=3)
     codigo = codigo_de(pedido)
     rechaza("AP012", lambda: entregar(tienda, pedido, vende), "cobrar sin caja")
     rechaza("AP010", lambda: ajeno.uno("SELECT fn_open_cash_session(%s, 0)", tienda.turno), "abrir la caja de otro carrito")
@@ -698,8 +724,8 @@ def _():
     rechaza("AP010", lambda: entregar(tienda, pedido, ajeno), "entregar lo de otro carrito")
     salidas = a_la_vez(6, lambda i, c: vende.uno("SELECT status::text FROM fn_dispatch_order(%s, %s)", pedido, codigo, con=c[COMUN]))
     igual((salidas.count("DELIVERED"), salidas.count("AP001")), (1, 5), "entregarlo 6 veces a la vez")
-    # 4,00 USD al 2 % y a 1,10 USD cada TC.
-    igual(round(saldo(ana), 6), round(0.000001 + 0.072727, 6), "monedas por la compra")
+    # 3,00 USD al 2 % y a 1,10 USD cada TC.
+    igual(round(saldo(ana), 6), round(0.000001 + 0.054545, 6), "monedas por la compra")
     igual(dueno("SELECT count(*) FROM coin_ledger WHERE order_id = %s", pedido), 1, "se acreditan una vez")
 
     # No retirar: la primera no pasa nada, la segunda suspende el efectivo, la tercera bloquea.
@@ -1674,9 +1700,9 @@ def _():
     validar(deuna)
     quedaba = saldo(ana)
     vencer(monedas, deuna)
-    igual((estado(monedas), estado(deuna)), ("ABANDONED", "VERIFIED"), "vencidos: TiendaCoin se cierra sola y la transferencia espera")
+    igual((motivo(monedas), estado(deuna)), ("CANCELLED NO_SERVICE", "VERIFIED"), "vencidos: TiendaCoin se cierra sola y la transferencia espera")
     ver(saldo(ana) > quedaba, "las monedas vuelven solas")
-    igual((faltas(ana), faltas(eva)), (0, 0), "sin falta")
+    igual((faltas(ana), faltas(eva)), (0, 0), "sin falta: ese carrito no abrió su caja")
     sin_retirar = "SELECT count(*) FROM vw_admin_unclaimed_orders WHERE order_id = %s"
     en_panel = "SELECT count(*) FROM vw_vendor_active_orders WHERE order_id = %s"
     cobra = vendedor(parados.carrito)
@@ -1709,7 +1735,8 @@ def _():
     otra = Tienda(10)
     dia = HOY + timedelta(days=1)
     turno = otra.franja(dia, inicio="10:00", fin="11:00")
-    pedido = pedir(estudiante(), otra, turno=turno, dia=dia)
+    with con_anticipacion():
+        pedido = pedir(estudiante(), otra, turno=turno, dia=dia)
     ADMIN.filas("UPDATE schedules SET end_time = '12:00' WHERE id = %s", turno)
     igual(
         dueno("SELECT to_char(pickup_until AT TIME ZONE 'America/Guayaquil', 'HH24:MI') FROM orders WHERE id = %s", pedido),
@@ -3477,8 +3504,7 @@ def _():
 
     # Qué día, a qué precio y cuánto.
     lejos = Tienda(10, dias=7)
-    igual(estado(pedir(ana, lejos)), "PENDING_CASH", "pedir para dentro de 7 días")
-    ana.uno("SELECT fn_cancel_order((SELECT id FROM orders WHERE user_id = %s AND status = 'PENDING_CASH'))", ana.id)
+    rechaza("AP007", lambda: pedir(ana, lejos), "pedir para dentro de 7 días")
     pedido = pedir(ana, tienda, lineas=[{"product_id": str(galleta), "unit_price": 0.70}])
     igual(dueno("SELECT quantity FROM order_items WHERE order_id = %s", pedido), 1, "sin cantidad es uno")
 
@@ -4085,7 +4111,8 @@ def _():
         dia.isoweekday(),
     )
     gente = [estudiante() for _ in range(8)]
-    hechos = [pedir(g, una) if i % 2 else pedir(g, una, turno=en_dos, dia=dia) for i, g in enumerate(gente)]
+    with con_anticipacion():
+        hechos = [pedir(g, una) if i % 2 else pedir(g, una, turno=en_dos, dia=dia) for i, g in enumerate(gente)]
     tardios = [estudiante() for _ in range(5)]
 
     def apagar(i, c):
@@ -4427,6 +4454,11 @@ def _():
 
 @seccion("Un pago nunca se queda sin rastro (CP-192)")
 def _():
+    with con_parametros(deuna_max_unpaid_holds=100):                     # la misma persona aparta muchas veces; el tope lo prueba CP-212
+        capturas_y_vencimientos()
+
+
+def capturas_y_vencimientos():
     tienda = Tienda(10)
     ana = con_compra(Tienda(2))
     pedido = apartar(ana, tienda, 2)
@@ -4482,17 +4514,6 @@ def _():
     enviar_captura(ana, enviado)
     rechaza("AP010", lambda: ana.uno("SELECT fn_cancel_order(%s)", enviado), "anular después de enviarla")
 
-    # Apartar y soltar sin parar: a la quinta vez espera, y puede pagar en efectivo.
-    leo, grande = con_compra(Tienda(2)), Tienda(100)
-    for _ in range(5):
-        suelto = apartar(leo, grande)
-        vencer_apartado(suelto)
-        TAREAS.filas(SOLTAR)
-    rechaza("AP003", lambda: apartar(leo, grande), "un sexto apartado sin pagar en una hora")
-    igual(estado(pedir(leo, grande)), "PENDING_CASH", "en efectivo sí")
-    sin_reglas("UPDATE orders SET created_at = created_at - interval '1 hour' WHERE user_id = %s", leo.id)
-    igual(estado(apartar(leo, grande)), "PENDING_VERIFICATION", "pasada la hora, otra vez")
-
     # La captura y el vencimiento a la vez: gane quien gane, el pago queda con su captura en algún lado.
     carrera = Tienda(100)
     for vuelta in range(12):
@@ -4515,7 +4536,8 @@ def _():
     ana = con_compra(Tienda(2))
     apartar(ana, tienda)
     igual(contar(), base, "un apartado sin captura no cuenta")
-    cerca, despues = apartar(ana, tienda), apartar(ana, lejos)
+    with con_parametros(max_preorder_days=7, deuna_max_unpaid_holds=10):
+        cerca, despues = apartar(ana, tienda), apartar(ana, lejos)
     enviar_captura(ana, cerca), enviar_captura(ana, despues)
     igual(contar(), base, "mientras se puedan cambiar, tampoco")
     ya_no_cambia(cerca, despues)
@@ -4552,7 +4574,7 @@ def _():
         con_compra(tienda)
         rechaza("AP013", lambda: pedir(estudiante(), tienda), "con el tercer cliente, el resto se guarda para ellos")
         igual(estado(pedir(clientes[1], tienda)), "PENDING_CASH", "que sí pueden pedir")
-        rechaza("AP013", lambda: pedir(estudiante(), Tienda(50), cantidad=11), "el tope de cada cuenta rige siempre")
+        rechaza("AP013", lambda: pedir(estudiante(), Tienda(50), cantidad=4), "el tope de cada cuenta rige siempre")
     finally:
         parametro("unproven_cap_from_buyers", antes)
 
@@ -4662,7 +4684,8 @@ def _():
 
     # Antes del turno, para otro día, si lo anula el personal o si nadie abrió la caja: no es culpa de nadie.
     manana = Tienda(20, dias=1)
-    futuro = pedir(ana, manana)
+    with con_anticipacion():
+        futuro = pedir(ana, manana)
     igual(dueno("SELECT o.free_cancel_until = (o.service_date + s.start_time) AT TIME ZONE fn_app_tz() FROM orders o JOIN schedules s ON s.id = o.schedule_id"
                 " WHERE o.id = %s", futuro), True, "antes del turno, hasta que empiece")
     anular(ana, futuro)
@@ -4685,7 +4708,8 @@ def _():
     igual((faltas(ana), faltas(monedas)), (0, 0), "nada de eso es una falta")
 
     # Si el turno cambia de hora, cambia el plazo. Y lo decide la base: el estudiante no lo puede tocar.
-    futuro = pedir(ana, manana)
+    with con_anticipacion():
+        futuro = pedir(ana, manana)
     ADMIN.filas("UPDATE schedules SET start_time = '05:00' WHERE id = %s", manana.turno)
     igual(dueno("SELECT (free_cancel_until AT TIME ZONE fn_app_tz())::time::text FROM orders WHERE id = %s", futuro), "05:00:00", "mover el turno mueve el plazo")
     rechaza(("AP002", "42501"), lambda: ana.filas("UPDATE orders SET free_cancel_until = now() + interval '1 day' WHERE id = %s", futuro), "alargar su plazo")
@@ -5158,6 +5182,227 @@ def _():
     invitado = Quien().fila("SELECT r.qr_token, d.status::text, d.items_summary, d.receipt_due_at IS NOT NULL FROM fn_create_order('DEUNA', %s::jsonb, %s, %s, %s) r"
                             " CROSS JOIN LATERAL fn_guest_order(r.qr_token) d", json.dumps([linea(tienda.producto, 3)]), uuid.uuid4().hex, tienda.turno, tienda.dia)
     igual((len(invitado[0]), invitado[1:]), (32, ("PENDING_VERIFICATION", "3x Agua", True)), "el de un invitado, también")
+
+
+@seccion("Nadie agota los correos de recuperación (CP-211)")
+def _():
+    # El ataque: pedir enlaces para restablecer la contraseña de muchas cuentas, sin ingresar. Agotaba los correos del día de todos.
+    pedir_enlace = lambda correo, para="PASSWORD_RESET", con=None: PUERTA.uno("SELECT token FROM fn_auth_request_link(%s, %s::auth_token_purpose_enum)", correo, para, con=con)
+    enviados = lambda: dueno("SELECT count(*) FROM auth_tokens WHERE purpose <> 'EMAIL_VERIFY' AND created_at > now() - interval '24 hours'")
+    igual([dueno("SELECT fn_setting_int(%s)", k) for k in ("registration_emails_per_day", "recovery_emails_per_day", "auth_token_max_per_day")], [200, 70, 5],
+          "entre registro y recuperación se envían 270 de los 300 correos del plan")
+    correos = [unico("ejemplo.com") for _ in range(6)]
+    for correo in correos:
+        registrar(correo)
+    con_clave = unico("ejemplo.com")
+    confirmar(registrar(con_clave)[1])
+    with con_parametros(recovery_emails_per_day=enviados() + 4):
+        igual([bool(pedir_enlace(c)) for c in correos[:4]], [True] * 4, "los primeros salen")
+        for correo in (correos[4], correos[0], unico()):                 # lo mismo, exista o no la cuenta: no revela nada
+            texto = rechaza("AP014", lambda: pedir_enlace(correo), "con el cupo lleno")
+            ver("Google" in texto, "el mensaje dice cómo entrar")
+        rechaza("AP014", lambda: pedir_enlace(con_clave, "ACCOUNT_UNLOCK"), "tampoco uno para desbloquear")
+        # Bloquear cuentas ajenas también enviaba un correo por cada una.
+        fallar = "SELECT locked, unlock_token IS NOT NULL FROM fn_auth_register_login_failure(%s)"
+        igual([PUERTA.fila(fallar, con_clave) for _ in range(3)][-1], (True, False), "la cuenta se bloquea igual, sin gastar un correo")
+        ver(registrar(unico())[1] is not None, "registrarse sigue funcionando: su cupo es otro")
+        ver(pedir_enlace(correos[5], "EMAIL_VERIFY") is not None, "y pedir otro enlace de confirmación")
+    with con_parametros(registration_emails_per_day=1):
+        ver(pedir_enlace(correos[5]) is not None, "con el registro lleno, recuperar la contraseña funciona")
+    # Una sola cuenta tampoco puede: 3 por hora y 5 al día.
+    una = unico("ejemplo.com")
+    registrar(una)
+    with con_parametros(recovery_emails_per_day=enviados() + 50):
+        primeros = [bool(pedir_enlace(una)) for _ in range(4)]
+        sin_reglas("UPDATE auth_tokens SET created_at = created_at - interval '2 hours' WHERE user_id = (SELECT id FROM users WHERE email = %s)", una)
+        igual((primeros, [bool(pedir_enlace(una)) for _ in range(3)]), ([True, True, True, False], [True, True, False]), "3 en una hora y 5 en un día")
+        sin_reglas("UPDATE auth_tokens SET created_at = created_at - interval '1 day' WHERE user_id = (SELECT id FROM users WHERE email = %s)", una)
+        ver(pedir_enlace(una) is not None, "al otro día, otra vez")
+
+
+@seccion("Apartar sin pagar, dos veces al día (CP-212)")
+def _():
+    # El ataque: encadenar apartados de 10 minutos dejaba un producto fuera de la venta todo el turno, sin pagar nada.
+    def soltar(cual):
+        vencer_apartado(cual)
+        TAREAS.filas(SOLTAR)
+
+    tienda = Tienda(100)
+    leo = con_compra(Tienda(2), monedas=3)
+    for _ in range(2):
+        soltar(apartar(leo, tienda))
+    ver("mañana" in rechaza("AP003", lambda: apartar(leo, tienda), "un tercer apartado sin pagar en el día"), "el mensaje dice hasta cuándo")
+    sin_reglas("UPDATE orders SET created_at = GREATEST(created_at - interval '2 hours', fn_local_midnight(fn_local_today())) WHERE user_id = %s", leo.id)
+    rechaza("AP003", lambda: apartar(leo, tienda), "dos horas después, el mismo día")
+    igual(faltas(leo), 0, "no cuenta como una falta")
+    igual((estado(pedir(leo, tienda)), estado(pedir(leo, tienda, "STORE_COIN"))), ("PENDING_CASH", "VERIFIED"), "en efectivo y con TiendaCoin, sí")
+    sin_reglas("UPDATE orders SET created_at = created_at - interval '1 day' WHERE user_id = %s", leo.id)
+    igual(estado(apartar(leo, tienda)), "PENDING_VERIFICATION", "al otro día, otra vez")
+
+    # Los que siguen esperando su captura también cuentan: si no, escalonándolos se ganaba otro turno.
+    ana = con_compra(Tienda(2))
+    primero, segundo = apartar(ana, tienda), apartar(ana, tienda)
+    ver("captura" in rechaza("AP003", lambda: apartar(ana, tienda), "un tercero con dos por pagar"), "le pide pagar lo que apartó")
+    enviar_captura(ana, primero)
+    igual(estado(apartar(ana, tienda)), "PENDING_VERIFICATION", "al enviar una captura puede apartar otro")
+    # Anularlo uno mismo es lo mismo que dejarlo vencer. Si lo anula el personal o llega la captura tarde, no cuenta.
+    eva, vende = con_compra(Tienda(2)), vendedor(tienda.carrito)
+    eva.uno("SELECT fn_cancel_order(%s)", apartar(eva, tienda))
+    vende.uno("SELECT fn_cancel_order(%s, 'OUT_OF_STOCK')", apartar(eva, tienda))
+    tarde = apartar(eva, tienda)
+    rechaza("AP003", lambda: apartar(eva, tienda), "uno anulado por ella y otro por pagar")
+    soltar(tarde)
+    rechaza("AP003", lambda: apartar(eva, tienda), "dos sin pagar")
+    enviar_captura(eva, tarde)
+    igual(estado(apartar(eva, tienda)), "PENDING_VERIFICATION", "pagó aunque tarde: ese ya no cuenta")
+    ocho = con_compra(Tienda(2))
+    salidas = a_la_vez(8, lambda i, c: apartar(ocho, tienda, con=c[COMUN]))
+    igual((sum(not isinstance(s, str) for s in salidas), salidas.count("AP003")), (2, 6), "ocho a la vez")
+
+
+@seccion("Se pide solo para el mismo día (CP-213)")
+def _():
+    # Un pedido para la otra semana dejaba sin vender lo que hoy está en el carrito.
+    manana = Tienda(10, dias=1)
+    ana = con_compra(Tienda(2), monedas=5)
+    for quien, pago in ((ana, "CASH"), (ana, "DEUNA"), (ana, "STORE_COIN"), (Quien(), "DEUNA")):
+        ver("hoy" in rechaza("AP007", lambda: pedir(quien, manana, pago), f"para mañana con {pago}"), "el mensaje lo explica")
+    igual(manana.stock(), 10, "el stock queda para quien compra hoy")
+    texto = rechaza("AP010", lambda: ADMIN.filas("UPDATE app_settings SET value = '7' WHERE key = 'max_preorder_days'"), "el administrador lo cambia desde el panel")
+    ver("migración" in texto, "está bloqueado")
+    # Más tarde, el mismo día, sí: también horas antes de que empiece el turno.
+    hoy = Tienda(10)
+    if dueno("SELECT fn_local_now()::time < '23:50'"):
+        tarde = hoy.franja(HOY, ADMIN.uno("INSERT INTO carts (name) VALUES ('Tarde') RETURNING id"), inicio="23:55")
+        ADMIN.uno("INSERT INTO cart_inventory (cart_id, product_id, min_stock) SELECT cart_id, %s, 0 FROM schedules WHERE id = %s RETURNING id", hoy.producto, tarde)
+        ADMIN.uno("SELECT fn_inventory_adjust((SELECT cart_id FROM schedules WHERE id = %s), %s, 5, 'RESTOCK', 'Prueba')", tarde, hoy.producto)
+        igual(estado(pedir(ana, hoy, turno=tarde)), "PENDING_CASH", "horas antes del turno")
+    # Lo que pasa a otro día es el retiro de lo ya pagado: si el siguiente es feriado, al que sigue.
+    escuela = ADMIN.uno("INSERT INTO locations (name) VALUES ('Feriado') RETURNING id")
+    carrito = ADMIN.uno("INSERT INTO carts (name) VALUES ('Carrito') RETURNING id")
+    jueves = HOY + timedelta(days=(3 - HOY.weekday()) % 7 + 7)
+    turnos = [ADMIN.uno("INSERT INTO schedules (cart_id, location_id, slot_name, day_of_week, start_time, end_time)"
+                        " VALUES (%s, %s, 'Salida', %s, '17:30', '18:30') RETURNING id", carrito, escuela, dia) for dia in range(1, 6)]
+    hasta = lambda como: dueno("SELECT (fn_pickup_until(%s, %s, %s::order_status_enum) AT TIME ZONE fn_app_tz())::date", turnos[3], jueves, como)
+    igual(hasta("VERIFIED"), jueves + timedelta(days=1), "pagado el jueves: hasta el viernes")
+    ADMIN.uno("INSERT INTO service_exceptions (service_day, location_id, reason) VALUES (%s, %s, 'Feriado') RETURNING id", jueves + timedelta(days=1), escuela)
+    igual((hasta("VERIFIED"), hasta("PENDING_CASH")), (jueves + timedelta(days=4), jueves), "con feriado el viernes: hasta el lunes, y en efectivo solo ese jueves")
+
+
+@seccion("TiendaCoin con el turno empezado (CP-214)")
+def _():
+    anular = lambda quien, cual: quien.uno("SELECT status::text FROM fn_cancel_order(%s)", cual)
+    empezo = lambda *cuales: sin_reglas("UPDATE orders SET free_cancel_until = now() - interval '1 second' WHERE id = ANY (%s)", list(cuales))
+    tienda = Tienda(50)
+    tienda.caja()
+    ana = estudiante(monedas=10)
+    recien = pedir(ana, tienda, "STORE_COIN")
+    igual(ana.uno("SELECT DISTINCT free_cancel_until > now() FROM fn_order_detail(%s)", recien), True, "ve hasta cuándo puede anular")
+    igual((anular(ana, recien), saldo(ana)), ("CANCELLED", 10.0), "en los 2 primeros minutos anula y recupera sus monedas")
+    guardado = pedir(ana, tienda, "STORE_COIN", 3)
+    empezo(guardado)
+    stock, monedas = tienda.stock(), saldo(ana)
+    ver("se te guarda" in rechaza("AP012", lambda: anular(ana, guardado), "anular con el turno empezado"), "el mensaje dice qué pasa")
+    igual((estado(guardado), tienda.stock(), saldo(ana)), ("VERIFIED", stock, monedas), "no cambia nada")
+    igual(entregar(tienda, guardado, vendedor(tienda.carrito)), "DELIVERED", "y lo retira")
+    # El personal sí puede, y si el carrito no atendió, él también: nadie recibe una falta.
+    otro = pedir(ana, tienda, "STORE_COIN")
+    empezo(otro)
+    ADMIN.uno("SELECT fn_cancel_order(%s, 'ADMIN')", otro)
+    cerrada = Tienda(5)
+    sin_atender = pedir(ana, cerrada, "STORE_COIN")
+    empezo(sin_atender)
+    igual((anular(ana, sin_atender), faltas(ana), saldo(ana)), ("CANCELLED", 0, monedas), "si nadie abrió la caja, puede anular")
+
+
+@seccion("TiendaCoin sin retirar es una falta (CP-215)")
+def _():
+    # Apartar con monedas y no ir no costaba nada: el producto quedaba guardado hasta dos días y las monedas volvían.
+    tienda = Tienda(50)
+    tienda.caja()
+    ana = estudiante(monedas=10)
+    for falta in (1, 2, 3):
+        olvidado = pedir(ana, tienda, "STORE_COIN")
+        vencer(olvidado)
+        igual((estado(olvidado), faltas(ana), saldo(ana)), ("ABANDONED", falta, 10.0), f"la número {falta}: vuelven sus monedas y cuenta")
+        vencer(olvidado)
+        igual((faltas(ana), saldo(ana)), (falta, 10.0), "repetir la tarea no la cuenta otra vez")
+        if falta == 2:
+            rechaza("AP003", lambda: pedir(ana, tienda), "a la segunda, sin efectivo")
+    igual(dueno("SELECT is_blocked FROM users WHERE id = %s", ana.id), True, "a la tercera, la cuenta se bloquea")
+    ADMIN.uno("SELECT id FROM fn_unblock_user(%s)", ana.id)
+    igual(faltas(ana), 0, "desbloquear también borra estas")
+    # Las del efectivo y las de TiendaCoin se suman.
+    eva = estudiante(monedas=5)
+    vencer(pedir(eva, tienda))
+    vencer(pedir(eva, tienda, "STORE_COIN"))
+    igual(faltas(eva), 2, "una de cada una son dos")
+    # No es su culpa si el último día no abrió ningún carrito de la escuela, ni si lo anula el personal, ni si pagó por DeUna.
+    leo, cerrada = estudiante(monedas=5), Tienda(5)
+    solo = pedir(leo, cerrada, "STORE_COIN")
+    vencer(solo)
+    igual((motivo(solo), faltas(leo), saldo(leo)), ("CANCELLED NO_SERVICE", 0, 5.0), "sin atención: vuelven sus monedas, sin falta")
+    segundo = cerrada.franja(cerrada.dia, ADMIN.uno("INSERT INTO carts (name) VALUES ('Otro') RETURNING id"))
+    ADMIN.uno("SELECT id FROM fn_open_cash_session(%s, 0)", segundo)
+    con_otro = pedir(leo, cerrada, "STORE_COIN")
+    vencer(con_otro)
+    igual((estado(con_otro), faltas(leo)), ("ABANDONED", 1), "si atendió otro carrito de esa escuela, podía retirarlo ahí")
+    pagado = pedir(leo, tienda, "DEUNA")
+    validar(pagado)
+    vencer(pagado)
+    igual((estado(pagado), faltas(leo)), ("VERIFIED", 1), "lo pagado por DeUna lo resuelve el administrador, sin falta")
+
+
+@seccion("Quitar productos con el turno empezado (CP-216)")
+def _():
+    # Apartar 3, quitar 2 a última hora y retirar 1 era anular tarde sin la falta.
+    tienda = Tienda(50)
+    jugo, tarde = tienda.nuevo_producto(20, nombre="Jugo"), "UPDATE orders SET free_cancel_until = now() - interval '1 second' WHERE id = %s"
+    ana = con_compra(tienda)
+    pedido = pedir(ana, tienda, lineas=[linea(tienda.producto, 3), linea(jugo)])
+    quitar = lambda producto, cual=pedido: ana.uno(
+        "SELECT status::text FROM fn_remove_order_item((SELECT id FROM order_items WHERE order_id = %s AND product_id = %s))", cual, producto)
+    agregar = lambda *que: ana.uno("SELECT status::text FROM fn_add_order_item(%s, %s::jsonb)", pedido, json.dumps(linea(*que)))
+    igual(quitar(jugo), "PENDING_CASH", "en los 2 primeros minutos sí")
+    agregar(jugo)
+    sin_reglas("UPDATE order_items SET created_at = now() - interval '10 minutes' WHERE order_id = %s", pedido)
+    sin_reglas(tarde, pedido)
+    habia = tienda.stock()
+    rechaza("AP012", lambda: quitar(tienda.producto), "quitar con el turno empezado")
+    igual((tienda.stock(), float(dueno("SELECT total_amount FROM orders WHERE id = %s", pedido))), (habia, 4.0), "no cambia nada")
+    galleta = tienda.nuevo_producto(20, nombre="Galleta")
+    igual(agregar(galleta), "PENDING_CASH", "agregar sí puede")
+    igual(quitar(galleta), "PENDING_CASH", "y arrepentirse de eso durante 2 minutos")
+    entregar(tienda, pedido)
+    # Sin nadie en el carrito, o si es algo digital que nadie guardó, no le quita nada a nadie.
+    cerrada = Tienda(5)
+    otro_jugo = cerrada.nuevo_producto(5, nombre="Jugo")
+    libre = pedir(ana, cerrada, lineas=[linea(cerrada.producto), linea(otro_jugo)])
+    sin_reglas("UPDATE order_items SET created_at = now() - interval '10 minutes' WHERE order_id = %s", libre)
+    sin_reglas(tarde, libre)
+    igual(quitar(otro_jugo, libre), "PENDING_CASH", "si nadie abrió la caja, puede")
+    ana.uno("SELECT fn_cancel_order(%s)", libre)
+    prenda = digital("Gorra", "AVATAR_ITEM", avatar_slot="HAT", avatar_asset_key="gorra_" + uuid.uuid4().hex[:8])
+    mixto = pedir(ana, tienda, lineas=[linea(tienda.producto), linea(prenda)])
+    sin_reglas("UPDATE order_items SET created_at = now() - interval '10 minutes' WHERE order_id = %s", mixto)
+    sin_reglas(tarde, mixto)
+    igual(quitar(prenda, mixto), "PENDING_CASH", "una prenda, sí")
+
+
+@seccion("Cuántas unidades aparta quien es nuevo (CP-217)")
+def _():
+    # Tres cuentas recién creadas dejaban sin vender las 10 unidades de un producto.
+    igual([dueno("SELECT fn_setting_int(%s)", k) for k in ("new_account_max_units", "guest_max_units")], [3, 3], "3 cada una")
+    tienda = Tienda(10)
+    ana = estudiante()
+    igual(ana.uno("SELECT units FROM fn_reservable_units(%s) WHERE product_id = %s", tienda.carrito, tienda.producto), 3, "el catálogo lo dice")
+    ver("primera compra" in rechaza("AP013", lambda: pedir(ana, tienda, cantidad=4), "4 unidades"), "y el mensaje explica por qué")
+    pedir(ana, tienda, cantidad=3)
+    pedir(estudiante(), tienda, "DEUNA", 3)
+    pedir(estudiante(), tienda, cantidad=3)
+    igual(tienda.stock(), 1, "tres cuentas nuevas ya no vacían las 10")
+    rechaza("AP013", lambda: pedir(Quien(), Tienda(50), "DEUNA", 4), "un invitado, 4 unidades")
+    igual(estado(pedir(con_compra(Tienda(2)), Tienda(50), cantidad=10)), "PENDING_CASH", "quien ya retiró una compra pide más")
 
 
 @seccion("Al final, todo cuadra (CP-31, CP-62)")

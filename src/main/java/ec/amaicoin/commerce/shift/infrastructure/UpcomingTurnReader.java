@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** Los turnos de una escuela dentro del plazo de pre-orden. Las fechas las calcula la base, en hora de Ecuador. */
+/** Los turnos de una escuela para los que todavía se puede pedir: los de hoy (RN-08). Las fechas las calcula la base, en hora de Ecuador. */
 @Component
 public class UpcomingTurnReader {
 

@@ -35,6 +35,7 @@ TOPES = {
     "max_open_cash_orders": "20",
     "student_max_units": "1500",
     "new_account_max_units": "1500",
+    "deuna_max_unpaid_holds": "100",
     "unproven_stock_pct": "100",
     "person_stock_pct": "100",
     "wallet_pin_threshold_tc": "1000",
@@ -252,7 +253,7 @@ INVARIANTES = {
     "estudiantes sin personaje o con dos": "SELECT count(*) FROM users u WHERE role = 'STUDENT' AND anonymized_at IS NULL AND (SELECT count(*) FROM user_avatar_equipped e WHERE e.user_id = u.id AND e.slot = 'CHARACTER') <> 1",
     "canjes que no coinciden con su código": "SELECT count(*) FROM physical_codes c WHERE redemptions_count <> (SELECT count(*) FROM code_redemptions r WHERE r.code_id = c.id)",
     "faltas que no se contaron": "SELECT count(*) FROM users u WHERE anonymized_at IS NULL AND abandoned_orders_count <> (SELECT count(*) FROM orders o WHERE o.user_id = u.id"
-    " AND o.payment_method = 'CASH' AND o.total_amount > 0 AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL))",
+    " AND o.payment_method IN ('CASH', 'STORE_COIN') AND (o.total_amount > 0 OR o.total_coins > 0) AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL))",
     "un cambio de captura sin cerrar": "SELECT count(*) FROM orders WHERE discarded_receipt_url IS NOT NULL AND receipt_retry_until IS NOT NULL",
     "efectivo por cobrar en una caja cerrada": "SELECT count(*) FROM orders o JOIN cash_sessions c ON c.schedule_id = o.schedule_id AND c.service_date = o.service_date WHERE c.closed_at IS NOT NULL AND o.status = 'PENDING_CASH' AND o.total_amount > 0",
 }

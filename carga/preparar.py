@@ -46,7 +46,7 @@ LOTE = 200
 PRODUCTOS = 10
 STOCK = 1_000_000
 TOPES = ("max_open_orders_per_user", "20"), ("max_open_cash_orders", "20"), ("student_max_units", "1500"), ("new_account_max_units", "1500"), \
-        ("unproven_stock_pct", "100"), ("person_stock_pct", "100"), ("wallet_pin_threshold_tc", "1000")
+        ("deuna_max_unpaid_holds", "100"), ("unproven_stock_pct", "100"), ("person_stock_pct", "100"), ("wallet_pin_threshold_tc", "1000")
 
 CREAR_CUENTAS = """
 DO $$

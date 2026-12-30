@@ -34,14 +34,20 @@
 --      comprarlos crea una cuenta.
 --    · Con cuenta: efectivo, transferencia DeUna o TiendaCoin.
 --    · Transferir va en dos pasos: primero se aparta el pedido (10 minutos) y después se transfiere y se envía la
---      captura. La que llega tarde no revive el pedido, pero deja la devolución por revisar.
+--      captura. La que llega tarde no revive el pedido, pero deja la devolución por revisar. Quien en un día aparta dos
+--      y no los paga, no paga por transferencia hasta el siguiente.
 --    · Nadie vacía un producto: hay topes para quien no ha pagado, para las cuentas nuevas y los invitados, y una
 --      persona lleva hasta el 60 % de lo que queda (sección 9.5.1).
 --    · Lo pagado y no retirado se guarda hasta el último turno del siguiente día de clases y se
 --      entrega en cualquier carrito de esa escuela. Después lo resuelve un administrador.
+--    · Se pide solo para el mismo día, con cualquier medio de pago: el stock es uno por carrito, y un pedido para
+--      otro día dejaría sin vender lo de hoy. Lo que pasa a otro día es solo el retiro de lo ya pagado.
 --    · Lo no pagado (efectivo) se libera 5 minutos después del turno y se penaliza:
 --      1 aviso, 2 suspende el efectivo 30 días, 3 bloquea la cuenta. Vencido el plazo, ni el
---      estudiante ni el vendedor lo anulan: así nadie esquiva la falta. Anularlo con el turno empezado también cuenta.
+--      estudiante ni el vendedor lo anulan: así nadie esquiva la falta. Anularlo con el turno empezado también cuenta,
+--      y ya no se le quitan productos.
+--    · Lo pagado con TC no lo anula el estudiante con el turno empezado: se le guarda. Si no lo retira en todo su
+--      plazo, las monedas vuelven y cuenta como una falta.
 --    · El premio por referido lo activa solo la primera compra con dinero del invitado.
 --    · Un solo orden de bloqueo para todo (sección 8.6): sin interbloqueos.
 --    · Cada turno abre y cierra su caja; sin caja abierta no se cobra en efectivo. Si nadie la
@@ -55,7 +61,7 @@
 --      sí pagó reclama durante 30 días y el ADMIN vuelve a revisar la captura ya subida: si el dinero
 --      está, se le devuelve, deja de contar y la suspensión se levanta sola.
 --    · Parámetros bloqueados (solo los cambia una migración del propietario):
---      el valor del TC y la venta de giros, que nace apagada: la suerte no se compra.
+--      el valor del TC, los días de anticipación (ninguno) y la venta de giros, que nace apagada: la suerte no se compra.
 --    · La ruleta nunca entrega TC, ni promete más premios físicos de los que hay en stock.
 --    · Personajes (espacio CHARACTER): al registrarse a cada estudiante le toca uno de los iniciales,
 --      perro o gato, al azar. El primer cambio es gratis y los siguientes cuestan TC. Los personajes
@@ -1308,8 +1314,9 @@ BEGIN
 END $$;
 
 -- Emite un token y devuelve el valor en claro UNA vez (el backend lo envía por
--- correo). Devuelve NULL si se superó auth_token_max_per_hour (evita usar el
--- sistema para bombardear un correo).
+-- correo). Devuelve NULL si esa cuenta llegó a su tope por hora o por día (auth_token_max_per_hour y
+-- auth_token_max_per_day: evita usar el sistema para bombardear un correo) o si se acabaron los correos de
+-- recuperación de hoy.
 CREATE FUNCTION fn_auth_issue_token(p_user_id uuid, p_purpose auth_token_purpose_enum, p_ip inet DEFAULT NULL)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -1318,7 +1325,11 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('auth:' || p_user_id, 0));
     IF (SELECT count(*) FROM auth_tokens
          WHERE user_id = p_user_id AND purpose = p_purpose AND created_at > now() - interval '1 hour')
-       >= fn_setting_int('auth_token_max_per_hour') THEN
+       >= fn_setting_int('auth_token_max_per_hour')
+       OR (SELECT count(*) FROM auth_tokens
+            WHERE user_id = p_user_id AND purpose = p_purpose AND created_at > now() - interval '24 hours')
+       >= fn_setting_int('auth_token_max_per_day')
+       OR (p_purpose <> 'EMAIL_VERIFY' AND fn_recovery_emails_left() <= 0) THEN
         RETURN NULL;
     END IF;
     UPDATE auth_tokens SET revoked_at = now()
@@ -1509,6 +1520,16 @@ BEGIN
          - (SELECT count(*)::int FROM auth_tokens WHERE purpose = 'EMAIL_VERIFY' AND created_at > now() - interval '24 hours');
 END $$;
 
+-- Lo mismo para los demás enlaces: restablecer la contraseña, desbloquearla o definir otro PIN. Tienen su propio cupo porque
+-- cualquiera los pide para cualquier correo, sin ingresar: sin él, unas decenas de cuentas agotaban los correos de todos, también
+-- los avisos a los administradores. Registro y recuperación no se quitan cupo entre sí. INTERNA.
+CREATE FUNCTION fn_recovery_emails_left() RETURNS int
+LANGUAGE plpgsql STABLE SECURITY DEFINER AS $$
+BEGIN
+    RETURN fn_setting_int('recovery_emails_per_day')
+         - (SELECT count(*)::int FROM auth_tokens WHERE purpose <> 'EMAIL_VERIFY' AND created_at > now() - interval '24 hours');
+END $$;
+
 -- Guarda una contraseña nueva: sin fallos ni bloqueos. Un ADMIN no tiene contraseña. INTERNA.
 CREATE FUNCTION fn_auth_store_password(p_user_id uuid, p_hash text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -1659,14 +1680,18 @@ END $$;
 
 -- Pide un enlace por correo: verificar el correo, desbloquear la contraseña,
 -- restablecerla o definir un PIN nuevo. Devuelve el token para enviarlo, o NULL si
--- no corresponde (sin cuenta, nada que verificar o desbloquear, un ADMIN o tope por hora):
--- el backend responde lo mismo en todos los casos.
+-- no corresponde (sin cuenta, nada que verificar o desbloquear, un ADMIN o el tope de esa cuenta):
+-- el backend responde lo mismo en todos los casos. Si se acabaron los de hoy, lo dice antes de mirar si la cuenta existe.
 CREATE FUNCTION fn_auth_request_link(p_email text, p_purpose auth_token_purpose_enum, p_ip inet DEFAULT NULL)
 RETURNS TABLE (user_id uuid, token text)
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 #variable_conflict use_column
 DECLARE u users%ROWTYPE; c user_credentials%ROWTYPE;
 BEGIN
+    IF p_purpose <> 'EMAIL_VERIFY' AND fn_recovery_emails_left() <= 0 THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP014',
+            MESSAGE = 'Hoy ya se enviaron muchos enlaces: entra con Google o vuelve a intentarlo mañana';
+    END IF;
     SELECT * INTO u FROM users WHERE id = fn_find_account(p_email);
     IF NOT FOUND OR NOT u.is_active OR u.anonymized_at IS NOT NULL THEN
         RETURN QUERY SELECT NULL::uuid, NULL::text; RETURN;
@@ -2545,7 +2570,7 @@ CREATE TABLE orders (
 COMMENT ON COLUMN orders.receipt_due_at IS 'DeUna: hasta cuándo se aparta el pedido mientras llega la captura. Vacío si nació con ella';
 COMMENT ON COLUMN orders.receipt_sent_at IS 'DeUna: cuándo llegó la captura. Después de cancelled_at: el apartado ya había vencido y hay que devolver el dinero';
 COMMENT ON COLUMN orders.claimed_reference IS 'DeUna: número de transacción que escribió el cliente. El comprobado por el ADMIN es deuna_reference';
-COMMENT ON COLUMN orders.free_cancel_until IS 'Efectivo: hasta cuándo se anula sin falta. El inicio del turno, o cancel_grace_minutes después de pedir si ya había empezado';
+COMMENT ON COLUMN orders.free_cancel_until IS 'Efectivo: hasta cuándo se anula sin falta. TiendaCoin: hasta cuándo lo anula el estudiante. El inicio del turno, o cancel_grace_minutes después de pedir si ya había empezado';
 COMMENT ON COLUMN orders.late_cancelled_at IS 'Efectivo: cuándo lo anuló el estudiante, si el turno ya había empezado. Cuenta como un pedido no retirado';
 COMMENT ON COLUMN orders.receipt_retry_until IS 'DeUna: hasta cuándo el cliente puede cambiar su captura. Vacío si ya la cambió. Mientras no pase, el ADMIN no la ve';
 COMMENT ON COLUMN orders.discarded_receipt_url IS 'DeUna: la captura que se cambió, hasta que Cloudinary confirme que la borró';
@@ -3837,13 +3862,22 @@ BEGIN
     RETURN (SELECT price FROM products WHERE id = p_product_id);
 END $$;
 
--- Faltas que todavía cuentan para la penalización: un pedido en efectivo no retirado, o anulado con el turno ya empezado.
+-- ¿El carrito de ese turno atendió ese día? Atender es abrir la caja. INTERNA.
+CREATE FUNCTION fn_turn_was_served(p_schedule_id uuid, p_day date) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM cash_sessions WHERE schedule_id = p_schedule_id AND service_date = p_day);
+END $$;
+
+-- Faltas que todavía cuentan para la penalización: un pedido en efectivo no retirado o anulado con el turno ya empezado, o uno pagado
+-- con TiendaCoin que no se retiró en todo su plazo.
 CREATE FUNCTION fn_missed_pickups(p_user_id uuid) RETURNS int
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
     RETURN (
     SELECT count(*)::int FROM orders o JOIN users u ON u.id = o.user_id
-     WHERE o.user_id = p_user_id AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL) AND o.payment_method = 'CASH' AND o.total_amount > 0
+     WHERE o.user_id = p_user_id AND (o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL) AND o.payment_method IN ('CASH', 'STORE_COIN')
+       AND (o.total_amount > 0 OR o.total_coins > 0)
        AND o.service_date >= fn_local_today() - fn_setting_int('abandon_lookback_days')
        AND (u.unblocked_at IS NULL OR COALESCE(o.abandoned_at, o.late_cancelled_at) > u.unblocked_at));
 END $$;
@@ -3869,7 +3903,7 @@ BEGIN
     SELECT cash_suspended_until INTO v_until FROM users WHERE id = p_user_id;
     IF v_until > now() THEN
         RAISE EXCEPTION USING ERRCODE = 'AP003',
-            MESSAGE = format('No retiraste pedidos en efectivo: hasta el %s paga con DeUna o %s',
+            MESSAGE = format('No retiraste tus pedidos: hasta el %s paga con DeUna o %s',
                              to_char(v_until AT TIME ZONE fn_app_tz(), 'DD/MM/YYYY'), fn_coin_name());
     END IF;
     IF (SELECT count(*) FROM orders
@@ -3981,7 +4015,8 @@ BEGIN
         END IF;
         IF NEW.service_date < fn_local_today()
            OR NEW.service_date > fn_local_today() + fn_setting_int('max_preorder_days') THEN
-            RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Fecha de retiro fuera del rango permitido';
+            RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = CASE WHEN fn_setting_int('max_preorder_days') = 0
+                THEN 'Los pedidos son solo para hoy: elige un turno de hoy' ELSE 'Fecha de retiro fuera del rango permitido' END;
         END IF;
         IF ((NEW.service_date + v_s.end_time) AT TIME ZONE fn_app_tz()) <= now() THEN
             RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Ese turno ya terminó';
@@ -4011,18 +4046,33 @@ END $$;
 --       producto. Va después de trg_10, que toma la cuenta: dos pedidos a la vez no pasan juntos el límite.
 CREATE FUNCTION fn_orders_receipt_hold() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    v_max     int := fn_setting_int('deuna_max_unpaid_holds');
+    v_lost    int;                                       -- los que hoy soltó sin pagar
+    v_waiting int;                                       -- los que todavía esperan su captura
 BEGIN
     IF NEW.receipt_sha256 IS NOT NULL THEN
         NEW.receipt_due_at  := NULL;
         NEW.receipt_sent_at := now();
         RETURN NEW;
     END IF;
-    -- Apartar no cuesta nada: quien lo repite sin pagar espera. A los invitados los limita Java por IP, y a todos, los cupos.
-    IF NEW.user_id IS NOT NULL AND (SELECT count(*) FROM orders o
-                                     WHERE o.user_id = NEW.user_id AND o.created_at > now() - interval '1 hour' AND o.payment_method = 'DEUNA'
-                                       AND o.status = 'CANCELLED' AND o.receipt_sha256 IS NULL) >= fn_setting_int('deuna_max_unpaid_holds') THEN
-        RAISE EXCEPTION USING ERRCODE = 'AP003',
-            MESSAGE = 'Apartaste varios pedidos seguidos sin pagarlos: espera un rato, o paga en efectivo';
+    -- Apartar no cuesta nada: quien lo repetía sin pagar dejaba un producto fuera de la venta todo el turno. Por eso se cuenta por
+    -- día, y cuentan también los que siguen esperando su captura. No cuenta el que anuló el personal ni el de un turno que no atendió.
+    -- A los invitados los limita Java por IP, y a todos, los cupos.
+    IF NEW.user_id IS NOT NULL THEN
+        SELECT count(*) FILTER (WHERE o.status = 'CANCELLED' AND (o.cancel_reason = 'NOT_PAID' OR o.cancelled_by = o.user_id)),
+               count(*) FILTER (WHERE o.status = 'PENDING_VERIFICATION')
+          INTO v_lost, v_waiting
+          FROM orders o
+         WHERE o.user_id = NEW.user_id AND o.created_at >= fn_local_midnight(fn_local_today())
+           AND o.payment_method = 'DEUNA' AND o.receipt_sha256 IS NULL;
+        IF v_lost >= v_max THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP003',
+                MESSAGE = format('Hoy apartaste %s pedidos por transferencia y no los pagaste: hasta mañana paga en efectivo o con %s', v_lost, fn_coin_name());
+        ELSIF v_lost + v_waiting >= v_max THEN
+            RAISE EXCEPTION USING ERRCODE = 'AP003',
+                MESSAGE = 'Envía la captura de lo que ya apartaste antes de apartar otro pedido por transferencia';
+        END IF;
     END IF;
     NEW.receipt_due_at  := now() + make_interval(mins => fn_setting_int('deuna_hold_minutes'));
     NEW.receipt_sent_at := NULL;
@@ -4211,7 +4261,7 @@ BEGIN
         NEW.cancelled_at := now();
         -- Con el turno empezado cuenta como no retirarlo, salvo que el carrito no haya atendido o no hubiera nada guardado.
         IF OLD.payment_method = 'CASH' AND NEW.total_amount > 0 AND NEW.cancelled_by = NEW.user_id AND now() > OLD.free_cancel_until
-            AND EXISTS (SELECT 1 FROM cash_sessions cs WHERE cs.schedule_id = NEW.schedule_id AND cs.service_date = NEW.service_date)
+            AND fn_turn_was_served(NEW.schedule_id, NEW.service_date)
             AND EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
                          WHERE oi.order_id = NEW.id AND (p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL)) THEN
             NEW.late_cancelled_at := NEW.cancelled_at;
@@ -4234,156 +4284,203 @@ BEGIN
     RETURN NEW;
 END $$;
 
--- 9.3 Efectos: historial, débito de TC, premios, puntos, fragmentos, stock y penalización.
---     SECURITY DEFINER: es la única vía (junto con la API monetaria) que escribe
---     coin_ledger; la aplicación no tiene INSERT sobre esa tabla.
+-- 9.3 Efectos de un cambio de estado. El trigger solo dice en qué orden; lo que hace cada módulo está en su propia función, todas
+--     INTERNAS y en la misma transacción: o se aplica todo o nada.
+--       commerce:      fn_order_log_status, fn_order_release
+--       security:      fn_order_count_missed (las faltas son de la cuenta)
+--       gamification:  fn_order_claim_rewards, fn_order_grant_play
+--       economy:       fn_order_grant_coins, fn_order_track_pass
+--       avatar y lo digital de los demás: fn_order_deliver_digital
+--     El trigger es SECURITY DEFINER: es la única vía (junto con la API monetaria) que escribe coin_ledger; la aplicación no tiene
+--     INSERT sobre esa tabla.
+
+-- Historial. El pedido digital validado registra los dos pasos.
+CREATE FUNCTION fn_order_log_status(o orders, p_from order_status_enum) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_from IS NULL THEN
+        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
+        VALUES (o.id, NULL, o.status, COALESCE(fn_app_user_id(), o.user_id));
+    ELSIF p_from = 'PENDING_VERIFICATION' AND o.status = 'DELIVERED' THEN
+        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
+        VALUES (o.id, p_from, 'VERIFIED', o.validated_by),
+               (o.id, 'VERIFIED', 'DELIVERED', o.dispatched_by);
+    ELSE
+        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
+        VALUES (o.id, p_from, o.status,
+                COALESCE(fn_app_user_id(),
+                         CASE o.status WHEN 'VERIFIED'  THEN o.validated_by
+                                       WHEN 'DELIVERED' THEN o.dispatched_by
+                                       WHEN 'CANCELLED' THEN o.cancelled_by END));
+    END IF;
+END $$;
+
+-- Un pedido que no se entregó suelta su stock y sus premios.
+CREATE FUNCTION fn_order_release(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO inventory_movements (cart_id, product_id, delta, reason, order_id)
+    SELECT o.cart_id, oi.product_id, SUM(oi.quantity), 'ORDER_RELEASED', o.id
+      FROM order_items oi JOIN products p ON p.id = oi.product_id
+     WHERE oi.order_id = o.id AND p.type = 'PHYSICAL'
+     GROUP BY oi.product_id ORDER BY oi.product_id;           -- siempre en el mismo orden: sin interbloqueos
+
+    UPDATE user_rewards
+       SET status = CASE WHEN expires_at IS NOT NULL AND expires_at <= now()
+                         THEN 'EXPIRED'::reward_status_enum ELSE 'AVAILABLE'::reward_status_enum END,
+           claimed_order_id = NULL
+     WHERE claimed_order_id = o.id AND status = 'RESERVED';
+END $$;
+
+-- Penalización gradual por no retirar un pedido en efectivo o con TiendaCoin, o por anular tarde uno en efectivo. Lo pagado por DeUna
+-- no penaliza: ese dinero ya llegó.
+CREATE FUNCTION fn_order_count_missed(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_recent int;
+BEGIN
+    IF NOT ((o.status = 'ABANDONED' OR o.late_cancelled_at IS NOT NULL) AND o.payment_method IN ('CASH', 'STORE_COIN')
+            AND (o.total_amount > 0 OR COALESCE(o.total_coins, 0) > 0)) THEN
+        RETURN;
+    END IF;
+    PERFORM 1 FROM users WHERE id = o.user_id FOR NO KEY UPDATE;     -- dos faltas a la vez se cuentan las dos
+    v_recent := fn_missed_pickups(o.user_id);
+    UPDATE users
+       SET abandoned_orders_count = abandoned_orders_count + 1,
+           cash_suspended_until = CASE WHEN v_recent >= fn_setting_int('abandon_cash_threshold')
+                                       THEN GREATEST(cash_suspended_until, now() + make_interval(days => fn_setting_int('cash_suspension_days')))
+                                       ELSE cash_suspended_until END,
+           blocked_reason = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
+                                 THEN format('Bloqueo automático: %s pedidos no retirados o anulados tarde en %s días',
+                                             v_recent, fn_setting_int('abandon_lookback_days'))
+                                 ELSE blocked_reason END,
+           blocked_at     = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
+                                 THEN now() ELSE blocked_at END,
+           is_blocked     = is_blocked OR v_recent >= fn_setting_int('abandon_block_threshold')
+     WHERE id = o.user_id;
+END $$;
+
+-- Los premios físicos que iban en el pedido ya se entregaron.
+CREATE FUNCTION fn_order_claim_rewards(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE user_rewards SET status = 'CLAIMED', claimed_at = now()
+     WHERE claimed_order_id = o.id AND status = 'RESERVED';
+END $$;
+
+-- Puntos del ranking y corazones de regalo.
+CREATE FUNCTION fn_order_grant_play(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_points int;
+    v_goods  boolean;                    -- lleva algún producto del carrito que no es un premio
+    v_bonus  int;
+BEGIN
+    -- Los puntos, de la copia guardada en cada línea al crear el pedido.
+    SELECT COALESCE(SUM(oi.points_each * oi.quantity), 0), COALESCE(bool_or(p.type = 'PHYSICAL'), FALSE)
+      INTO v_points, v_goods
+      FROM order_items oi JOIN products p ON p.id = oi.product_id
+     WHERE oi.order_id = o.id AND NOT oi.is_free_reward;
+    -- El Pase multiplica los puntos (estado copiado al pedir: member_at_order).
+    IF o.member_at_order THEN
+        v_points := floor(v_points * fn_setting_numeric('pass_points_multiplier'))::int;
+    END IF;
+    IF v_points > 0 AND (o.payment_method IN ('CASH', 'DEUNA') OR fn_setting_bool('points_on_store_coin_orders')) THEN
+        PERFORM fn_wallet_apply(o.user_id, 'POINTS', v_points, 'ORDER_DELIVERED', 'ORDER:' || o.id || ':POINTS', o.id);
+    END IF;
+    -- Corazones extra de regalo por comprar en el carrito, en cada juego: más si tiene el Pase.
+    IF v_goods THEN
+        v_bonus := fn_setting_int('hearts_per_order')
+                 + CASE WHEN o.member_at_order THEN fn_setting_int('pass_hearts_per_order') ELSE 0 END;
+        IF v_bonus > 0 THEN
+            PERFORM fn_give_hearts(o.user_id, NULL, v_bonus, 'ORDER_BONUS', 'ORDER:' || o.id || ':HEARTS', o.id);
+        END IF;
+    END IF;
+END $$;
+
+-- Fragmentos de TiendaCoin por una compra pagada con dinero real, y el premio por referido.
+CREATE FUNCTION fn_order_grant_coins(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_coins numeric;                 -- a cuántas monedas equivale todo menos el Pase, que no da monedas por comprarlo
+BEGIN
+    SELECT fn_usd_to_store_coin(SUM(oi.line_total)) INTO v_coins
+      FROM order_items oi JOIN products p ON p.id = oi.product_id
+     WHERE oi.order_id = o.id AND p.type <> 'PASS' AND NOT oi.is_free_reward;
+    PERFORM fn_award_store_coin(o.user_id, trunc(v_coins * fn_setting_numeric('cashback_pct') / 100, 6),
+                                'PURCHASE_CASHBACK', 'ORDER:' || o.id || ':CASHBACK', FALSE, o.id);
+    IF o.member_at_order THEN            -- fragmentos extra del Pase
+        PERFORM fn_award_store_coin(o.user_id, trunc(v_coins * fn_setting_numeric('pass_cashback_bonus_pct') / 100, 6),
+                                    'PASS_BONUS', 'ORDER:' || o.id || ':PASS_BONUS', FALSE, o.id);
+    END IF;
+    PERFORM fn_referral_reward(o.id);    -- primera compra pagada con dinero
+END $$;
+
+-- Entrega de los productos digitales comprados (cantidades copiadas al pedir): cada tipo lo entrega la función de su módulo.
+CREATE FUNCTION fn_order_deliver_digital(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT oi.id AS item_id, oi.quantity, oi.reward_amount_each, p.id AS product_id, p.type, p.game_code
+               FROM order_items oi JOIN products p ON p.id = oi.product_id
+              WHERE oi.order_id = o.id AND p.type <> 'PHYSICAL'
+    LOOP
+        IF r.type = 'AVATAR_ITEM' THEN
+            -- No puede tenerlo ya: ni se vende a quien lo tiene ni se regala a quien lo
+            -- está comprando. Si aun así pasara, el pedido no se entrega y se reembolsa.
+            IF NOT fn_give_avatar_item(o.user_id, r.product_id, 'PURCHASE', o.id, TRUE) THEN
+                RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El cliente ya tiene ese ítem: anula y reembolsa el pedido';
+            END IF;
+        ELSIF r.type = 'PASS' THEN
+            IF NOT fn_pass_activate(o.user_id, o.id) THEN
+                RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El cliente ya tiene el Pase de esta temporada: anula y reembolsa el pedido';
+            END IF;
+        ELSIF r.type = 'DIGITAL_HEART' THEN
+            PERFORM fn_give_hearts(o.user_id, r.game_code, r.quantity * r.reward_amount_each, 'PURCHASE',
+                                   'ORDER:' || o.id || ':ITEM:' || r.item_id, o.id);
+        ELSE
+            PERFORM fn_wallet_apply(o.user_id, fn_digital_currency(r.type), r.quantity * r.reward_amount_each, 'PURCHASE',
+                                    'ORDER:' || o.id || ':ITEM:' || r.item_id, o.id);
+        END IF;
+    END LOOP;
+END $$;
+
+-- Misiones de compra del Pase: solo cuentan los productos del carrito pagados con dinero.
+CREATE FUNCTION fn_order_track_pass(o orders) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
+                WHERE oi.order_id = o.id AND p.type = 'PHYSICAL' AND NOT oi.is_free_reward) THEN
+        PERFORM fn_pass_track(o.user_id, p_order_id => o.id);
+    END IF;
+END $$;
+
 CREATE FUNCTION fn_orders_after_status_change() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE
-    r              record;
-    v_points       int;
-    v_goods        numeric;              -- lo comprado en productos del carrito, sin premios; NULL = nada
-    v_cashback     numeric;              -- lo que devuelve fragmentos: todo menos el Pase, que no da monedas por comprarlo
-    v_bonus        int;
-    v_recent       int;
-    v_money        boolean;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
-        VALUES (NEW.id, NULL, NEW.status, COALESCE(fn_app_user_id(), NEW.user_id));
+        PERFORM fn_order_log_status(NEW, NULL);
         IF NEW.payment_method = 'STORE_COIN' THEN
             PERFORM fn_store_coin_spend(NEW.user_id, NEW.total_coins, NEW.id);
         END IF;
         RETURN NULL;
     END IF;
 
-    -- Historial (el pedido digital validado registra los dos pasos).
-    IF OLD.status = 'PENDING_VERIFICATION' AND NEW.status = 'DELIVERED' THEN
-        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
-        VALUES (NEW.id, OLD.status, 'VERIFIED', NEW.validated_by),
-               (NEW.id, 'VERIFIED', 'DELIVERED', NEW.dispatched_by);
-    ELSE
-        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by)
-        VALUES (NEW.id, OLD.status, NEW.status,
-                COALESCE(fn_app_user_id(),
-                         CASE NEW.status WHEN 'VERIFIED'  THEN NEW.validated_by
-                                         WHEN 'DELIVERED' THEN NEW.dispatched_by
-                                         WHEN 'CANCELLED' THEN NEW.cancelled_by END));
-    END IF;
-
+    PERFORM fn_order_log_status(NEW, OLD.status);
     IF NEW.status = 'DELIVERED' THEN
-        UPDATE user_rewards SET status = 'CLAIMED', claimed_at = now()
-         WHERE claimed_order_id = NEW.id AND status = 'RESERVED';
-
-        IF NEW.user_id IS NOT NULL THEN
-            v_money := NEW.payment_method IN ('CASH', 'DEUNA');
-
-            -- Puntos del ranking: copia guardada en cada línea al crear el pedido.
-            SELECT COALESCE(SUM(oi.points_each * oi.quantity) FILTER (WHERE NOT oi.is_free_reward), 0),
-                   SUM(oi.line_total) FILTER (WHERE p.type = 'PHYSICAL' AND NOT oi.is_free_reward),
-                   SUM(oi.line_total) FILTER (WHERE p.type <> 'PASS' AND NOT oi.is_free_reward)
-              INTO v_points, v_goods, v_cashback
-              FROM order_items oi JOIN products p ON p.id = oi.product_id
-             WHERE oi.order_id = NEW.id;
-
-            -- El Pase multiplica los puntos (estado copiado al pedir: member_at_order).
-            IF NEW.member_at_order THEN
-                v_points := floor(v_points * fn_setting_numeric('pass_points_multiplier'))::int;
+        PERFORM fn_order_claim_rewards(NEW);
+        IF NEW.user_id IS NOT NULL THEN                      -- un invitado no gana nada
+            PERFORM fn_order_grant_play(NEW);
+            IF NEW.payment_method IN ('CASH', 'DEUNA') THEN
+                PERFORM fn_order_grant_coins(NEW);
             END IF;
-            IF v_points > 0 AND (v_money OR fn_setting_bool('points_on_store_coin_orders')) THEN
-                PERFORM fn_wallet_apply(NEW.user_id, 'POINTS', v_points, 'ORDER_DELIVERED',
-                                        'ORDER:' || NEW.id || ':POINTS', NEW.id);
-            END IF;
-
-            -- Corazones extra de regalo por comprar en el carrito, en cada juego: más si tiene el Pase.
-            IF v_goods IS NOT NULL THEN
-                v_bonus := fn_setting_int('hearts_per_order')
-                         + CASE WHEN NEW.member_at_order THEN fn_setting_int('pass_hearts_per_order') ELSE 0 END;
-                IF v_bonus > 0 THEN
-                    PERFORM fn_give_hearts(NEW.user_id, NULL, v_bonus, 'ORDER_BONUS', 'ORDER:' || NEW.id || ':HEARTS', NEW.id);
-                END IF;
-            END IF;
-
-            -- Fragmentos de TiendaCoin por cada compra pagada con dinero real.
-            IF v_money THEN
-                PERFORM fn_award_store_coin(NEW.user_id,
-                            trunc(fn_usd_to_store_coin(v_cashback) * fn_setting_numeric('cashback_pct') / 100, 6),
-                            'PURCHASE_CASHBACK', 'ORDER:' || NEW.id || ':CASHBACK', FALSE, NEW.id);
-                -- Fragmentos extra del Pase.
-                IF NEW.member_at_order THEN
-                    PERFORM fn_award_store_coin(NEW.user_id,
-                                trunc(fn_usd_to_store_coin(v_cashback) * fn_setting_numeric('pass_cashback_bonus_pct') / 100, 6),
-                                'PASS_BONUS', 'ORDER:' || NEW.id || ':PASS_BONUS', FALSE, NEW.id);
-                END IF;
-                -- Programa de referidos: primera compra pagada con dinero.
-                PERFORM fn_referral_reward(NEW.id);
-            END IF;
-
-            -- Entrega de productos digitales comprados (cantidades copiadas al pedir).
-            FOR r IN SELECT oi.id AS item_id, oi.quantity, oi.reward_amount_each, p.id AS product_id, p.type, p.game_code
-                       FROM order_items oi JOIN products p ON p.id = oi.product_id
-                      WHERE oi.order_id = NEW.id AND p.type <> 'PHYSICAL'
-            LOOP
-                IF r.type = 'AVATAR_ITEM' THEN
-                    -- No puede tenerlo ya: ni se vende a quien lo tiene ni se regala a quien lo
-                    -- está comprando. Si aun así pasara, el pedido no se entrega y se reembolsa.
-                    IF NOT fn_give_avatar_item(NEW.user_id, r.product_id, 'PURCHASE', NEW.id, TRUE) THEN
-                        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El cliente ya tiene ese ítem: anula y reembolsa el pedido';
-                    END IF;
-                ELSIF r.type = 'PASS' THEN
-                    IF NOT fn_pass_activate(NEW.user_id, NEW.id) THEN
-                        RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'El cliente ya tiene el Pase de esta temporada: anula y reembolsa el pedido';
-                    END IF;
-                ELSIF r.type = 'DIGITAL_HEART' THEN
-                    PERFORM fn_give_hearts(NEW.user_id, r.game_code, r.quantity * r.reward_amount_each, 'PURCHASE',
-                                           'ORDER:' || NEW.id || ':ITEM:' || r.item_id, NEW.id);
-                ELSE
-                    PERFORM fn_wallet_apply(NEW.user_id, fn_digital_currency(r.type), r.quantity * r.reward_amount_each, 'PURCHASE',
-                                            'ORDER:' || NEW.id || ':ITEM:' || r.item_id, NEW.id);
-                END IF;
-            END LOOP;
-
-            -- Misiones de compra del Pase: solo cuentan los productos pagados con dinero.
-            IF v_money AND v_goods IS NOT NULL THEN
-                PERFORM fn_pass_track(NEW.user_id, p_order_id => NEW.id);
+            PERFORM fn_order_deliver_digital(NEW);
+            IF NEW.payment_method IN ('CASH', 'DEUNA') THEN
+                PERFORM fn_order_track_pass(NEW);
             END IF;
         END IF;
-
     ELSIF NEW.status IN ('CANCELLED', 'ABANDONED') THEN
-        -- Devolver el stock reservado.
-        INSERT INTO inventory_movements (cart_id, product_id, delta, reason, order_id)
-        SELECT NEW.cart_id, oi.product_id, SUM(oi.quantity), 'ORDER_RELEASED', NEW.id
-          FROM order_items oi JOIN products p ON p.id = oi.product_id
-         WHERE oi.order_id = NEW.id AND p.type = 'PHYSICAL'
-         GROUP BY oi.product_id ORDER BY oi.product_id;           -- siempre en el mismo orden: sin interbloqueos
-
-        -- Liberar premios reservados.
-        UPDATE user_rewards
-           SET status = CASE WHEN expires_at IS NOT NULL AND expires_at <= now()
-                             THEN 'EXPIRED'::reward_status_enum ELSE 'AVAILABLE'::reward_status_enum END,
-               claimed_order_id = NULL
-         WHERE claimed_order_id = NEW.id AND status = 'RESERVED';
-
-        -- Penalización gradual por no retirar un pedido en efectivo, o por anularlo tarde. Lo pagado no penaliza.
-        IF (NEW.status = 'ABANDONED' OR NEW.late_cancelled_at IS NOT NULL) AND NEW.payment_method = 'CASH' AND NEW.total_amount > 0 THEN
-            PERFORM 1 FROM users WHERE id = NEW.user_id FOR NO KEY UPDATE;     -- dos faltas a la vez se cuentan las dos
-            v_recent := fn_missed_pickups(NEW.user_id);
-            UPDATE users
-               SET abandoned_orders_count = abandoned_orders_count + 1,
-                   cash_suspended_until = CASE WHEN v_recent >= fn_setting_int('abandon_cash_threshold')
-                                               THEN GREATEST(cash_suspended_until, now() + make_interval(days => fn_setting_int('cash_suspension_days')))
-                                               ELSE cash_suspended_until END,
-                   blocked_reason = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
-                                         THEN format('Bloqueo automático: %s pedidos no retirados o anulados tarde en %s días',
-                                                     v_recent, fn_setting_int('abandon_lookback_days'))
-                                         ELSE blocked_reason END,
-                   blocked_at     = CASE WHEN NOT is_blocked AND v_recent >= fn_setting_int('abandon_block_threshold')
-                                         THEN now() ELSE blocked_at END,
-                   is_blocked     = is_blocked OR v_recent >= fn_setting_int('abandon_block_threshold')
-             WHERE id = NEW.user_id;
-        END IF;
+        PERFORM fn_order_release(NEW);
+        PERFORM fn_order_count_missed(NEW);
     END IF;
-
     RETURN NULL;
 END $$;
 
@@ -4865,7 +4962,7 @@ CREATE TRIGGER trg_20_orders_receipt_hold
     EXECUTE FUNCTION fn_orders_receipt_hold();
 CREATE TRIGGER trg_20_orders_free_cancel
     BEFORE INSERT ON orders
-    FOR EACH ROW WHEN (NEW.payment_method = 'CASH')
+    FOR EACH ROW WHEN (NEW.payment_method IN ('CASH', 'STORE_COIN'))
     EXECUTE FUNCTION fn_orders_free_cancel();
 CREATE TRIGGER trg_10_orders_before_update
     BEFORE UPDATE ON orders
@@ -5474,6 +5571,8 @@ END $$;
 -- administrador anula: si no, bastaría anular antes de la revisión de cada 5 minutos para
 -- esquivar la falta.
 -- El estudiante anula también lo que apartó por DeUna y todavía no pagó; y en efectivo, con el turno empezado, cuenta como una falta.
+-- Lo que pagó con TiendaCoin ya no lo anula con el turno empezado: se le guarda, igual que lo pagado por DeUna. Si el carrito no
+-- atendió ese turno, sí.
 -- Por eso la cuenta se toma antes que el stock, en el orden de siempre (8.6).
 CREATE FUNCTION fn_cancel_order(p_order_id uuid, p_reason cancel_reason_enum DEFAULT 'CUSTOMER_REQUEST') RETURNS order_ticket
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -5504,13 +5603,20 @@ BEGIN
     IF v_overdue AND NOT v_admin THEN
         RAISE EXCEPTION USING ERRCODE = 'AP012', MESSAGE = 'El plazo de retiro de este pedido ya venció: ya no se puede anular';
     END IF;
+    IF o.payment_method = 'STORE_COIN' AND o.total_coins > 0 AND o.user_id = v_actor AND now() > o.free_cancel_until
+       AND fn_turn_was_served(o.schedule_id, o.service_date) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP012',
+            MESSAGE = format('El turno ya empezó: tu pedido está pagado y se te guarda hasta el %s',
+                             to_char(o.pickup_until AT TIME ZONE fn_app_tz(), 'DD/MM/YYYY HH24:MI'));
+    END IF;
     PERFORM fn_lock_accounts(ARRAY[o.user_id]);
     UPDATE orders SET status = 'CANCELLED', cancel_reason = p_reason WHERE id = p_order_id;
     RETURN fn_order_ticket(p_order_id);
 END $$;
 
 -- Cambiar un pedido propio por cobrar en efectivo, mientras su plazo siga vigente: agregar o
--- quitar una línea. Las líneas no se editan: se quita una y se agrega otra.
+-- quitar una línea. Las líneas no se editan: se quita una y se agrega otra. Con el turno empezado se agrega, pero no se quita lo que
+-- el carrito tiene guardado: valdría lo mismo que anular tarde, sin la falta. Quedan cancel_grace_minutes desde que se agregó.
 CREATE FUNCTION fn_assert_editable_order(p_order_id uuid) RETURNS orders
 LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE;
@@ -5561,12 +5667,17 @@ END $$;
 
 CREATE FUNCTION fn_remove_order_item(p_order_item_id uuid) RETURNS order_ticket
 LANGUAGE plpgsql SECURITY DEFINER AS $$
-DECLARE o orders%ROWTYPE; v_order uuid;
+DECLARE o orders%ROWTYPE; v_order uuid; v_added timestamptz; v_kept boolean;
 BEGIN
-    SELECT order_id INTO v_order FROM order_items WHERE id = p_order_item_id;
+    SELECT i.order_id, i.created_at, p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL INTO v_order, v_added, v_kept
+      FROM order_items i JOIN products p ON p.id = i.product_id WHERE i.id = p_order_item_id;
     o := fn_assert_editable_order(v_order);
     IF (SELECT count(*) FROM order_items WHERE order_id = o.id) = 1 THEN
         RAISE EXCEPTION USING ERRCODE = 'AP007', MESSAGE = 'Es el único producto: anula el pedido en su lugar';
+    END IF;
+    IF v_kept AND now() > GREATEST(o.free_cancel_until, v_added + make_interval(mins => fn_setting_int('cancel_grace_minutes')))
+       AND fn_turn_was_served(o.schedule_id, o.service_date) THEN
+        RAISE EXCEPTION USING ERRCODE = 'AP012', MESSAGE = 'El turno ya empezó: ya no puedes quitar productos de este pedido';
     END IF;
     DELETE FROM order_items WHERE id = p_order_item_id;
     UPDATE orders SET total_amount = (SELECT COALESCE(SUM(line_total) FILTER (WHERE NOT is_free_reward), 0)
@@ -5593,7 +5704,7 @@ BEGIN
            o.service_date, o.pickup_until, l.name, c.name, s.slot_name, s.start_time, s.end_time, o.cancel_reason, o.refunded_at,
            CASE WHEN fn_awaits_receipt(o) THEN o.receipt_due_at END, o.receipt_sent_at,
            CASE WHEN o.status = 'PENDING_VERIFICATION' THEN o.receipt_retry_until END,
-           CASE WHEN o.status = 'PENDING_CASH' THEN o.free_cancel_until END,
+           CASE WHEN o.status = 'PENDING_CASH' OR (o.status = 'VERIFIED' AND o.payment_method = 'STORE_COIN') THEN o.free_cancel_until END,
            i.id, i.product_id, i.product_name, i.quantity, i.unit_price, i.unit_coins, i.line_total, i.is_free_reward
       FROM orders o
       JOIN order_items i ON i.order_id = o.id
@@ -6008,7 +6119,7 @@ BEGIN
      WHERE o.id = ANY (v_open) AND o.status = 'PENDING_CASH' AND o.pickup_until > now()
        AND o.pickup_until <> fn_pickup_until(o.schedule_id, o.service_date, o.status);
     UPDATE orders o SET free_cancel_until = fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at)
-     WHERE o.id = ANY (v_open) AND o.status = 'PENDING_CASH'
+     WHERE o.id = ANY (v_open) AND (o.status = 'PENDING_CASH' OR (o.status = 'VERIFIED' AND o.payment_method = 'STORE_COIN'))
        AND o.free_cancel_until IS DISTINCT FROM fn_free_cancel_until(o.schedule_id, o.service_date, o.created_at);
     UPDATE orders o SET pickup_until = fn_pickup_until(o.schedule_id, o.service_date, o.status)
      WHERE o.id = ANY (v_open) AND o.status IN ('VERIFIED', 'PENDING_VERIFICATION') AND o.pickup_until > now()
@@ -7724,12 +7835,18 @@ BEGIN
     -- Nadie abrió la caja: el carrito no atendió y el estudiante no tiene la culpa.
     UPDATE orders o SET status = 'CANCELLED', cancel_reason = 'NO_SERVICE'
      WHERE o.id = ANY (v_ids) AND o.status = 'PENDING_CASH'
-       AND NOT EXISTS (SELECT 1 FROM cash_sessions cs WHERE cs.schedule_id = o.schedule_id AND cs.service_date = o.service_date);
+       AND NOT fn_turn_was_served(o.schedule_id, o.service_date);
+    -- TiendaCoin: se guardó hasta el último turno de su último día. Si ese día no atendió ningún carrito de la escuela, tampoco es su culpa.
+    UPDATE orders o SET status = 'CANCELLED', cancel_reason = 'NO_SERVICE'
+     WHERE o.id = ANY (v_ids) AND o.status = 'VERIFIED'
+       AND NOT EXISTS (SELECT 1 FROM cash_sessions cs JOIN schedules s ON s.id = cs.schedule_id
+                        WHERE s.location_id = o.location_id
+                          AND cs.service_date = ((o.pickup_until - make_interval(mins => fn_setting_int('pickup_grace_minutes'))) AT TIME ZONE fn_app_tz())::date);
     -- Solo digital y sin pagar: no había nada guardado (salvo una edición limitada), se anula sin falta.
     UPDATE orders o SET status = 'CANCELLED', cancel_reason = 'NOT_PAID'
      WHERE o.id = ANY (v_ids) AND o.status = 'PENDING_CASH'
        AND NOT EXISTS (SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = o.id AND (p.type = 'PHYSICAL' OR p.max_supply IS NOT NULL));
-    -- Efectivo no retirado: penaliza. TiendaCoin no retirado: se devuelve solo, sin penalizar.
+    -- No retirado: es una falta. Lo pagado con TiendaCoin, además, vuelve solo a su saldo.
     UPDATE orders SET status = 'ABANDONED' WHERE id = ANY (v_ids) AND status IN ('PENDING_CASH', 'VERIFIED');
     -- Comprobantes que nadie validó a tiempo: se anulan sin penalizar y quedan por revisar.
     UPDATE orders SET status = 'CANCELLED', cancel_reason = 'NOT_VERIFIED_IN_TIME'
@@ -8890,6 +9007,7 @@ CREATE INDEX idx_orders_user_open         ON orders (user_id) WHERE status IN ('
 CREATE INDEX idx_cash_sessions_cart       ON cash_sessions (cart_id, service_date);
 CREATE INDEX idx_auth_tokens_user_purpose ON auth_tokens (user_id, purpose, created_at);
 CREATE INDEX idx_auth_tokens_verify_created ON auth_tokens (created_at) WHERE purpose = 'EMAIL_VERIFY';
+CREATE INDEX idx_auth_tokens_recovery_created ON auth_tokens (created_at) WHERE purpose <> 'EMAIL_VERIFY';
 CREATE INDEX idx_users_unverified         ON users (created_at) WHERE email_verified_at IS NULL AND anonymized_at IS NULL;
 CREATE INDEX idx_login_attempts_user      ON login_attempts (user_id, created_at);
 CREATE INDEX idx_login_attempts_created   ON login_attempts (created_at);
@@ -8920,8 +9038,8 @@ END $$;
 -- dinero, topes o seguridad; is_locked = solo lo cambia el propietario con una migración.
 INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensitive, is_locked, description) VALUES
     -- Operación
-    ('abandon_block_threshold',          '3',     'INT',     1,    20,     FALSE, FALSE, 'Pedidos en efectivo no retirados en la ventana que bloquean la cuenta'),
-    ('abandon_cash_threshold',           '2',     'INT',     1,    20,     FALSE, FALSE, 'Pedidos en efectivo no retirados que suspenden el pago en efectivo'),
+    ('abandon_block_threshold',          '3',     'INT',     1,    20,     FALSE, FALSE, 'Faltas en la ventana que bloquean la cuenta: pedidos en efectivo o con TiendaCoin no retirados, o en efectivo anulados tarde'),
+    ('abandon_cash_threshold',           '2',     'INT',     1,    20,     FALSE, FALSE, 'Faltas en la ventana que suspenden el pago en efectivo'),
     ('cash_suspension_days',             '30',    'INT',     1,    365,    FALSE, FALSE, 'Días sin poder pagar en efectivo tras la suspensión'),
     ('max_open_cash_orders',             '1',     'INT',     1,    20,     TRUE,  FALSE, 'Pedidos por pagar en efectivo que puede tener un estudiante a la vez'),
     ('pickup_grace_minutes',             '5',     'INT',     0,    60,     FALSE, FALSE, 'Minutos de tolerancia para retirar después del fin del turno'),
@@ -8930,25 +9048,24 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('deuna_suspension_days',            '30',    'INT',     1,    365,    TRUE,  FALSE, 'Días sin poder pagar por transferencia tras la suspensión'),
     ('receipt_claim_days',               '30',    'INT',     1,    90,     TRUE,  FALSE, 'Días para reclamar por un comprobante rechazado; mientras tanto su captura no se borra'),
     ('deuna_hold_minutes',               '10',    'INT',     3,    60,     TRUE,  FALSE, 'Minutos que se aparta un pedido DeUna mientras el cliente transfiere y envía su captura'),
-    ('deuna_max_unpaid_holds',           '5',     'INT',     1,    100,    TRUE,  FALSE, 'Pedidos DeUna apartados sin enviar captura que admite una cuenta en una hora; pasado eso, espera'),
+    ('deuna_max_unpaid_holds',           '2',     'INT',     1,    100,    TRUE,  FALSE, 'Pedidos DeUna apartados sin enviar captura que admite una cuenta en un día; pasado eso, no paga por transferencia hasta el día siguiente'),
     ('late_receipt_days',                '7',     'INT',     1,    60,     TRUE,  FALSE, 'Días tras vencer un apartado en que todavía se recibe la captura, para devolver ese dinero'),
     ('receipt_retry_minutes',            '2',     'INT',     0,    10,     TRUE,  FALSE, 'Minutos en que se puede cambiar, una sola vez, la captura de una transferencia. El administrador la ve después. 0 = no se puede cambiar'),
     ('receipt_alert_minutes',            '10',    'INT',     0,    1440,   TRUE,  FALSE, 'Minutos que puede esperar una captura, con su turno cerca, antes de avisar por correo a los administradores. 0 = no avisar'),
     ('deuna_account_name',               '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Nombre que ve en DeUna quien transfiere, para comprobar que es la cuenta correcta'),
     ('deuna_phone',                      '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Celular de la cuenta DeUna que recibe los pagos'),
     ('deuna_qr_url',                     '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Imagen del QR de cobro de DeUna (dirección https)'),
-    ('max_preorder_days',                '7',     'INT',     0,    60,     FALSE, FALSE, 'Con cuántos días de anticipación se puede pedir'),
     ('deuna_unscheduled_expiry_hours',   '48',    'INT',     1,    720,    FALSE, FALSE, 'Horas para validar un pedido DeUna solo digital antes de anularlo'),
     ('max_open_orders_per_user',         '3',     'INT',     1,    20,     TRUE,  FALSE, 'Pedidos abiertos (sin retirar) que puede tener un estudiante a la vez'),
-    ('guest_max_units',                  '10',    'INT',     1,    100,    TRUE,  FALSE, 'Unidades que puede pedir un invitado en un pedido'),
+    ('guest_max_units',                  '3',     'INT',     1,    100,    TRUE,  FALSE, 'Unidades que puede pedir un invitado en un pedido'),
     ('guest_orders_enabled',             'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si se puede pedir sin cuenta. Apagado, los pedidos de invitado ya hechos siguen su curso'),
     ('guest_stock_pct',                  '30',    'INT',     1,    100,    TRUE,  FALSE, '% del stock de cada producto de un carrito que pueden apartar, entre todos, los invitados con el pago sin validar'),
     ('student_max_units',                '20',    'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede apartar un estudiante sin pago validado, sumando sus pedidos abiertos. También es el máximo de un pedido'),
-    ('new_account_max_units',            '10',    'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede apartar sin pago validado, sumando sus pedidos abiertos, quien aún no ha retirado ninguna compra'),
+    ('new_account_max_units',            '3',     'INT',     1,    1500,   TRUE,  FALSE, 'Unidades que puede apartar sin pago validado, sumando sus pedidos abiertos, quien aún no ha retirado ninguna compra'),
     ('unproven_stock_pct',               '60',    'INT',     1,    100,    TRUE,  FALSE, '% del stock de cada producto de un carrito que pueden apartar sin pago validado, entre todos, los invitados y las cuentas que aún no han retirado ninguna compra'),
     ('unproven_cap_from_buyers',         '30',    'INT',     0,    10000,  TRUE,  FALSE, 'Clientes distintos que deben haber retirado una compra en un carrito para que rija unproven_stock_pct. Antes, todos son nuevos y ese tope solo dejaría producto sin vender'),
     ('person_stock_pct',                 '60',    'INT',     1,    100,    TRUE,  FALSE, '% de lo que queda de un producto en un carrito que puede llevarse una sola persona, contando lo que ya tiene por retirar. 100 = sin límite'),
-    ('cancel_grace_minutes',             '2',     'INT',     0,    60,     TRUE,  FALSE, 'Minutos desde que se hace un pedido en efectivo en que se puede anular sin falta aunque el turno ya haya empezado'),
+    ('cancel_grace_minutes',             '2',     'INT',     0,    60,     TRUE,  FALSE, 'Minutos desde que se hace un pedido en efectivo o con TiendaCoin en que se puede anular, o quitarle un producto, aunque el turno ya haya empezado'),
     ('receipt_retention_days',           '90',    'INT',     30,   3650,   TRUE,  FALSE, 'Días que se conserva la captura de DeUna tras cerrar el pedido (LOPDP)'),
     -- Gamificación
     ('hearts_per_order',                 '1',     'INT',     0,    10,     TRUE,  FALSE, 'Corazones extra de regalo, en cada juego, por cada compra física entregada'),
@@ -8995,7 +9112,8 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('local_login_enabled',              'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Permite crear cuentas e ingresar con correo y contraseña además de Google'),
     ('one_account_per_mailbox',          'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si ana+1@gmail.com y a.na@gmail.com cuentan como ana@gmail.com, porque llegan al mismo buzón. Apagado, cada variante puede tener su cuenta'),
     ('unverified_account_days',          '7',     'INT',     1,    365,    TRUE,  FALSE, 'Días tras los que se borran los datos de una cuenta de estudiante que nunca confirmó su correo'),
-    ('registration_emails_per_day',      '250',   'INT',     1,    100000, TRUE,  FALSE, 'Correos de confirmación que se envían en 24 horas. Déjalo por debajo del límite de tu plan de Brevo: lo que sobra es para contraseñas, desbloqueos y PIN'),
+    ('registration_emails_per_day',      '200',   'INT',     1,    100000, TRUE,  FALSE, 'Correos de confirmación que se envían en 24 horas. Sumado a recovery_emails_per_day, déjalo por debajo del límite de tu plan de Brevo: lo que sobra es para los avisos a los administradores'),
+    ('recovery_emails_per_day',          '70',    'INT',     1,    100000, TRUE,  FALSE, 'Enlaces para restablecer la contraseña, desbloquearla o definir otro PIN que se envían en 24 horas, entre todas las cuentas'),
     ('google_allowed_domains',           '',      'TEXT',    NULL, NULL,   TRUE,  FALSE, 'Dominios de correo admitidos con Google, separados por comas (vacío = cualquiera)'),
     ('login_max_failed_attempts',        '3',     'INT',     1,    10,     TRUE,  FALSE, 'Contraseñas incorrectas seguidas que bloquean el ingreso con contraseña'),
     ('login_lockout_minutes',            '5',     'INT',     1,    60,     TRUE,  FALSE, 'Minutos del primer bloqueo de la contraseña; cada bloqueo seguido dura el doble'),
@@ -9004,6 +9122,7 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('password_min_length',              '10',    'INT',     8,    64,     TRUE,  FALSE, 'Longitud mínima de la contraseña (la valida el backend)'),
     ('auth_token_ttl_minutes',           '30',    'INT',     5,    1440,   TRUE,  FALSE, 'Vigencia de los enlaces de verificación, desbloqueo y restablecimiento'),
     ('auth_token_max_per_hour',          '3',     'INT',     1,    20,     TRUE,  FALSE, 'Enlaces por usuario, propósito y hora (evita bombardear un correo)'),
+    ('auth_token_max_per_day',           '5',     'INT',     1,    100,    TRUE,  FALSE, 'Enlaces por usuario y propósito en 24 horas'),
     ('pin_max_failed_attempts',          '3',     'INT',     1,    10,     TRUE,  FALSE, 'PIN incorrectos seguidos que bloquean las operaciones de dinero'),
     ('admin_pin_lockout_minutes',        '15',    'INT',     5,    1440,   TRUE,  FALSE, 'Minutos que se bloquea el PIN de un administrador tras 3 fallos seguidos'),
     ('wallet_pin_required',              'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Pagar montos altos con TiendaCoin exige confirmar el PIN'),
@@ -9016,6 +9135,7 @@ INSERT INTO app_settings (key, value, value_type, min_value, max_value, is_sensi
     ('login_attempts_retention_days',    '90',    'INT',     30,   365,    TRUE,  FALSE, 'Días que se conservan los intentos de ingreso (LOPDP)'),
     ('heart_sales_enabled',              'true',  'BOOL',    NULL, NULL,   TRUE,  FALSE, 'Si los corazones extra se venden por transferencia y en efectivo. Con TiendaCoin se compran siempre'),
     -- Bloqueado: solo una migración del propietario lo cambia
+    ('max_preorder_days',                '0',     'INT',     0,    60,     TRUE,  TRUE,  'Con cuántos días de anticipación se puede pedir. 0 = solo para el mismo día. El stock es uno solo por carrito: un pedido para otro día dejaría sin vender lo de hoy'),
     ('spin_sales_enabled',               'false', 'BOOL',    NULL, NULL,   TRUE,  TRUE,  'Si los giros se venden. La suerte no se compra: queda apagado');
 
 -- La casilla del registro se publica aquí porque su texto es exactamente este. El

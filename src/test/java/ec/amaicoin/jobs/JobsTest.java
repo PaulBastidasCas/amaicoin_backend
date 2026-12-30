@@ -48,6 +48,24 @@ class JobsTest extends StoreTest {
                 .andExpect(jsonPath("$.cancelReason").value("NO_SERVICE"));
     }
 
+    /** RF-TUR-01.12: sus monedas vuelven, pero tuvo el producto guardado y no fue. */
+    @Test
+    void loPagadoConTiendaCoinYNoRetiradoEsUnaFalta() throws Exception {
+        Tienda tienda = tiendaAbierta(5);
+        abrirCaja(tienda);
+        Dispositivo ana = clienteConMonedas("2");
+        String datos = pedidoDeAgua(tienda, "STORE_COIN", 1, UUID.randomUUID().toString())
+                .replace("\"unitPrice\":0.75", "\"unitCoins\":0.681818");
+        String pedido = valor(api.perform(con(ana, conJson(post("/api/student/orders"), datos)))
+                .andExpect(status().isCreated()).andReturn().getResponse(), "id");
+        envejecer(pedido, "pickup_until = now() - interval '1 minute'");
+        turnos.closeFinishedShifts();
+        turnos.closeFinishedShifts();
+        api.perform(con(ana, get("/api/student/orders/{id}", pedido))).andExpect(jsonPath("$.status").value("ABANDONED"));
+        assertThat(consultaComoPropietario("SELECT balance = 2 AND fn_missed_pickups(user_id) = 1 FROM coin_balances WHERE user_id = '"
+                + ana.usuario() + "'")).isEqualTo("t");
+    }
+
     /** RF-PAG-01.17: quien aparta y no paga suelta el producto. A quien ya envió su captura no se le toca. */
     @Test
     void sinCapturaElPedidoSeSuelta() throws Exception {

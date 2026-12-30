@@ -1,13 +1,13 @@
 # amaicoin-backend
 
-Backend de AmaiCoin: Spring Boot 4.2, Java 21 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
+Backend de AmaiCoin: Spring Boot 4.2, Java 25 y PostgreSQL 15 o superior. Ya tiene el ingreso, las sesiones, el
 catálogo, los pedidos, la operación del carrito, las devoluciones, los reportes, la billetera, las promociones, los
 juegos, la ruleta, los rankings, el avatar, los referidos, el Pase, la administración de cuentas, los parámetros y la
 rentabilidad. Cada carpeta lleva un `package-info.java` que dice qué va en ella.
 
 ## Arrancar en tu computadora
 
-Necesitas JDK 21 y PostgreSQL. Para las pruebas, también Docker.
+Necesitas JDK 25 y PostgreSQL. Para las pruebas, también Docker.
 
 1. Crea la base: `createdb -U postgres amaicoin`. Si en Linux responde que la autentificación «Peer» falló, usa
    `sudo -u postgres createdb amaicoin`.
@@ -26,7 +26,7 @@ claves en `localhost`: en Fedora, cambia `ident` por `scram-sha-256` en `/var/li
 
 **Si tu base o tu compilación son de antes de que las migraciones se unieran en una sola V1**, Flyway se queja de que una cambió o falta, o
 falla en la V3. Borra la base con `dropdb`, repite el paso 1 y arranca una vez con `./mvnw clean spring-boot:run …`: sin `clean`, las
-migraciones viejas siguen en `target/`.
+migraciones viejas siguen en `target/`. Haz lo mismo si tu base es de antes de que los pedidos fueran solo para el mismo día: V1 cambió.
 
 Para ingresar con Google define también `GOOGLE_CLIENT_ID`, el id del cliente OAuth de la PWA. No se envían correos: el
 enlace de cada uno aparece en la consola.
@@ -49,9 +49,11 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
   `POST /api/auth/verify-email` y `{"token", "password"}`.
 - Un buzón tiene una sola cuenta: `ana+1@gmail.com` y `a.na@gmail.com` son `ana@gmail.com`, y cualquiera de los tres sirve
   para ingresar. Si varios hermanos usan el correo de su mamá, apaga `one_account_per_mailbox`.
-- Se envían hasta 250 correos de confirmación en 24 horas (`registration_emails_per_day`), porque el plan gratuito de Brevo
-  da 300 al día para todos los correos. Pasado eso, el registro responde `AP014` y pide entrar con Google. Desde una misma
-  IP se admiten 60 por hora; se cambia con `RATE_LIMIT_LINKS`.
+- El plan gratuito de Brevo da 300 correos al día para todo, y se reparten: 200 para confirmar cuentas
+  (`registration_emails_per_day`), 70 para los demás enlaces, como el de recuperar la contraseña (`recovery_emails_per_day`), y 30
+  quedan para las alertas. Así, nadie puede dejar sin correos a los demás pidiendo enlaces. Pasado un tope, la ruta responde `AP014`:
+  se entra con Google o se espera a mañana. Una cuenta recibe 5 enlaces de cada tipo en 24 horas (`auth_token_max_per_day`), y desde
+  una misma IP se admiten 60 por hora (`RATE_LIMIT_LINKS`). Si contratas otro plan, sube los topes.
 - Los demás estudiantes no ven una cuenta que no confirmó su correo, y a los 7 días se borran sus datos.
 - `POST /api/auth/login` con `{"email", "password"}` responde igual que Google.
 - `POST /api/auth/links` con `{"email", "purpose"}` pide otro enlace: `EMAIL_VERIFY`, `ACCOUNT_UNLOCK` (se usa con
@@ -105,7 +107,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - **Si se equivocó de captura o de número, puede cambiarlos una sola vez** en los 2 minutos siguientes (`receipt_retry_minutes`): se
   repite el paso 2 con lo correcto. El pedido trae en `receiptRetryUntil` hasta cuándo, y vacío si ya no se puede: la PWA debe
   mostrar «Cambiar captura» con el tiempo que queda. La anterior se borra de Cloudinary enseguida. Una que llegó tarde no se cambia.
-- Quien en una hora aparta 5 pedidos y no envía su captura espera un rato (`AP003`, `deuna_max_unpaid_holds`).
+- Quien en un mismo día aparta 2 pedidos y no los paga (`deuna_max_unpaid_holds`) no aparta otro por transferencia hasta mañana:
+  responde `AP003`, y puede pagar en efectivo o con TiendaCoin. Cuenta también el que anula antes de enviar la captura.
 - La PWA debe reducir la imagen antes de enviarla, a unos 1.600 píxeles de alto en JPEG: pasa de varios MB a unos 200 KB, y con
   poca señal es la diferencia entre 2 segundos y un minuto.
 - En el pedido de un invitado, `requestKey` es su único secreto: tiene 16 caracteres o más (un UUID sirve).
@@ -117,9 +120,12 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - **Nadie se lleva todo**: una persona aparta o compra hasta el 60 % de lo que queda de un producto en un carrito
   (`person_stock_pct`), redondeado hacia arriba y contando lo que ya tiene por retirar. De 10 lleva hasta 6; los 4 que quedan son el
   100 % para la siguiente persona. Rige con cualquier medio de pago. No cuentan los premios ni lo que se vende sin la app.
+- **Se pide solo para hoy.** `GET /api/public/locations/{id}/turns` trae los turnos de hoy a los que todavía se llega; otro día responde
+  `AP007`. Lo que ya está pagado, por transferencia o con TiendaCoin, se puede retirar hasta el siguiente día de clases. El parámetro
+  `max_preorder_days` está bloqueado en 0: un pedido para otro día apartaría el stock de hoy.
 - Lo que además limita a `reservableUnits`, mientras el pago no esté validado o cobrado:
-  - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 10 hasta que retira su primera
-    compra (`new_account_max_units`).
+  - Una cuenta aparta hasta 20 unidades entre todos sus pedidos (`student_max_units`), y 3 hasta que retira su primera
+    compra (`new_account_max_units`). Un pedido sin cuenta, también 3 (`guest_max_units`).
   - Los invitados y quienes aún no han retirado ninguna compra apartan, entre todos, hasta el 60 % del stock de cada
     producto de un carrito (`unproven_stock_pct`). Rige desde que 30 clientes ya retiraron una compra en ese carrito
     (`unproven_cap_from_buyers`): los primeros días todas las cuentas son nuevas, y el 40 % restante quedaría sin vender.
@@ -215,10 +221,14 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 - Para entregar **cualquier compra**, también en efectivo, `POST /api/vendor/orders/{id}/dispatch` exige en `code` el QR o el código
   secreto que el cliente ve en su teléfono: sin él responde `AP007`. La cédula solo sirve para encontrar el pedido. Si perdió su
   teléfono, lo entrega un administrador, y queda en la bitácora.
-- Un estudiante anula su pedido en efectivo sin consecuencias hasta que empieza el turno, o hasta 2 minutos después de pedir si ya
-  había empezado (`cancel_grace_minutes`): el pedido lo dice en `freeCancelUntil`. Después puede anular, pero cuenta como una falta,
-  igual que no retirarlo: **la PWA debe avisarle antes**. No es una falta si lo anula el personal, si nadie abrió la caja de ese turno o
-  si solo compró algo digital, salvo una edición limitada.
+- Un estudiante anula su pedido en efectivo o con TiendaCoin sin consecuencias hasta que empieza el turno, o hasta 2 minutos después de
+  pedir si ya había empezado (`cancel_grace_minutes`): el pedido lo dice en `freeCancelUntil`. Después:
+  - **En efectivo**, puede anular, pero cuenta como una falta, igual que no retirarlo: **la PWA debe avisarle antes**.
+  - **Con TiendaCoin**, ya no puede (`AP012`), porque está pagado y se le guarda hasta el siguiente día de clases. Si no lo retira, las
+    monedas vuelven y cuenta como una falta.
+  - **Quitar un producto** del pedido tampoco se puede (`AP012`), salvo en los 2 minutos después de agregarlo. Agregar, sí.
+
+  Nada de esto rige si lo hace el personal, si nadie abrió la caja de ese turno o si solo es algo digital, salvo una edición limitada.
 - Una caja que nadie cerró no vende al día siguiente. A las 20:00 llega un correo a `ALERT_EMAIL` con las que siguen abiertas.
 - Las escuelas, los carritos, las franjas y las promociones traen `version`. El panel la devuelve al guardar: si otra persona
   cambió lo mismo mientras tanto, responde 409 con `VERSION_CONFLICT` y hay que volver a cargar. Sin ella, gana el último.
@@ -262,8 +272,8 @@ subas a Git: quien tenga la clave privada puede entrar como cualquiera.
 
 ## Cuidar la economía
 
-- Los parámetros se ven y se cambian en `/api/admin/settings`. Cada uno dice su rango y qué hace; el valor de la moneda y
-  la venta de giros están bloqueados y solo cambian con una migración.
+- Los parámetros se ven y se cambian en `/api/admin/settings`. Cada uno dice su rango y qué hace; el valor de la moneda, la
+  venta de giros y los días de anticipación de un pedido están bloqueados y solo cambian con una migración.
 - Antes de subir un premio, prueba el efecto en `POST /api/admin/profitability/simulation`. Después, revisa
   `GET /api/admin/profitability/guardrails`: ocho reglas con su estado, `OK`, `REVIEW`, `ALERT` o `NO_DATA`. La última compara lo que
   pagaron los juegos con lo que compraron los estudiantes.
@@ -365,7 +375,7 @@ Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
 | La base está lejos del servidor | No están en la misma región |
 | Falló una tarea | El registro, a esa hora. Se repite sola |
 | Hay cajas sin cerrar | Quién la abrió, en `GET /api/vendor/cash-sessions`. Se cierra con el dinero contado |
-| Quedaron capturas vencidas sin borrar, o se llenó el tope de registros | Lo que dice el correo |
+| Quedaron capturas vencidas sin borrar, o se llenó el tope de registros o el de enlaces de recuperación | Lo que dice el correo |
 
 - Cada 5 minutos el registro lleva una línea con cuántas peticiones hubo, cuántas pasaron de 350 ms, cuántas fallaron y la más
   lenta: `docker compose -f despliegue/compose.yml logs backend | grep 'API: '`.
@@ -380,12 +390,42 @@ Con `ALERT_EMAIL`, el backend te escribe, una vez cada 6 horas por asunto, si:
    con una dirección gratuita de healthchecks.io: es lo único que te avisa si un día el respaldo no se hizo.
 3. Pon el servidor en la hora de Ecuador: `timedatectl set-timezone America/Guayaquil && systemctl restart cron`. Suele venir en
    UTC, y ahí las 02:30 son las 21:30 de Ecuador. Al backend no le afecta: sus tareas ya usan la hora de Ecuador.
-4. Pruébalo con `despliegue/respaldar.sh`, y programa las 02:30 con `crontab -e`:
-   `30 2 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1`
-5. Comprueba que se pueda restaurar con `despliegue/probar_respaldo.sh`: levanta la copia en un PostgreSQL desechable y revisa
+4. Prepara la nube, para no perder las copias si se pierde el servidor. Sirve tu Google Drive:
+
+   ```bash
+   mkdir -p despliegue/rclone && chmod 700 despliegue/rclone
+   docker run --rm -it -v "$PWD/despliegue/rclone:/config/rclone" rclone/rclone:1 config
+   ```
+
+   Crea dos destinos. El primero, `drive`, de tipo `drive` y con permiso `drive.file`, que solo ve lo que él mismo sube; como el servidor
+   no tiene navegador, responde que no a «auto config» y sigue lo que pide en tu computadora. El segundo, `cifrado`, de tipo `crypt`, con
+   `drive:amaicoin-respaldos` como remoto y una contraseña generada. En `respaldo.env`, agrega `NUBE=cifrado:`.
+   **Guarda la contraseña y la sal del segundo fuera del servidor**, en tu gestor de contraseñas: sin ellas, nadie puede leer las copias,
+   tampoco tú.
+5. Pruébalo con `despliegue/respaldar.sh`, y prográmalo con `crontab -e`: de madrugada y después de cada turno.
+
+   ```
+   30 2  * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1
+   10 7  * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1
+   45 13 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1
+   45 18 * * * /opt/amaicoin/despliegue/respaldar.sh >> /var/log/amaicoin-respaldo.log 2>&1
+   ```
+
+   Si tus turnos terminan a otra hora, cámbialas, y pon en healthchecks.io el mismo horario.
+6. Comprueba que se pueda restaurar con `despliegue/probar_respaldo.sh`: levanta la copia en un PostgreSQL desechable y revisa
    que los saldos y el stock cuadren. Hazlo cada mes y antes de un cambio grande.
 
-Se guardan 30 días. Las copias tienen datos personales: no las saques del servidor sin cifrarlas.
+Con esto, si la base se daña, se pierde como mucho lo de un turno. Se guardan 30 días, aquí y en la nube. Las copias tienen datos
+personales: no las saques del servidor sin cifrarlas.
+
+Para recuperar una desde la nube, en cualquier computadora con Docker: crea los mismos dos destinos con la contraseña y la sal que
+guardaste, y bájala. Llega ya descifrada.
+
+```bash
+docker run --rm -v "$PWD/despliegue/rclone:/config/rclone" rclone/rclone:1 lsl cifrado:
+docker run --rm -v "$PWD/despliegue/rclone:/config/rclone" -v "$PWD/despliegue/respaldos:/respaldos" rclone/rclone:1 \
+  copy cifrado:amaicoin-<fecha>.dump /respaldos
+```
 
 ## Medir la carga
 

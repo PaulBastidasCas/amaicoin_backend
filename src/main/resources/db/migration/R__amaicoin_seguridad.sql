@@ -1,7 +1,7 @@
 -- ============================================================================
 --  AMAICOIN · R: SEGURIDAD (sección 19, repetible)
 --  Archivo generado desde schema.sql, que es la fuente: no lo edites aquí.
---  Huella de las migraciones V: 402f80b40013f894c0553e7f176af16e7e7b63e2b6fe024a97cbbbb66852159b
+--  Huella de las migraciones V: ee6d9b1142c15b6d4531fc961aa5db7d853b7fc7d46be12e048d9400ae47481a
 -- ============================================================================
 
 -- ============================================================================
@@ -213,7 +213,9 @@ DECLARE
                                'fn_student_starter_items', 'fn_refresh_open_orders',
                                'fn_lock_accounts', 'fn_lock_editions', 'fn_lock_order_stock', 'fn_lock_order_accounts',
                                'fn_has_money_purchase', 'fn_assert_account_open',
-                               'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_assert_recent_login',
+                               'fn_unpaid_limits', 'fn_email_key', 'fn_find_account', 'fn_registration_emails_left', 'fn_recovery_emails_left', 'fn_assert_recent_login',
+                               'fn_turn_was_served', 'fn_order_log_status', 'fn_order_release', 'fn_order_count_missed', 'fn_order_claim_rewards',
+                               'fn_order_grant_play', 'fn_order_grant_coins', 'fn_order_deliver_digital', 'fn_order_track_pass',
                                'fn_receipt_order', 'fn_receipt_accepted', 'fn_step_up_active', 'fn_pin_locked', 'fn_assert_pin_unlocked', 'fn_is_owner_connection',
                                -- comprobaciones que solo llaman las funciones de la API
                                'fn_assert_can_play', 'fn_assert_step_up', 'fn_game_open_session',

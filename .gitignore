@@ -22,4 +22,6 @@ carga/informe*/
 despliegue/*.env
 despliegue/versiones.log
 despliegue/respaldos/
+despliegue/rclone/
+despliegue/.respaldar.lock
 *.dump

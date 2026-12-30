@@ -563,8 +563,10 @@ def _():
     ver(fila(llamar("GET /api/admin/days-off", d.admin)["items"], "id", libre), "falta el día sin atención")
     llamar("DELETE /api/admin/days-off/{id}", d.admin, id=libre, espera=204)
     ver(fila(llamar("GET /api/public/locations"), "id", d.escuela), "la escuela no se ve sin sesión")
-    proximo = fila(llamar("GET /api/public/locations/{id}/turns", id=d.escuela), "scheduleId", d.turno_manana)
-    ver(proximo, "falta el turno de mañana")
+    turnos = llamar("GET /api/public/locations/{id}/turns", id=d.escuela)
+    proximo = fila(turnos, "scheduleId", d.turno)
+    ver(proximo, "falta el turno de hoy")
+    ver(not fila(turnos, "scheduleId", d.turno_manana), "ofrece un turno de mañana, y solo se pide para hoy")
     ver(proximo["cashPickupUntil"] and proximo["paidPickupUntil"], "el turno no dice hasta cuándo se retira")
 
 
@@ -757,6 +759,8 @@ def _():
     barato = pedido_de_agua("CASH")
     barato["items"][0]["unitPrice"] = 0.10
     llamar("POST /api/student/orders", d.ana, barato, espera=400, codigo="AP007")
+    otro_dia = pedido_de_agua("CASH") | {"scheduleId": d.turno_manana, "serviceDate": str(d.manana)}
+    llamar("POST /api/student/orders", d.ana, otro_dia, espera=400, codigo="AP007")
     llamar("POST /api/student/orders", d.ana, pedido_de_agua("CASH", 1.5), espera=400, codigo="INVALID_REQUEST")
 
 
@@ -914,13 +918,13 @@ def _():
     ver(fila(llamar("GET /api/public/promotions"), "id", una), "un invitado no ve la promoción")
     llamar("GET /api/public/digital-catalog")
     error = llamar("POST /api/guest/orders",
-                   datos={"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno_manana,
-                          "serviceDate": str(d.manana), "items": [
+                   datos={"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno,
+                          "serviceDate": str(d.hoy), "items": [
                               {"productId": d.agua, "promotionId": una, "quantity": 1, "unitCoins": 0.25}]}, espera=403, codigo="AP022")
     ver("Crea una cuenta" in error["detail"], "no le dice al invitado que cree una cuenta")
     pagado = llamar("POST /api/student/orders", d.ana,
-                    {"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno_manana,
-                     "serviceDate": str(d.manana), "items": [
+                    {"paymentMethod": "STORE_COIN", "requestKey": clave_unica(), "scheduleId": d.turno,
+                     "serviceDate": str(d.hoy), "items": [
                         {"productId": d.agua, "promotionId": una, "quantity": 2, "unitCoins": 0.25}]}, espera=201)
     ver(pagado["status"] == "VERIFIED" and pagado["totalCoins"] == 0.5, "no se cobraron 0,50 TC")
     vendidas = llamar("GET /api/admin/promotions/{id}/products", d.admin, id=una)

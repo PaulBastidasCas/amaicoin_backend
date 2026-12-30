@@ -306,18 +306,31 @@ class DeUnaPaymentTest extends StoreTest {
      */
     @Test
     void unaCuentaNuevaNoApartaTodoElStock() throws Exception {
-        tienda = nuevaTienda(30);
+        tienda = nuevaTienda(10);
         Dispositivo ana = clienteNuevo();
-        pedir(ana, 6).andExpect(status().isCreated());
+        pedir(ana, 2).andExpect(status().isCreated());
         api.perform(con(ana, get("/api/student/catalog").param("locationId", tienda.escuela().toString())
                         .param("at", tienda.apertura().toString()))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].availableStock").value(24)).andExpect(jsonPath("$[0].reservableUnits").value(4));
-        pedir(ana, 5).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
-        pedir(ana, 4).andExpect(status().isCreated());
+                .andExpect(jsonPath("$[0].availableStock").value(8)).andExpect(jsonPath("$[0].reservableUnits").value(1));
+        pedir(ana, 2).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP013"));
+        pedir(ana, 1).andExpect(status().isCreated());
 
-        // Entre todas las cuentas nuevas, el 60 % serían 18 de 30; con el carrito recién abierto, pasan.
-        pedir(clienteNuevo(), 8).andExpect(status().isCreated());
-        pedir(clienteNuevo(), 1).andExpect(status().isCreated());
+        // Entre todas las cuentas nuevas, el 60 % serían 6 de 10; con el carrito recién abierto, pasan. Tres ya no lo vacían.
+        pedir(clienteNuevo(), 3).andExpect(status().isCreated());
+        pedir(clienteNuevo(), 3).andExpect(status().isCreated());
+    }
+
+    /** RF-PAG-01.17: encadenar apartados sin pagar dejaba un producto fuera de la venta todo el turno. */
+    @Test
+    void apartarDosVecesSinPagarEsperaHastaManana() throws Exception {
+        Dispositivo ana = clienteNuevo();
+        for (int i = 0; i < 2; i++) {
+            envejecer(apartarConDeUna(ana, tienda, 1), "receipt_due_at = now() - interval '1 minute'");
+            tareas.expireHolds();
+        }
+        pedir(ana, 1).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AP003"))
+                .andExpect(jsonPath("$.detail").value(startsWith("Hoy apartaste 2 pedidos")));
+        pedirEnEfectivo(ana, tienda, 1);
     }
 
     @Test

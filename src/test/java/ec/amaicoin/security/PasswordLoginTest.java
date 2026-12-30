@@ -12,6 +12,7 @@ import ec.amaicoin.support.ApiTest;
 import ec.amaicoin.support.CorreosDePrueba;
 import ec.amaicoin.support.FakeGoogle;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -104,14 +105,33 @@ class PasswordLoginTest extends ApiTest {
     @Test
     void elRegistroNoAgotaLosCorreosDelDia() throws Exception {
         registrar(email).andExpect(status().isAccepted());
-        cambiarTope("250", "1");
+        cambiarTope("registration_emails_per_day", "200", "1");
         try {
             registrar("otra." + email).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
             assertThat(correos.siguiente("alertas@example.com").subject()).contains("tope de registros");
         } finally {
-            cambiarTope("1", "250");
+            cambiarTope("registration_emails_per_day", "1", "200");
         }
         registrar("otra." + email).andExpect(status().isAccepted());
+    }
+
+    /** Cualquiera pide enlaces para cualquier correo: sin un tope propio, agotaba los de todos, también los avisos. */
+    @Test
+    void recuperarContrasenasNoAgotaLosCorreosDelDia() throws Exception {
+        crearCuenta();
+        String enlace = "{\"email\":\"%s\",\"purpose\":\"PASSWORD_RESET\"}";
+        enviar("/links", enlace, email).andExpect(status().isAccepted());
+        assertThat(correos.token(email)).isNotBlank();
+        cambiarTope("recovery_emails_per_day", "70", "1");
+        try {
+            for (String correo : List.of(email, "nadie." + email)) {                 // lo mismo, exista o no la cuenta
+                enviar("/links", enlace, correo).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AP014"));
+            }
+            assertThat(correos.siguiente("alertas@example.com").subject()).contains("enlaces de recuperación");
+            registrar("otra." + email).andExpect(status().isAccepted());             // registrarse tiene su propio tope
+        } finally {
+            cambiarTope("recovery_emails_per_day", "1", "70");
+        }
     }
 
     @Test
@@ -203,8 +223,8 @@ class PasswordLoginTest extends ApiTest {
         assertThat(correos.siguiente(email).html()).contains("Hola, Ana:", "#token=token", "30 minutos");
     }
 
-    private void cambiarTope(String visto, String nuevo) throws Exception {
-        api.perform(con(administrador(), conJson(put("/api/admin/settings/registration_emails_per_day"),
+    private void cambiarTope(String parametro, String visto, String nuevo) throws Exception {
+        api.perform(con(administrador(), conJson(put("/api/admin/settings/{key}", parametro),
                 "{\"value\":\"" + nuevo + "\",\"previousValue\":\"" + visto + "\"}"))).andExpect(status().isOk());
     }
 

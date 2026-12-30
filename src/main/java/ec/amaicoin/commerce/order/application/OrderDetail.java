@@ -19,7 +19,7 @@ import java.util.UUID;
  * {@code receiptDueAt}: hasta cuándo se aparta un pedido por DeUna que espera su captura; vacío si ya llegó o venció. Anulado y
  * con {@code receiptSentAt}, pagó y le deben devolver su dinero, salvo que su comprobante se rechazara. {@code receiptRetryUntil}:
  * hasta cuándo puede cambiar su captura, una sola vez. {@code freeCancelUntil}: en efectivo, hasta cuándo se anula sin que cuente
- * como una falta; la PWA lo avisa antes de anular.
+ * como una falta; con TiendaCoin, hasta cuándo se puede anular. La PWA lo avisa antes.
  */
 public record OrderDetail(UUID id, String orderCode, OrderStatus status, PaymentMethod paymentMethod,
         BigDecimal totalAmount, BigDecimal totalCoins, String qrToken, String pickupCode, OffsetDateTime createdAt,
@@ -61,13 +61,15 @@ public record OrderDetail(UUID id, String orderCode, OrderStatus status, Payment
         CustomerOrder o = pedido.order();
         Pickup retiro = o.getScheduleId() == null ? null : new Pickup(pedido.locationName(), pedido.cartName(),
                 pedido.slotName(), pedido.startTime(), pedido.endTime());
+        boolean conPlazoParaAnular = o.getStatus() == OrderStatus.PENDING_CASH
+                || o.getStatus() == OrderStatus.VERIFIED && o.getPaymentMethod() == PaymentMethod.STORE_COIN;
         boolean esperaCaptura = o.getStatus() == OrderStatus.PENDING_VERIFICATION && o.getReceiptSha256() == null;
         return new OrderDetail(o.getId(), o.getOrderCode(), o.getStatus(), o.getPaymentMethod(), o.getTotalAmount(),
                 o.getTotalCoins(), o.getQrToken(), o.getPickupCode(), o.getCreatedAt(), o.getServiceDate(),
                 o.getPickupUntil(), retiro, o.getCancelReason(), o.getRefundedAt(),
                 esperaCaptura ? o.getReceiptDueAt() : null, o.getReceiptSentAt(),
                 o.getStatus() == OrderStatus.PENDING_VERIFICATION ? o.getReceiptRetryUntil() : null,
-                o.getStatus() == OrderStatus.PENDING_CASH ? o.getFreeCancelUntil() : null,
+                conPlazoParaAnular ? o.getFreeCancelUntil() : null,
                 lineas.stream().map(Line::of).toList());
     }
 }

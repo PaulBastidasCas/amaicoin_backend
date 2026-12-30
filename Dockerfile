@@ -1,13 +1,13 @@
 # El backend en una imagen: compila con Maven y deja solo el JAR sobre un Java sin compilador, con un usuario sin permisos.
 # No corre las pruebas: lo hace GitHub en cada push. Cómo publicarla: README, Publicar en un VPS.
-FROM eclipse-temurin:21-jdk AS compilar
+FROM eclipse-temurin:25-jdk AS compilar
 WORKDIR /proyecto
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 sh ./mvnw --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S amaicoin && adduser -S -G amaicoin amaicoin
 WORKDIR /app
 COPY --from=compilar /proyecto/target/amaicoin-backend-*.jar amaicoin.jar

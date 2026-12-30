@@ -183,6 +183,56 @@ class StudentOrderTest extends StoreTest {
         assertThat(faltas()).isEqualTo("1");
     }
 
+    /** RN-08: un pedido para otro día dejaba sin vender lo que hoy está en el carrito. */
+    @Test
+    void sePideSoloParaHoy() throws Exception {
+        marcarCasilla(ana);
+        cambiarAnticipacion("0");
+        try {
+            pedir(ana, "CASH", 1, "0.75").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AP007"))
+                    .andExpect(jsonPath("$.detail").value("Los pedidos son solo para hoy: elige un turno de hoy"));
+            api.perform(get("/api/public/locations/{id}/turns", tienda.escuela())).andExpect(jsonPath("$").isEmpty());
+            pedirEnEfectivo(ana, tiendaAbierta(5), 1);
+        } finally {
+            cambiarAnticipacion("7");                    // la usan las demás pruebas: ver StoreTest
+        }
+    }
+
+    /** RF-PED-03.10: lo pagado con TiendaCoin se guarda, como lo pagado por transferencia. */
+    @Test
+    void loPagadoConTiendaCoinNoSeAnulaConElTurnoEmpezado() throws Exception {
+        Tienda hoy = tiendaAbierta(5);
+        abrirCaja(hoy);
+        Dispositivo eva = clienteConMonedas("2");
+        String datos = """
+                {"paymentMethod":"STORE_COIN","requestKey":"%s","scheduleId":"%s","serviceDate":"%s",
+                 "items":[{"productId":"%s","quantity":1,"unitCoins":0.681818}]}"""
+                .formatted(UUID.randomUUID(), hoy.turno(), hoy.dia(), hoy.producto());
+        String pedido = valor(api.perform(con(eva, conJson(post("/api/student/orders"), datos))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.freeCancelUntil").isNotEmpty()).andReturn().getResponse(), "id");
+        api.perform(con(eva, get("/api/student/orders"))).andExpect(jsonPath("$.items[0].freeCancelUntil").isNotEmpty());
+        envejecer(pedido, "free_cancel_until = now() - interval '1 second'");
+        api.perform(con(eva, post("/api/student/orders/{id}/cancel", pedido))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AP012"));
+        api.perform(con(eva, get("/api/student/orders/{id}", pedido))).andExpect(jsonPath("$.status").value("VERIFIED"));
+    }
+
+    /** RF-PED-01.24: quitar casi todo a última hora era anular tarde sin la falta. */
+    @Test
+    void conElTurnoEmpezadoNoSeQuitanProductos() throws Exception {
+        marcarCasilla(ana);
+        Tienda hoy = tiendaAbierta(5);
+        abrirCaja(hoy);
+        String pedido = pedirEnEfectivo(ana, hoy, 1);
+        String linea = "{\"productId\":\"%s\",\"quantity\":2,\"unitPrice\":0.75}".formatted(hoy.producto());
+        api.perform(con(ana, conJson(post("/api/student/orders/{id}/items", pedido), linea))).andExpect(status().isOk());
+        String sobrante = consultaComoPropietario("SELECT id FROM order_items WHERE order_id = '" + pedido + "' AND quantity = 2");
+        envejecer(pedido, "free_cancel_until = now() - interval '1 second'");
+        sinReglas("UPDATE order_items SET created_at = now() - interval '10 minutes' WHERE id = ?::uuid RETURNING id", sobrante);
+        api.perform(con(ana, delete("/api/student/orders/{id}/items/{linea}", pedido, sobrante))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AP012"));
+    }
+
     @Test
     void nadieVeNiAnulaElPedidoDeOtro() throws Exception {
         marcarCasilla(ana);
@@ -218,6 +268,11 @@ class StudentOrderTest extends StoreTest {
                 .isEqualTo("t");
         api.perform(con(ana, get("/api/student/digital-catalog")))
                 .andExpect(jsonPath("$[?(@.productId == '" + prenda + "')]").isEmpty());
+    }
+
+    /** Está bloqueado en el panel: solo lo cambia el propietario de la base. */
+    private static void cambiarAnticipacion(String dias) throws Exception {
+        comoAdministrador("UPDATE app_settings SET value = ? WHERE key = 'max_preorder_days' RETURNING value", dias);
     }
 
     private String faltas() throws Exception {

@@ -21,16 +21,16 @@ public record PublicConfig(DeUnaAccount deuna, Limits limits, CashPolicy cashPol
     /**
      * {@code studentUnits}: unidades que un estudiante tiene apartadas sin pago validado, entre todos sus pedidos;
      * {@code newAccountUnits}, lo mismo hasta que retire su primera compra. {@code guestUnits}, las de un pedido de
-     * invitado. Después, los pedidos abiertos a la vez, con cuántos días de anticipación se pide y cuántos minutos se aparta uno
-     * por DeUna mientras llega su captura.
+     * invitado. Después, los pedidos abiertos a la vez, con cuántos días de anticipación se pide (0: solo para el mismo día) y
+     * cuántos minutos se aparta uno por DeUna mientras llega su captura.
      */
     public record Limits(int studentUnits, int newAccountUnits, int guestUnits, int openOrders, int openCashOrders,
             int preorderDays, int deunaHoldMinutes) {
     }
 
     /**
-     * Qué pasa con los pedidos en efectivo que no se retiran: con {@code missedToSuspend} en los últimos {@code windowDays}
-     * días, {@code suspensionDays} sin pagar en efectivo; con {@code missedToBlock}, la cuenta se bloquea.
+     * Qué pasa con los pedidos en efectivo o con TiendaCoin que no se retiran: con {@code missedToSuspend} en los últimos
+     * {@code windowDays} días, {@code suspensionDays} sin pagar en efectivo; con {@code missedToBlock}, la cuenta se bloquea.
      */
     public record CashPolicy(int missedToSuspend, int suspensionDays, int missedToBlock, int windowDays) {
     }
